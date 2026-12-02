@@ -17,7 +17,7 @@ namespace Toolbox
         public string Display { get; set; }
     }
 
-    internal sealed class SlingClient
+    internal sealed partial class SlingClient
     {
         private const string SlingRoot = "https://api.getsling.com/v1/";
         private readonly SlingConnection account;
@@ -95,11 +95,24 @@ namespace Toolbox
                 Display = (label.Length == 0 ? "Organization " + orgId : label) + " / employee " + userId };
         }
 
-        private async Task<object> Get(string path, string operation, CancellationToken cancellationToken = default(CancellationToken))
+        private async Task<object> Get(string path, string operation, CancellationToken cancellationToken = default(CancellationToken),
+            bool allowMissingUserEvent = false)
         {
             if (read != null) return await read(path, operation, cancellationToken).ConfigureAwait(false);
             using (var response = await Api.Send(SlingRoot + path, HttpMethod.Get, account.Token, cancellationToken: cancellationToken).ConfigureAwait(false))
+            {
+                if (allowMissingUserEvent && response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                {
+                    var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (Api.Text(LocalData.Json().DeserializeObject(body), "message") == "User event not found") return null;
+                    }
+                    catch (ArgumentException) { }
+                    catch (InvalidOperationException) { }
+                }
                 return await Api.Json(response, operation).ConfigureAwait(false);
+            }
         }
 
         internal async Task VerifyAccount()

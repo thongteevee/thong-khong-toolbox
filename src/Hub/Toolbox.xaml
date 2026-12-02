@@ -342,6 +342,7 @@
       <RadioButton x:Name="WeekNav" Content="Week" GroupName="SlingViews" Style="{StaticResource Navigation}" IsChecked="True"/>
       <RadioButton x:Name="RulesNav" Content="Rules" GroupName="SlingViews" Style="{StaticResource Navigation}"/>
       <RadioButton x:Name="ResultsNav" Content="Results" GroupName="SlingViews" Style="{StaticResource Navigation}"/>
+      <RadioButton x:Name="TimesheetsNav" Content="Timesheets" GroupName="SlingViews" Style="{StaticResource Navigation}"/>
     </WrapPanel>
   </Grid>
   <Grid x:Name="Pages" Grid.Row="2" Grid.Column="1" Margin="20,0">
@@ -455,6 +456,50 @@
       </Grid>
     </Border>
 
+    <Border x:Name="TimesheetsPage" Style="{StaticResource Surface}" Visibility="Collapsed">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="14">
+          <WrapPanel>
+            <Button x:Name="EarlierTimesheets" Content="‹" AutomationProperties.Name="Previous timesheet week" Margin="0,0,5,6"/>
+            <Button x:Name="LaterTimesheets" Content="›" AutomationProperties.Name="Next timesheet week" Margin="0,0,9,6"/>
+            <Button x:Name="CurrentTimesheets" Content="This week" Margin="0,0,5,6"/>
+            <Button x:Name="RefreshTimesheetsButton" Content="Refresh Sling" Margin="0,0,0,6"/>
+          </WrapPanel>
+          <TextBlock x:Name="TimesheetWeekLabel" Style="{StaticResource SectionTitle}" Margin="0,5,0,4"/>
+          <TextBlock x:Name="TimesheetSummary" Style="{StaticResource Caption}" Margin="0,0,0,10"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <WrapPanel Margin="0,0,0,12">
+            <Button x:Name="SubmitWorkday" Content="Submit to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
+                    Margin="0,0,10,4"/>
+            <TextBlock Text="Workday integration pending" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,0,4"/>
+          </WrapPanel>
+          <ItemsControl x:Name="TimesheetRows">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,12">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Shift}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,10,0">
+                        <TextBlock Text="Original punches" Style="{StaticResource Caption}"/>
+                        <TextBlock Text="{Binding Original}" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding Elapsed}" Style="{StaticResource Caption}"/>
+                      </StackPanel>
+                      <StackPanel Grid.Column="1">
+                        <TextBlock Text="Approved time" Style="{StaticResource Caption}"/>
+                        <TextBlock Text="{Binding Approved}" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding Paid}" FontWeight="SemiBold"/>
+                      </StackPanel>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
     <ScrollViewer x:Name="RulesPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="0,0,6,8">
         <Border x:Name="CalendarRuleCard" Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">

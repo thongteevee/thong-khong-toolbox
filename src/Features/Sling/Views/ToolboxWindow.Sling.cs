@@ -24,7 +24,7 @@ namespace Toolbox
         private bool compactHeader;
         private bool checklistStacked;
         private GridLength checklistWidth = new GridLength(330);
-        private static readonly string[] SlingViews = { "Week", "Rules", "Results" };
+        private static readonly string[] SlingViews = { "Week", "Rules", "Results", "Timesheets" };
         private string slingView = "Week";
 
         private void WireSlingActions()
@@ -43,6 +43,7 @@ namespace Toolbox
                 {
                     ShowSlingPage(target);
                     if (target == "Week") await RefreshWeek();
+                    if (target == "Timesheets") await RefreshTimesheets();
                 };
             }
             Get<Button>("PreviousWeek").Click += async delegate { await MoveWeek(-7); };
@@ -58,6 +59,7 @@ namespace Toolbox
                 Get<RadioButton>(mode).Checked += delegate { UpdateWeek(); };
 
             LoadRuleControls();
+            WireTimesheets();
         }
 
         private void AdaptSlingLayout(double width)
@@ -129,6 +131,8 @@ namespace Toolbox
             report = null;
             weekReport = settings.Demo ? ShiftRunner.Sample() : null;
             visibleMonday = Planner.Monday(Planner.Local(weekReport == null ? DateTimeOffset.UtcNow : weekReport.Now).Date);
+            timesheetMonday = CurrentTimesheetMonday();
+            ResetTimesheets();
             loadedMonday = weekReport == null ? (DateTime?)null : visibleMonday;
             resultItems.Clear();
             Get<ItemsControl>("ResultList").ItemsSource = null;

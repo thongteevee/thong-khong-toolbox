@@ -47,6 +47,7 @@ namespace Toolbox.Tests
                 catch (InvalidOperationException) { }
 
                 CheckTimesheetLoading(today).GetAwaiter().GetResult();
+                CheckTimesheetComparison().GetAwaiter().GetResult();
 
                 var report = new RunReport { Now = DateTimeOffset.UtcNow };
                 var assigned = Shift("Future assigned", "Booked", today.AddDays(1), 9, 13);
@@ -95,6 +96,52 @@ namespace Toolbox.Tests
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+
+        private static async Task CheckTimesheetComparison()
+        {
+            var monday = new DateTime(2026, 11, 23);
+            var scheduled = Planner.At(monday.AddDays(-1), TimeSpan.FromHours(13));
+            var approved = Planner.At(monday, TimeSpan.FromHours(14));
+            var shift = new Dictionary<string, object> { { "id", "12" }, { "type", "shift" }, { "userId", "12" },
+                { "dtstart", scheduled.ToString("o") }, { "dtend", scheduled.AddHours(4).ToString("o") } };
+            var document = new Dictionary<string, object> { { "id", "12" }, { "timesheetProjections", new object[] {
+                Projection("approved", approved, approved.AddHours(3), "12"),
+                Projection("pending", approved.AddDays(1), approved.AddDays(1).AddHours(2), "12"),
+                Projection("approved", scheduled.AddHours(6), scheduled.AddHours(7), "12") } } };
+            var history = new[] {
+                Revision("12", "add", "clock_in", scheduled, null),
+                Revision("12", "add", "auto_clock_out", scheduled.AddHours(4), null),
+                Revision("12", "edit", "clock_in", approved, scheduled, editor: "77"),
+                Revision("12", "edit", "auto_clock_out", approved.AddHours(3), scheduled.AddHours(4), editor: "77"),
+                Revision("99", "edit", "clock_in", approved, scheduled.AddDays(-1), editor: "12")
+            };
+            var client = new SlingClient(new SlingConnection { Org = "1", User = "12" }, (path, label, token) =>
+            {
+                if (path == "account/session") return Task.FromResult<object>(new Dictionary<string, object> { { "orgId", "1" }, { "userId", "12" } });
+                if (path.StartsWith("calendar/")) return Task.FromResult<object>(new object[] { shift, shift });
+                if (path == "groups") return Task.FromResult<object>(new object[0]);
+                if (path == "timesheets/event/12/12") return Task.FromResult<object>(document);
+                if (path == "timesheets/12/12/history") return Task.FromResult<object>(history);
+                throw new Exception("Unexpected timesheet request " + path);
+            });
+            var week = await client.ReadTimesheetWeek(monday, approved.AddDays(5));
+            Require(week.Rows.Count == 2 && week.Unavailable == 0, "Timesheets were duplicated or filtered by scheduled week.");
+            var row = week.Rows[0];
+            Require(row.OriginalStart == scheduled && row.OriginalEnd == scheduled.AddHours(4), "Original punches were lost after the approved date moved.");
+            Require(row.Period.Start == approved && row.Period.Approved, "The approved entry lost its edited date or status.");
+            Require(!week.Rows[1].Period.Approved && !week.Rows[1].OriginalStart.HasValue,
+                "Pending time appeared approved or was presented as an original punch without history.");
+        }
+
+        private static object Revision(string employee, string action, string type, DateTimeOffset to, DateTimeOffset? from, string editor = null)
+        {
+            var owner = new Dictionary<string, object> { { "id", employee } };
+            return new Dictionary<string, object> {
+                { "user", new Dictionary<string, object> { { "id", editor ?? employee } } }, { "action", action }, { "type", type },
+                { "toEntry", new Dictionary<string, object> { { "timestamp", to.ToString("o") }, { "user", owner }, { "baseSequenceId", "1" } } },
+                { "prevEntry", from.HasValue ? new Dictionary<string, object> { { "timestamp", from.Value.ToString("o") }, { "user", owner }, { "baseSequenceId", "1" } } : null }
+            };
         }
 
         private static async Task CheckTimesheetLoading(DateTime today)

@@ -63,6 +63,18 @@ namespace Toolbox.Tests
             Require(type.GetField("loadedMonday", flags).GetValue(window) == null, "Changing week retained a cache marker without its report.");
             Click(root, "PreviousWeek");
             Require(type.GetField("loadedMonday", flags).GetValue(window) == null, "Returning to a failed week's view incorrectly skipped refresh.");
+            ((RadioButton)root.FindName("TimesheetsNav")).IsChecked = true;
+            Require(((FrameworkElement)root.FindName("TimesheetsPage")).Visibility == Visibility.Visible &&
+                ((FrameworkElement)root.FindName("HeadingActions")).Visibility == Visibility.Collapsed,
+                "Timesheets navigation displayed the wrong page or shift application controls.");
+            Require(!((Button)root.FindName("SubmitWorkday")).IsEnabled && !((Button)root.FindName("RefreshTimesheetsButton")).IsEnabled,
+                "The disconnected Timesheets screen enabled Workday or Sling actions.");
+            Click(root, "EarlierTimesheets");
+            Require((DateTime)type.GetField("timesheetMonday", flags).GetValue(window) == today.AddDays(-7),
+                "Timesheets did not change weeks independently.");
+            Click(root, "CurrentTimesheets");
+            Require((DateTime)type.GetField("timesheetMonday", flags).GetValue(window) == today,
+                "This week did not restore the current Timesheets week.");
             window.Close();
             Console.WriteLine("Passed app search, empty/clear states, keyboard navigation, Today, Refresh, and active-task guards.");
         }

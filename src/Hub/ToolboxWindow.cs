@@ -81,6 +81,7 @@ namespace Toolbox
                 {
                     ShowHubPage(target);
                     if (target == "Sling" && slingView == "Week") await RefreshWeek();
+                    if (target == "Sling" && slingView == "Timesheets") await RefreshTimesheets();
                 };
             }
             WireHomeNavigation();
@@ -139,6 +140,7 @@ namespace Toolbox
             Get<FrameworkElement>("HomePage").Visibility = active == "Home" ? Visibility.Visible : Visibility.Collapsed;
             Get<FrameworkElement>("SettingsPage").Visibility = active == "Settings" ? Visibility.Visible : Visibility.Collapsed;
             Get<FrameworkElement>("Heading").Visibility = sling ? Visibility.Visible : Visibility.Collapsed;
+            Get<FrameworkElement>("HeadingActions").Visibility = slingView == "Timesheets" ? Visibility.Collapsed : Visibility.Visible;
             Get<FrameworkElement>("ModeBadge").Visibility = sling ? Visibility.Visible : Visibility.Collapsed;
             foreach (var page in SlingViews)
                 Get<FrameworkElement>(page + "Page").Visibility = sling && page == slingView ? Visibility.Visible : Visibility.Collapsed;
