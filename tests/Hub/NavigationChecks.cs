@@ -17,7 +17,7 @@ namespace Toolbox.Tests
             var root = (Grid)((ScrollViewer)window.Content).Content;
             var catalog = (ItemsControl)root.FindName("AppCatalog");
             var search = (TextBox)root.FindName("AppSearch");
-            Require(catalog.Items.Count == 2, "Home lost a tool.");
+            Require(catalog.Items.Count == 3, "Home lost a tool.");
             search.Text = "  wInOpT  ";
             Require(catalog.Items.Count == 1 && ((HomeApp)catalog.Items[0]).Name == "WinOpt", "App name search failed.");
             ((RadioButton)root.FindName("AppListView")).IsChecked = true;
@@ -27,10 +27,10 @@ namespace Toolbox.Tests
             Require(catalog.Items.Count == 0 && ((TextBlock)root.FindName("NoAppsFound")).Visibility == Visibility.Visible,
                 "No-match search did not explain the empty list.");
             Click(root, "ClearAppSearch");
-            Require(search.Text == "" && catalog.Items.Count == 2 && ((TextBlock)root.FindName("NoAppsFound")).Visibility == Visibility.Collapsed,
-                "Clearing app search did not restore both tools.");
-            var keys = new[] { Key.D2, Key.D3, Key.OemComma, Key.D1, Key.F };
-            var pages = new[] { "Sling", "WinOpt", "Settings", "Home", "Home" };
+            Require(search.Text == "" && catalog.Items.Count == 3 && ((TextBlock)root.FindName("NoAppsFound")).Visibility == Visibility.Collapsed,
+                "Clearing app search did not restore all tools.");
+            var keys = new[] { Key.D2, Key.D3, Key.D4, Key.OemComma, Key.D1, Key.F };
+            var pages = new[] { "Sling", "WinOpt", "Roundtable", "Settings", "Home", "Home" };
             for (var index = 0; index < keys.Length; index++)
                 Require(window.HandleNavigationShortcut(keys[index], ModifierKeys.Control) && ((RadioButton)root.FindName(pages[index] + "Nav")).IsChecked == true,
                     "Navigation shortcut failed for " + pages[index]);

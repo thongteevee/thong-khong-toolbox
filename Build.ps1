@@ -2,7 +2,9 @@ param(
     [string]$OutputDirectory,
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version = '0.0.0',
-    [string]$PlaywrightCoreDirectory
+    [string]$PlaywrightCoreDirectory,
+    # AI Roundtable app folder to bundle (the "game" this launcher ships). Defaults to ..\Multi-AI-Ochestra when present.
+    [string]$RoundtableDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +47,27 @@ $metadata = Join-Path $output ('build-metadata-' + [Guid]::NewGuid().ToString('N
 if (Test-Path -LiteralPath $metadata) { throw 'Refusing to reuse existing build metadata.' }
 New-Item -ItemType Directory -Path $metadata | Out-Null
 $versionSource = Join-Path $metadata 'Version.cs'
+if (-not $RoundtableDirectory) {
+    $sibling = Join-Path (Split-Path $project -Parent) 'Multi-AI-Ochestra'
+    if (Test-Path -LiteralPath (Join-Path $sibling 'server.js')) { $RoundtableDirectory = $sibling }
+}
+if ($RoundtableDirectory) {
+    $roundtable = (Get-Item -LiteralPath $RoundtableDirectory).FullName
+    if (-not (Test-Path -LiteralPath (Join-Path $roundtable 'server.js'))) { throw 'RoundtableDirectory must contain server.js.' }
+    # Copy only the app files (never chats in data\ or tests) into this run's own metadata folder, then zip them.
+    $roundtableStage = Join-Path $metadata 'roundtable'
+    New-Item -ItemType Directory -Path $roundtableStage | Out-Null
+    foreach ($item in @('server.js', 'adapters.js', 'package.json', 'README.md', 'public')) {
+        $source = Join-Path $roundtable $item
+        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $roundtableStage -Recurse }
+    }
+    $roundtableBundle = Join-Path $metadata 'Roundtable.App.zip'
+    Compress-Archive -Path (Join-Path $roundtableStage '*') -DestinationPath $roundtableBundle
+    $resources += "/resource:$roundtableBundle,Roundtable.App.zip"
+    Write-Host "Bundled AI Roundtable from $roundtable"
+} else {
+    Write-Warning 'AI Roundtable not bundled (pass -RoundtableDirectory). The Roundtable page will say it is not included.'
+}
 if ($PlaywrightCoreDirectory) {
     $playwright = Get-Item -LiteralPath $PlaywrightCoreDirectory
     if ($playwright.Name -ne 'playwright-core' -or -not (Test-Path -LiteralPath (Join-Path $playwright.FullName 'package.json'))) {

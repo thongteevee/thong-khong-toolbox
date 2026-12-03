@@ -24,7 +24,9 @@ namespace Toolbox
         private readonly HubAccounts accounts;
         private string startupNotice;
         private WinOpt.WinOptView winOptView;
-        private static readonly string[] HubViews = { "Home", "Sling", "WinOpt", "Settings" };
+        private Roundtable.RoundtableView roundtableView;
+        private bool roundtableStopped;
+        private static readonly string[] HubViews = { "Home", "Sling", "WinOpt", "Roundtable", "Settings" };
 
         internal ToolboxWindow(double? textScale = null, HubAccounts accountStore = null,
             Func<CancellationToken, Task<Version>> releaseLookup = null)
@@ -95,7 +97,16 @@ namespace Toolbox
                 { args.Cancel = true; workdayCancellation.Cancel(); return; }
                 if (winOptView != null && winOptView.IsWorking)
                 { args.Cancel = true; winOptView.CancelOperation(); Get<RadioButton>("WinOptNav").IsChecked = true; return; }
-                if (busy) { args.Cancel = true; SetStatus("Wait for the current operation to finish."); }
+                if (busy) { args.Cancel = true; SetStatus("Wait for the current operation to finish."); return; }
+                if (roundtableView != null && roundtableView.IsWorking)
+                { args.Cancel = true; Get<RadioButton>("RoundtableNav").IsChecked = true; return; }
+                // Like a game launcher, Roundtable keeps running after Toolbox closes unless the user asked otherwise.
+                if (roundtableView != null && roundtableView.StopOnClose && !roundtableStopped)
+                {
+                    args.Cancel = true;
+                    roundtableStopped = true;
+                    Dispatcher.BeginInvoke(new Action(async () => { try { await roundtableView.StopIfConfigured(); } finally { Close(); } }));
+                }
             };
             Closed += delegate { WorkdayEntry.Stop(); };
             ResetReport();
@@ -136,9 +147,15 @@ namespace Toolbox
                 winOptView = new WinOpt.WinOptView();
                 Get<ContentControl>("WinOptPage").Content = winOptView;
             }
+            if (active == "Roundtable" && roundtableView == null)
+            {
+                roundtableView = new Roundtable.RoundtableView();
+                Get<ContentControl>("RoundtablePage").Content = roundtableView;
+            }
+            Get<FrameworkElement>("RoundtablePage").Visibility = active == "Roundtable" ? Visibility.Visible : Visibility.Collapsed;
             root.MinHeight = active == "WinOpt" ? 680 : 0;
             Get<FrameworkElement>("WinOptPage").Visibility = active == "WinOpt" ? Visibility.Visible : Visibility.Collapsed;
-            Get<FrameworkElement>("Status").Visibility = active == "WinOpt" ? Visibility.Collapsed : Visibility.Visible;
+            Get<FrameworkElement>("Status").Visibility = active == "WinOpt" || active == "Roundtable" ? Visibility.Collapsed : Visibility.Visible;
             var sling = active == "Sling";
             Get<FrameworkElement>("HomePage").Visibility = active == "Home" ? Visibility.Visible : Visibility.Collapsed;
             Get<FrameworkElement>("SettingsPage").Visibility = active == "Settings" ? Visibility.Visible : Visibility.Collapsed;

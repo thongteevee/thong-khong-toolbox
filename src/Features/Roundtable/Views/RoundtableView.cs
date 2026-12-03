@@ -1,0 +1,241 @@
+using System;
+using System.Diagnostics;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Toolbox.Roundtable
+{
+    // Launcher page for AI Roundtable: check requirements, install/update, Launch, Stop. Built in code so it
+    // picks up the Toolbox theme (implicit styles + DynamicResource brushes) without another XAML resource.
+    internal sealed class RoundtableView : UserControl
+    {
+        private readonly RoundtableLauncher launcher;
+        private readonly RoundtableSettings settings;
+        private readonly TextBlock statusTitle = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold };
+        private readonly TextBlock statusDetail = new TextBlock { Margin = new Thickness(0, 4, 0, 12) };
+        private readonly Button launch = new Button { Content = "▶  Launch", MinHeight = 44, MinWidth = 140, Margin = new Thickness(0, 0, 8, 6), FontSize = 15 };
+        private readonly Button stop = new Button { Content = "Stop", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
+        private readonly Button openData = new Button { Content = "Open chats folder", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
+        private readonly StackPanel requirements = new StackPanel();
+        private readonly TextBlock versionText = new TextBlock();
+        private readonly TextBox userName = new TextBox { Padding = new Thickness(8, 6, 8, 6), MinWidth = 220 };
+        private readonly CheckBox stopOnClose = new CheckBox { Content = "Stop the AI server when I close Toolbox", Margin = new Thickness(0, 10, 0, 0) };
+        private readonly TextBox logBox = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Consolas"), FontSize = 12, Height = 160,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
+        private readonly StringBuilder logText = new StringBuilder();
+        private readonly DispatcherTimer poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        private bool busy;
+
+        internal bool IsWorking { get { return busy; } }
+        internal bool StopOnClose { get { return settings.StopOnClose; } }
+
+        internal RoundtableView()
+        {
+            settings = LocalData.LoadPreferences(LocalData.SettingsPath("roundtable"), new RoundtableSettings(), null, null);
+            launcher = new RoundtableLauncher(line => Dispatcher.BeginInvoke(new Action(() => AppendLog(line))));
+
+            var page = new StackPanel { Margin = new Thickness(0, 22, 8, 12), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
+            page.Children.Add(new TextBlock { Text = "AI Roundtable", FontSize = 29, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+            page.Children.Add(Caption("Claude, GPT and Gemini in one group chat with projects, live debates and graphs. Runs on your own Claude, ChatGPT and Google AI plans.", 0, 18));
+
+            // Hero card: status + Launch / Stop
+            var hero = Card();
+            var heroStack = new StackPanel();
+            heroStack.Children.Add(statusTitle);
+            heroStack.Children.Add(statusDetail);
+            var actions = new WrapPanel();
+            launch.SetResourceReference(StyleProperty, "PrimaryButton");
+            actions.Children.Add(launch); actions.Children.Add(stop); actions.Children.Add(openData);
+            heroStack.Children.Add(actions);
+            hero.Child = heroStack;
+            page.Children.Add(hero);
+
+            // Requirements
+            var req = Card();
+            var reqStack = new StackPanel();
+            reqStack.Children.Add(Title("What it needs"));
+            reqStack.Children.Add(Caption("Each AI runs through its own command-line tool, signed in with your plan. Missing ones are skipped in chats.", 0, 10));
+            reqStack.Children.Add(requirements);
+            var recheck = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+            recheck.Click += delegate { RenderRequirements(); };
+            reqStack.Children.Add(recheck);
+            req.Child = reqStack;
+            page.Children.Add(req);
+
+            // Settings
+            var prefs = Card();
+            var prefStack = new StackPanel();
+            prefStack.Children.Add(Title("Settings"));
+            prefStack.Children.Add(new Label { Content = "Your name in chats" });
+            userName.Text = settings.UserName ?? "";
+            userName.HorizontalAlignment = HorizontalAlignment.Left;
+            userName.LostFocus += delegate { SaveSettings(); };
+            prefStack.Children.Add(userName);
+            stopOnClose.IsChecked = settings.StopOnClose;
+            stopOnClose.Click += delegate { SaveSettings(); };
+            prefStack.Children.Add(stopOnClose);
+            prefStack.Children.Add(Caption("Like a game launcher, closing Toolbox leaves Roundtable running unless you tick this.", 4, 0));
+            prefs.Child = prefStack;
+            page.Children.Add(prefs);
+
+            // Version + log
+            var about = Card();
+            var aboutStack = new StackPanel();
+            aboutStack.Children.Add(Title("Version"));
+            aboutStack.Children.Add(versionText);
+            var aboutActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var reinstall = new Button { Content = "Repair install", Margin = new Thickness(0, 0, 8, 0) };
+            reinstall.Click += async delegate { await Run("Repairing…", () => Task.Run(() => RoundtableLauncher.Install())); };
+            var showLog = new Button { Content = "Show log" };
+            showLog.Click += delegate
+            {
+                var visible = logBox.Visibility == Visibility.Visible;
+                logBox.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+                showLog.Content = visible ? "Show log" : "Hide log";
+            };
+            aboutActions.Children.Add(reinstall); aboutActions.Children.Add(showLog);
+            aboutStack.Children.Add(aboutActions);
+            aboutStack.Children.Add(logBox);
+            about.Child = aboutStack;
+            page.Children.Add(about);
+
+            Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+
+            launch.Click += async delegate { await Launch(); };
+            stop.Click += async delegate { await Run("Stopping…", () => launcher.StopAsync()); };
+            openData.Click += delegate { Guard(RoundtableLauncher.OpenDataFolder); };
+            poll.Tick += async delegate { if (!busy && IsVisible) await RefreshState(); };
+            IsVisibleChanged += async delegate { if (IsVisible) { poll.Start(); await RefreshState(); } else poll.Stop(); };
+            RenderRequirements();
+        }
+
+        private async Task Launch()
+        {
+            SaveSettings();
+            await Run("Starting AI Roundtable…", async () =>
+            {
+                await launcher.StartAsync(settings.UserName, CancellationToken.None);
+                RoundtableLauncher.OpenWindow();
+            });
+        }
+
+        private async Task Run(string message, Func<Task> action)
+        {
+            if (busy) return;
+            busy = true;
+            launch.IsEnabled = stop.IsEnabled = false;
+            statusDetail.Text = message;
+            try { await action(); }
+            catch (Exception exception)
+            {
+                var text = exception.GetBaseException().Message;
+                AppendLog("Error: " + text);
+                MessageBox.Show(Window.GetWindow(this), text, "AI Roundtable", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            finally { busy = false; }
+            await RefreshState(); // C# 5: no await inside finally
+        }
+
+        private async Task RefreshState()
+        {
+            var up = await Task.Run(() => RoundtableLauncher.IsServerUp());
+            var installed = RoundtableLauncher.InstalledVersion();
+            var bundled = RoundtableLauncher.BundledVersion();
+            if (up)
+            {
+                statusTitle.Text = "● Running";
+                statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+                statusDetail.Text = "Open at " + RoundtableLauncher.Url + " . Launch opens another window.";
+            }
+            else
+            {
+                statusTitle.Text = bundled == null && installed == null ? "Not included in this build" : installed == null ? "Ready to install" : bundled != null && bundled != installed ? "Update ready" : "Ready to launch";
+                statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                statusDetail.Text = installed == null ? "Launch installs it to your app data first (a few seconds)." : "Launch starts the server and opens Roundtable in its own window.";
+            }
+            launch.Content = up ? "▶  Open window" : installed == null ? "⬇  Install & launch" : bundled != null && bundled != installed ? "⬆  Update & launch" : "▶  Launch";
+            launch.IsEnabled = !busy && (bundled != null || installed != null);
+            stop.IsEnabled = !busy && up;
+            versionText.Text = "Bundled with this Toolbox: " + (bundled ?? "none") + "   ·   Installed: " + (installed ?? "not yet") +
+                "\nApp files: " + RoundtableLauncher.Root + "\nChats and memory (kept across updates): " + RoundtableLauncher.DataFolder;
+        }
+
+        internal async Task StopIfConfigured()
+        {
+            if (settings.StopOnClose && await Task.Run(() => RoundtableLauncher.IsServerUp())) await launcher.StopAsync();
+        }
+
+        private void RenderRequirements()
+        {
+            requirements.Children.Clear();
+            foreach (var item in RoundtableLauncher.CheckRequirements())
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+                var mark = new TextBlock { Text = item.Ok ? "✓" : "✗", FontSize = 16, FontWeight = FontWeights.Bold, Width = 26, VerticalAlignment = VerticalAlignment.Top };
+                mark.SetResourceReference(TextBlock.ForegroundProperty, item.Ok ? "Accent" : "PinkAccent");
+                DockPanel.SetDock(mark, Dock.Left);
+                row.Children.Add(mark);
+                if (!item.Ok)
+                {
+                    var get = new Button { Content = "How to install", MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Top };
+                    var link = item.Link;
+                    get.Click += delegate { Guard(() => Process.Start(new ProcessStartInfo(link) { UseShellExecute = true })); };
+                    DockPanel.SetDock(get, Dock.Right);
+                    row.Children.Add(get);
+                }
+                var text = new StackPanel();
+                text.Children.Add(new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold });
+                text.Children.Add(Caption(item.Ok ? item.Path : item.Help, 0, 0));
+                row.Children.Add(text);
+                requirements.Children.Add(row);
+            }
+        }
+
+        private void SaveSettings()
+        {
+            settings.UserName = string.IsNullOrWhiteSpace(userName.Text) ? Environment.UserName : userName.Text.Trim();
+            settings.StopOnClose = stopOnClose.IsChecked == true;
+            Guard(() => LocalData.Save("roundtable", settings));
+        }
+
+        private void AppendLog(string line)
+        {
+            logText.AppendLine(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
+            if (logText.Length > 60000) logText.Remove(0, logText.Length - 50000);
+            logBox.Text = logText.ToString();
+            logBox.ScrollToEnd();
+        }
+
+        private void Guard(Action action)
+        {
+            try { action(); }
+            catch (Exception exception) { AppendLog("Error: " + exception.GetBaseException().Message); }
+        }
+
+        private static Border Card()
+        {
+            var border = new Border { Padding = new Thickness(15), Margin = new Thickness(0, 0, 0, 12) };
+            border.SetResourceReference(StyleProperty, "Surface");
+            return border;
+        }
+
+        private static TextBlock Title(string text)
+        {
+            var block = new TextBlock { Text = text };
+            block.SetResourceReference(StyleProperty, "SectionTitle");
+            return block;
+        }
+
+        private static TextBlock Caption(string text, double top, double bottom)
+        {
+            var block = new TextBlock { Text = text, Margin = new Thickness(0, top, 0, bottom) };
+            block.SetResourceReference(StyleProperty, "Caption");
+            return block;
+        }
+    }
+}

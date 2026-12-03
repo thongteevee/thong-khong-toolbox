@@ -24,7 +24,9 @@ namespace Toolbox
                 new HomeApp { Name = "Sling Shift Auto Apply", Detail = "Preview and apply for shifts around your calendar.",
                     Icon = "\uE787", Open = new ToolCommand(() => Get<RadioButton>("SlingNav").IsChecked = true) },
                 new HomeApp { Name = "WinOpt", Detail = "Find identical file contents without changing your files.",
-                    Icon = "\uEDA2", Open = new ToolCommand(() => Get<RadioButton>("WinOptNav").IsChecked = true) }
+                    Icon = "\uEDA2", Open = new ToolCommand(() => Get<RadioButton>("WinOptNav").IsChecked = true) },
+                new HomeApp { Name = "AI Roundtable", Detail = "Claude, GPT and Gemini in one group chat. Launches the Roundtable app.",
+                    Icon = "\uE716", Open = new ToolCommand(() => Get<RadioButton>("RoundtableNav").IsChecked = true) }
             };
             var search = Get<TextBox>("AppSearch");
             search.TextChanged += delegate { FilterApps(); };
@@ -45,6 +47,7 @@ namespace Toolbox
             Get<RadioButton>("HomeNav").ToolTip = "Home · Ctrl+1";
             Get<RadioButton>("SlingNav").ToolTip = "Sling · Ctrl+2";
             Get<RadioButton>("WinOptNav").ToolTip = "WinOpt · Ctrl+3";
+            Get<RadioButton>("RoundtableNav").ToolTip = "AI Roundtable · Ctrl+4";
             Get<RadioButton>("SettingsNav").ToolTip = "Settings · Ctrl+,";
             FilterApps();
         }
@@ -62,7 +65,7 @@ namespace Toolbox
         internal bool HandleNavigationShortcut(Key key, ModifierKeys modifiers)
         {
             if (busy || workdayCancellation != null || modifiers != ModifierKeys.Control) return false;
-            var target = key == Key.D1 ? "Home" : key == Key.D2 ? "Sling" : key == Key.D3 ? "WinOpt" : key == Key.OemComma ? "Settings" :
+            var target = key == Key.D1 ? "Home" : key == Key.D2 ? "Sling" : key == Key.D3 ? "WinOpt" : key == Key.D4 ? "Roundtable" : key == Key.OemComma ? "Settings" :
                 key == Key.F ? "Home" : null;
             if (target == null) return false;
             Get<RadioButton>(target + "Nav").IsChecked = true;

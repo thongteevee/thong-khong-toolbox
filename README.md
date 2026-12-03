@@ -1,6 +1,6 @@
 # Thong Khong Toolbox
 
-Thong Khong Toolbox is a Windows desktop hub built in C# and WPF. **Sling Shift Auto Apply** compares open Sling shifts with your Google Calendar and submits applications for the shifts you select. **WinOpt** finds identical file contents in folders you choose, without changing your files. Both tools run inside the same window.
+Thong Khong Toolbox is a Windows desktop hub built in C# and WPF. **Sling Shift Auto Apply** compares open Sling shifts with your Google Calendar and submits applications for the shifts you select. **WinOpt** finds identical file contents in folders you choose, without changing your files. **AI Roundtable** launches a local group chat using your installed AI command-line tools. All three tools are available from the hub.
 
 **[Download Windows installer](https://github.com/thongteevee/thong-khong-toolbox/releases/latest/download/ThongKhongToolboxSetup.exe)** · **[Download portable EXE](https://github.com/thongteevee/thong-khong-toolbox/releases/latest/download/ThongKhongToolbox.exe)** · [Release notes and checksums](https://github.com/thongteevee/thong-khong-toolbox/releases/latest)
 
@@ -37,7 +37,17 @@ Links, cloud placeholders, system files, locked/inaccessible files, hard-linked 
 
 Storage information remains available on request, alongside links to Task Manager, Startup apps and Installed apps. These are separate from duplicate discovery. WinOpt makes no claim that finding duplicates speeds up Windows or recovers storage.
 
-Search Home by app name or description. **Ctrl+F** opens search; **Ctrl+1/2/3** opens Home/Sling/WinOpt, and **Ctrl+,** opens Settings. Enter opens a single search match; Escape clears the search.
+## AI Roundtable (launcher)
+
+**AI Roundtable** is a separate app that Toolbox ships and launches, like a game launcher: Claude, GPT and Gemini in one group chat with projects, live timed debates and work sessions, graphs, diagrams and math. Open **Roundtable** from Home or the sidebar (**Ctrl+4**).
+
+- **Launch** installs the bundled app to `%LOCALAPPDATA%\ThongKhongToolbox\Roundtable\app-<version>` on first use, starts its local server (`localhost:3737`, this PC only) and opens it in its own window. A newer Toolbox build updates it the same way.
+- **Chats, uploads and memory** live in `...\Roundtable\data`. Install, update and repair never touch that folder, and old app versions are kept.
+- **Requirements** are checked on the page: Node.js plus the command-line tools signed in with your own plans: Claude Code (`claude`), Codex (`codex`) and Antigravity (`agy`). Missing AIs are skipped.
+- Closing Toolbox leaves Roundtable running unless **Stop the AI server when I close Toolbox** is ticked. **Stop** shuts it down and ends its AI processes.
+- Builds bundle the app from `..\Multi-AI-Ochestra` automatically, or pass `-RoundtableDirectory` to `Build.ps1` / `Build-Release.ps1`. Without it the page says the app is not included.
+
+Search Home by app name or description. **Ctrl+F** opens search; **Ctrl+1/2/3/4** opens Home/Sling/WinOpt/Roundtable, and **Ctrl+,** opens Settings. Enter opens a single search match; Escape clears the search.
 
 ## Set up live mode
 

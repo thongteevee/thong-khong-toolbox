@@ -1,0 +1,294 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32;
+
+namespace Toolbox.Roundtable
+{
+    // Launcher for AI Roundtable, the "game" the Toolbox ships with.
+    // The app files travel inside ThongKhongToolbox.exe as the "Roundtable.App.zip" resource.
+    // Install copies them to %LOCALAPPDATA%\ThongKhongToolbox\Roundtable\app-<version>.
+    // Chats, uploads and memory live in ...\Roundtable\data, which install and update never touch.
+    // Old app folders are kept (never deleted), per the repository's user-data rule.
+    internal sealed class RoundtableLauncher
+    {
+        internal const int Port = 3737;
+        internal const string ResourceName = "Roundtable.App.zip";
+        internal static readonly string Root = Path.Combine(LocalData.ToolboxFolder, "Roundtable");
+        internal static string DataFolder { get { return Path.Combine(Root, "data"); } }
+        internal static string Url { get { return "http://localhost:" + Port + "/"; } }
+        private static string CurrentMarker { get { return Path.Combine(Root, "current.txt"); } }
+
+        private Process server;
+        private readonly Action<string> log;
+
+        internal RoundtableLauncher(Action<string> logger) { log = logger ?? delegate { }; }
+
+        // ---------- Versions and install ----------
+        internal static string BundledVersion()
+        {
+            using (var stream = Bundle())
+            {
+                if (stream == null) return null;
+                using (var sha = SHA256.Create())
+                {
+                    var hash = sha.ComputeHash(stream);
+                    var text = new StringBuilder();
+                    for (var i = 0; i < 6; i++) text.Append(hash[i].ToString("x2"));
+                    return text.ToString();
+                }
+            }
+        }
+
+        internal static string InstalledVersion()
+        {
+            var folder = InstalledFolder();
+            return folder == null ? null : Path.GetFileName(folder).Substring("app-".Length);
+        }
+
+        internal static string InstalledFolder()
+        {
+            try
+            {
+                if (!File.Exists(CurrentMarker)) return null;
+                var name = File.ReadAllText(CurrentMarker).Trim();
+                if (!name.StartsWith("app-", StringComparison.Ordinal) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+                var folder = Path.Combine(Root, name);
+                return File.Exists(Path.Combine(folder, "server.js")) ? folder : null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        internal static bool UpdateAvailable()
+        {
+            var bundled = BundledVersion();
+            return bundled != null && bundled != InstalledVersion();
+        }
+
+        // Extracts the bundled app into a new versioned folder. Never overwrites or deletes existing folders.
+        internal static string Install()
+        {
+            var version = BundledVersion();
+            if (version == null) throw new InvalidOperationException("This Toolbox build does not include AI Roundtable. Rebuild with -RoundtableDirectory.");
+            var target = Path.Combine(Root, "app-" + version);
+            if (!File.Exists(Path.Combine(target, "server.js")))
+            {
+                var staging = Path.Combine(Root, "staging-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(staging);
+                using (var stream = Bundle())
+                using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
+                {
+                    var rootPath = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+                    foreach (var entry in zip.Entries)
+                    {
+                        var path = Path.GetFullPath(Path.Combine(staging, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                        if (!path.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe path in the Roundtable bundle.");
+                        if (entry.FullName.EndsWith("/", StringComparison.Ordinal)) { Directory.CreateDirectory(path); continue; }
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        using (var input = entry.Open())
+                        using (var output = File.Create(path)) input.CopyTo(output);
+                    }
+                }
+                if (!File.Exists(Path.Combine(staging, "server.js"))) throw new InvalidDataException("The Roundtable bundle is missing server.js.");
+                if (Directory.Exists(target)) target = Path.Combine(Root, "app-" + version + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                Directory.Move(staging, target);
+            }
+            Directory.CreateDirectory(DataFolder);
+            File.WriteAllText(CurrentMarker, Path.GetFileName(target));
+            return target;
+        }
+
+        private static Stream Bundle() { return Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName); }
+
+        // ---------- Requirements ----------
+        internal static string FindNode()
+        {
+            var found = FindOnPath("node");
+            if (found != null) return found;
+            foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
+            {
+                if (string.IsNullOrEmpty(folder)) continue;
+                var candidate = Path.Combine(folder, "nodejs", "node.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+            return null;
+        }
+
+        // Finds a command on PATH the way cmd.exe does (npm installs .cmd shims).
+        internal static string FindOnPath(string command)
+        {
+            var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            var extra = new List<string>(path.Split(Path.PathSeparator));
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            extra.Add(Path.Combine(home, ".local", "bin"));
+            extra.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
+            foreach (var folder in extra)
+            {
+                if (string.IsNullOrWhiteSpace(folder)) continue;
+                foreach (var extension in new[] { ".exe", ".cmd", ".bat", "" })
+                {
+                    try
+                    {
+                        var candidate = Path.Combine(folder.Trim().Trim('"'), command + extension);
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                    catch (ArgumentException) { }
+                }
+            }
+            return null;
+        }
+
+        internal sealed class Requirement
+        {
+            public string Name { get; set; }
+            public string Command { get; set; }
+            public string Path { get; set; }
+            public string Help { get; set; }
+            public string Link { get; set; }
+            public bool Ok { get { return Path != null; } }
+        }
+
+        internal static List<Requirement> CheckRequirements()
+        {
+            return new List<Requirement> {
+                new Requirement { Name = "Node.js", Command = "node", Path = FindNode(), Help = "Runs the Roundtable server. Install the LTS version.", Link = "https://nodejs.org/" },
+                new Requirement { Name = "Claude (Claude Code)", Command = "claude", Path = FindOnPath("claude"), Help = "npm i -g @anthropic-ai/claude-code, then run claude and /login with your Pro account.", Link = "https://docs.claude.com/en/docs/claude-code/setup" },
+                new Requirement { Name = "GPT (Codex CLI)", Command = "codex", Path = FindOnPath("codex"), Help = "npm i -g @openai/codex, then codex login with ChatGPT.", Link = "https://developers.openai.com/codex/cli" },
+                new Requirement { Name = "Gemini (Antigravity CLI)", Command = "agy", Path = FindOnPath("agy"), Help = "In PowerShell: irm https://antigravity.google/cli/install.ps1 | iex, then run agy to sign in.", Link = "https://antigravity.google/docs/cli/install" },
+            };
+        }
+
+        // ---------- Server ----------
+        internal static bool IsServerUp()
+        {
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create(Url + "api/meta");
+                request.Timeout = 1200;
+                request.Proxy = null;
+                using (var response = (HttpWebResponse)request.GetResponse()) return response.StatusCode == HttpStatusCode.OK;
+            }
+            catch (WebException) { return false; }
+        }
+
+        internal bool OwnsServer { get { return server != null && !server.HasExited; } }
+
+        internal async Task StartAsync(string userName, CancellationToken token)
+        {
+            if (await Task.Run(() => IsServerUp())) { log("Roundtable is already running."); return; }
+            var folder = InstalledFolder();
+            if (folder == null || UpdateAvailable())
+            {
+                log(folder == null ? "Installing AI Roundtable…" : "Updating AI Roundtable…");
+                folder = await Task.Run(() => Install());
+                log("Installed to " + folder);
+            }
+            var node = FindNode();
+            if (node == null) throw new InvalidOperationException("Node.js was not found. Install it from nodejs.org, then press Launch again.");
+            var info = new ProcessStartInfo(node, "server.js")
+            {
+                WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            info.EnvironmentVariables["DATA_DIR"] = DataFolder;
+            info.EnvironmentVariables["PORT"] = Port.ToString();
+            info.EnvironmentVariables["HOST"] = "127.0.0.1";
+            if (!string.IsNullOrWhiteSpace(userName)) info.EnvironmentVariables["USER_NAME"] = userName.Trim();
+            server = new Process { StartInfo = info, EnableRaisingEvents = true };
+            server.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) { if (args.Data != null) log(args.Data); };
+            server.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) { if (args.Data != null) log(args.Data); };
+            server.Exited += delegate { log("Roundtable server stopped."); };
+            log("Starting server…");
+            server.Start();
+            server.BeginOutputReadLine();
+            server.BeginErrorReadLine();
+            for (var waited = 0; waited < 20000; waited += 250)
+            {
+                token.ThrowIfCancellationRequested();
+                if (server.HasExited) throw new InvalidOperationException("The Roundtable server exited. See the log below.");
+                if (await Task.Run(() => IsServerUp())) { log("Ready at " + Url); return; }
+                await Task.Delay(250, token);
+            }
+            throw new TimeoutException("The Roundtable server did not answer within 20 seconds.");
+        }
+
+        // Asks the server to shut down (it stops its AI processes), then ends our process tree if still running.
+        internal async Task StopAsync()
+        {
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create(Url + "api/shutdown");
+                request.Method = "POST"; request.Timeout = 3000; request.Proxy = null; request.ContentLength = 0;
+                await Task.Run(() => { using (request.GetResponse()) { } });
+            }
+            catch (WebException) { }
+            for (var waited = 0; waited < 4000 && await Task.Run(() => IsServerUp()); waited += 250) await Task.Delay(250);
+            if (OwnsServer) server.WaitForExit(3000);
+            if (OwnsServer)
+            {
+                var kill = new ProcessStartInfo("taskkill", "/PID " + server.Id + " /T /F") { UseShellExecute = false, CreateNoWindow = true };
+                using (var process = Process.Start(kill)) process.WaitForExit(5000);
+            }
+            server = null;
+        }
+
+        // ---------- Game window ----------
+        // Opens Roundtable as its own app window (Edge app mode, separate profile), like a game launched from Steam.
+        internal static void OpenWindow()
+        {
+            var edge = FindEdge();
+            var profile = Path.Combine(Root, "window-profile");
+            if (edge != null)
+            {
+                var arguments = "--app=" + Url + " --user-data-dir=\"" + profile + "\" --window-size=1280,860 --no-first-run --no-default-browser-check";
+                Process.Start(new ProcessStartInfo(edge, arguments) { UseShellExecute = false });
+            }
+            else Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+        }
+
+        internal static string FindEdge()
+        {
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                try
+                {
+                    using (var key = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"))
+                    {
+                        var value = key == null ? null : key.GetValue(null) as string;
+                        if (!string.IsNullOrEmpty(value) && File.Exists(value.Trim('"'))) return value.Trim('"');
+                    }
+                }
+                catch (System.Security.SecurityException) { }
+            }
+            foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
+            {
+                if (string.IsNullOrEmpty(folder)) continue;
+                var candidate = Path.Combine(folder, "Microsoft", "Edge", "Application", "msedge.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+            return null;
+        }
+
+        internal static void OpenDataFolder()
+        {
+            Directory.CreateDirectory(DataFolder);
+            Process.Start(new ProcessStartInfo("explorer.exe", "\"" + DataFolder + "\"") { UseShellExecute = false });
+        }
+    }
+
+    public sealed class RoundtableSettings
+    {
+        public string UserName { get; set; }
+        public bool StopOnClose { get; set; }
+        public RoundtableSettings() { UserName = Environment.UserName; StopOnClose = false; }
+    }
+}
