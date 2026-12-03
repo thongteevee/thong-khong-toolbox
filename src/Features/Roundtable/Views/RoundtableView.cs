@@ -30,6 +30,7 @@ namespace Toolbox.Roundtable
         private readonly StringBuilder logText = new StringBuilder();
         private readonly DispatcherTimer poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         private bool busy;
+        private string lastError;
 
         internal bool IsWorking { get { return busy; } }
         internal bool StopOnClose { get { return settings.StopOnClose; } }
@@ -128,12 +129,15 @@ namespace Toolbox.Roundtable
         {
             if (busy) return;
             busy = true;
+            lastError = null;
             launch.IsEnabled = stop.IsEnabled = false;
             statusDetail.Text = message;
             try { await action(); }
             catch (Exception exception)
             {
                 var text = exception.GetBaseException().Message;
+                lastError = text;
+                logBox.Visibility = Visibility.Visible;
                 AppendLog("Error: " + text);
                 MessageBox.Show(Window.GetWindow(this), text, "AI Roundtable", MessageBoxButton.OK, MessageBoxImage.Information);
             }
@@ -143,7 +147,9 @@ namespace Toolbox.Roundtable
 
         private async Task RefreshState()
         {
+            if (busy) return;
             var up = await Task.Run(() => RoundtableLauncher.IsServerUp());
+            if (busy) return;
             var installed = RoundtableLauncher.InstalledVersion();
             var bundled = RoundtableLauncher.BundledVersion();
             if (up)
@@ -157,6 +163,7 @@ namespace Toolbox.Roundtable
                 statusTitle.Text = bundled == null && installed == null ? "Not included in this build" : installed == null ? "Ready to install" : bundled != null && bundled != installed ? "Update ready" : "Ready to launch";
                 statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
                 statusDetail.Text = installed == null ? "Launch installs it to your app data first (a few seconds)." : "Launch starts the server and opens Roundtable in its own window.";
+                if (lastError != null) { statusTitle.Text = "Launch failed"; statusDetail.Text = lastError + " See the log below, then retry Launch."; }
             }
             launch.Content = up ? "▶  Open window" : installed == null ? "⬇  Install & launch" : bundled != null && bundled != installed ? "⬆  Update & launch" : "▶  Launch";
             launch.IsEnabled = !busy && (bundled != null || installed != null);

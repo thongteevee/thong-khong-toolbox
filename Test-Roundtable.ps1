@@ -1,0 +1,23 @@
+param([string]$RoundtableDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Multi-AI-Ochestra'))
+$ErrorActionPreference = 'Stop'
+$output = Join-Path $PSScriptRoot ('dist\RoundtableTests\' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $output | Out-Null
+$stage = Join-Path $output 'bundle-source'
+New-Item -ItemType Directory -Path $stage | Out-Null
+foreach ($item in @('server.js', 'adapters.js', 'package.json', 'README.md', 'public')) {
+    Copy-Item -LiteralPath (Join-Path $RoundtableDirectory $item) -Destination $stage -Recurse
+}
+$bundle = Join-Path $output 'Roundtable.App.zip'
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $bundle
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$references = @('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Web.dll', 'System.Web.Extensions.dll', 'System.Net.Http.dll',
+    'System.Security.dll', 'System.IO.Compression.dll', 'System.Xaml.dll', 'System.Xml.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll',
+    'WPF\PresentationFramework.dll', 'WPF\UIAutomationTypes.dll') | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' -Recurse -File | Select-Object -ExpandProperty FullName)
+$sources += Join-Path $PSScriptRoot 'tests\Roundtable\LaunchChecks.cs'
+$executable = Join-Path $output 'RoundtableTests.exe'
+& (Join-Path $framework 'csc.exe') /nologo /target:exe /main:Toolbox.Tests.LaunchChecks /define:TOOLBOX_TEST_FIXTURES /codepage:65001 "/out:$executable" "/resource:$bundle,Roundtable.App.zip" $references $sources
+if ($LASTEXITCODE -ne 0) { throw 'Roundtable tests did not compile.' }
+& $executable
+if ($LASTEXITCODE -ne 0) { throw 'Roundtable tests failed.' }
+Write-Output ('Preserved isolated test files: ' + $output)

@@ -1,0 +1,53 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using Toolbox.Roundtable;
+
+namespace Toolbox.Tests
+{
+    internal static class LaunchChecks
+    {
+        private static int Main()
+        {
+            RoundtableLauncher launcher = null;
+            try
+            {
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                listener.Stop();
+                launcher = new RoundtableLauncher(Console.WriteLine, port);
+                Require(RoundtableLauncher.Url.StartsWith("http://127.0.0.1:"), "Default URL must match the IPv4 server binding.");
+                Require(!RoundtableLauncher.IsServerUp(launcher.ServerUrl), "Fixture port already in use.");
+                Directory.CreateDirectory(RoundtableLauncher.DataFolder);
+                var marker = Path.Combine(RoundtableLauncher.DataFolder, "preserve-fixture.txt");
+                File.WriteAllText(marker, "Created by this test run; preserve across install and launch.");
+                var timer = Stopwatch.StartNew();
+                launcher.StartAsync("Fixture user", CancellationToken.None).GetAwaiter().GetResult();
+                Require(timer.Elapsed < TimeSpan.FromSeconds(10), "Automatic launch took too long.");
+                Require(launcher.OwnsServer && RoundtableLauncher.IsServerUp(launcher.ServerUrl), "Launcher did not start a healthy server.");
+                var folder = RoundtableLauncher.InstalledFolder();
+                Require(folder != null && File.Exists(Path.Combine(folder, "public", "index.html")), "Bundled homepage missing.");
+                using (var client = new WebClient { Proxy = null })
+                    Require(client.DownloadString(launcher.ServerUrl).Contains("Roundtable"), "Homepage did not load.");
+                launcher.StartAsync("Fixture user", CancellationToken.None).GetAwaiter().GetResult();
+                Require(folder == RoundtableLauncher.InstalledFolder(), "Second launch reinstalled the running app.");
+                launcher.StopAsync().GetAwaiter().GetResult();
+                Require(!RoundtableLauncher.IsServerUp(launcher.ServerUrl), "Fixture server did not stop.");
+                Require(File.ReadAllText(marker).Contains("preserve across"), "Launch changed fixture data.");
+                Console.WriteLine("Passed C# automatic install/start, IPv4 readiness, homepage, repeat launch, stop and data preservation.");
+                return 0;
+            }
+            catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
+            finally
+            {
+                // Only the server owned by this fixture may be stopped. Preserve every fixture file.
+                if (launcher != null && launcher.OwnsServer) launcher.StopAsync().GetAwaiter().GetResult();
+            }
+        }
+        private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
+    }
+}

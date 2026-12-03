@@ -24,13 +24,21 @@ namespace Toolbox.Roundtable
         internal const string ResourceName = "Roundtable.App.zip";
         internal static readonly string Root = Path.Combine(LocalData.ToolboxFolder, "Roundtable");
         internal static string DataFolder { get { return Path.Combine(Root, "data"); } }
-        internal static string Url { get { return "http://localhost:" + Port + "/"; } }
+        internal static string Url { get { return "http://127.0.0.1:" + Port + "/"; } }
         private static string CurrentMarker { get { return Path.Combine(Root, "current.txt"); } }
 
         private Process server;
         private readonly Action<string> log;
+        private readonly int serverPort;
+        internal string ServerUrl { get { return "http://127.0.0.1:" + serverPort + "/"; } }
 
-        internal RoundtableLauncher(Action<string> logger) { log = logger ?? delegate { }; }
+        internal RoundtableLauncher(Action<string> logger) : this(logger, Port) { }
+        internal RoundtableLauncher(Action<string> logger, int port)
+        {
+            if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException("port");
+            log = logger ?? delegate { };
+            serverPort = port;
+        }
 
         // ---------- Versions and install ----------
         internal static string BundledVersion()
@@ -170,9 +178,14 @@ namespace Toolbox.Roundtable
         // ---------- Server ----------
         internal static bool IsServerUp()
         {
+            return IsServerUp(Url);
+        }
+
+        internal static bool IsServerUp(string baseUrl)
+        {
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create(Url + "api/meta");
+                var request = (HttpWebRequest)WebRequest.Create(baseUrl + "api/meta");
                 request.Timeout = 1200;
                 request.Proxy = null;
                 using (var response = (HttpWebResponse)request.GetResponse()) return response.StatusCode == HttpStatusCode.OK;
@@ -184,7 +197,7 @@ namespace Toolbox.Roundtable
 
         internal async Task StartAsync(string userName, CancellationToken token)
         {
-            if (await Task.Run(() => IsServerUp())) { log("Roundtable is already running."); return; }
+            if (await Task.Run(() => IsServerUp(ServerUrl))) { log("Roundtable is already running."); return; }
             var folder = InstalledFolder();
             if (folder == null || UpdateAvailable())
             {
@@ -200,7 +213,7 @@ namespace Toolbox.Roundtable
                 RedirectStandardOutput = true, RedirectStandardError = true,
             };
             info.EnvironmentVariables["DATA_DIR"] = DataFolder;
-            info.EnvironmentVariables["PORT"] = Port.ToString();
+            info.EnvironmentVariables["PORT"] = serverPort.ToString();
             info.EnvironmentVariables["HOST"] = "127.0.0.1";
             if (!string.IsNullOrWhiteSpace(userName)) info.EnvironmentVariables["USER_NAME"] = userName.Trim();
             server = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -211,11 +224,12 @@ namespace Toolbox.Roundtable
             server.Start();
             server.BeginOutputReadLine();
             server.BeginErrorReadLine();
-            for (var waited = 0; waited < 20000; waited += 250)
+            var startupTime = Stopwatch.StartNew();
+            while (startupTime.Elapsed < TimeSpan.FromSeconds(20))
             {
                 token.ThrowIfCancellationRequested();
                 if (server.HasExited) throw new InvalidOperationException("The Roundtable server exited. See the log below.");
-                if (await Task.Run(() => IsServerUp())) { log("Ready at " + Url); return; }
+                if (await Task.Run(() => IsServerUp(ServerUrl))) { log("Ready at " + ServerUrl); return; }
                 await Task.Delay(250, token);
             }
             throw new TimeoutException("The Roundtable server did not answer within 20 seconds.");
@@ -226,12 +240,12 @@ namespace Toolbox.Roundtable
         {
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create(Url + "api/shutdown");
+                var request = (HttpWebRequest)WebRequest.Create(ServerUrl + "api/shutdown");
                 request.Method = "POST"; request.Timeout = 3000; request.Proxy = null; request.ContentLength = 0;
                 await Task.Run(() => { using (request.GetResponse()) { } });
             }
             catch (WebException) { }
-            for (var waited = 0; waited < 4000 && await Task.Run(() => IsServerUp()); waited += 250) await Task.Delay(250);
+            for (var waited = 0; waited < 4000 && await Task.Run(() => IsServerUp(ServerUrl)); waited += 250) await Task.Delay(250);
             if (OwnsServer) server.WaitForExit(3000);
             if (OwnsServer)
             {
