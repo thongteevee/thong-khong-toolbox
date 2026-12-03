@@ -168,7 +168,8 @@ async function main() {
             if (!context) {
                 try {
                     context = await chromium.launchPersistentContext(input.profile, {
-                        channel: 'msedge', headless: false, viewport: { width: 1440, height: 950 }, acceptDownloads: false
+                        channel: 'msedge', headless: false, chromiumSandbox: true,
+                        viewport: { width: 1440, height: 950 }, acceptDownloads: false
                     });
                     context.once('close', () => { context = null; });
                 } catch {
