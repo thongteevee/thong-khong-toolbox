@@ -1,8 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -21,6 +24,7 @@ namespace Toolbox.Tests
             {
                 NavigationChecks.Run();
                 RobustnessChecks.Run();
+                CheckUpdaterProgress();
                 var calls = 0;
                 var pending = new TaskCompletionSource<Version>();
                 var window = Create(token => { calls++; return pending.Task; });
@@ -93,6 +97,49 @@ namespace Toolbox.Tests
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+
+        private static void CheckUpdaterProgress()
+        {
+            var window = new UpdaterWindow("v1  →  v2");
+            var panel = (StackPanel)((Border)window.Content).Child;
+            var bar = panel.Children.OfType<ProgressBar>().Single();
+            window.Report("Downloading", 26);
+            Require(!bar.IsIndeterminate && bar.Value == 26, "Updater ignored download progress.");
+            window.Report("Installing", null);
+            Require(bar.IsIndeterminate, "Installer displayed a misleading percentage.");
+            window.Report("Update complete", 100);
+            Require(!bar.IsIndeterminate && bar.Value == 100, "Completed update displayed an empty bar.");
+            window.AllowClose();
+            window.Close();
+
+            var folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "download-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "fixture.exe");
+            var bytes = new byte[65536 * 3];
+            string hash;
+            using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
+            var progress = new System.Collections.Generic.List<double?>();
+            using (var http = new HttpClient(new FixtureResponse(bytes)))
+            {
+                var download = typeof(ToolboxUpdater).GetMethod("DownloadAsset", BindingFlags.NonPublic | BindingFlags.Static);
+                var task = (Task)download.Invoke(null, new object[] { http, "https://example.invalid/", file,
+                    hash + "  fixture.exe", "Downloading", (Action<string, double?>)((stage, percent) => progress.Add(percent)), CancellationToken.None });
+                Pump(() => task.IsCompleted, "download reporting");
+                task.GetAwaiter().GetResult();
+            }
+            Require(File.ReadAllBytes(file).SequenceEqual(bytes) && progress.Any(percent => percent > 0 && percent < 100) &&
+                progress.Contains(100) && !progress.Last().HasValue, "Updater did not stream and verify the download with real progress.");
+        }
+
+        private sealed class FixtureResponse : HttpMessageHandler
+        {
+            private readonly byte[] bytes;
+            internal FixtureResponse(byte[] bytes) { this.bytes = bytes; }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+            }
         }
 
         private static ToolboxWindow Create(Func<CancellationToken, Task<Version>> lookup)

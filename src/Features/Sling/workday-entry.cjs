@@ -131,16 +131,48 @@ async function autofillLogin(page, login) {
     const passwordField = await password.elementHandle();
     try {
         if (!isNjitWorkdayLogin(new URL(page.url()))) return false;
-        if (await userField.inputValue() || await passwordField.inputValue()) return true;
+        if (await userField.inputValue() || await passwordField.inputValue()) return 'existing';
         await userField.fill(login.Ucid, { timeout: 3000 });
         await passwordField.fill(login.Password, { timeout: 3000 });
-        return true;
+        return 'filled';
     } catch {
         throw new Error('Workday autofill could not finish. Sign in manually and try again.');
     } finally {
         await userField.dispose().catch(() => {});
         await passwordField.dispose().catch(() => {});
     }
+}
+
+async function submitNjitLogin(page) {
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+    if (!isNjitWorkdayLogin(new URL(page.url())) || await signIn.count() !== 1 || !await signIn.isVisible())
+        return false;
+    const button = await signIn.elementHandle();
+    try {
+        if (!isNjitWorkdayLogin(new URL(page.url()))) return false;
+        await button.click({ timeout: 5000 });
+        return true;
+    } finally { await button.dispose().catch(() => {}); }
+}
+
+async function chooseDuoPush(page, openedOptions) {
+    const url = new URL(page.url());
+    if (url.protocol !== 'https:' || !/^api-[a-z0-9]+\.duosecurity\.com$/i.test(url.hostname)) return null;
+    const pending = page.getByRole('heading', { name: /Check for a Duo Push|Verify with Duo Push|Enter the verification code/i });
+    if (await pending.first().isVisible()) return 'waiting';
+    const optionName = /^(?:(?:Verified )?Duo Push|Send (?:me )?a Push)(?:$|[\s:·,–-])/i;
+    const push = page.getByRole('button', { name: optionName }).or(page.getByRole('link', { name: optionName }));
+    if (await push.count() === 1 && await push.isVisible()) {
+        await push.click({ timeout: 5000 });
+        return 'waiting';
+    }
+    const other = page.getByRole('button', { name: 'Other options', exact: true })
+        .or(page.getByRole('link', { name: 'Other options', exact: true }));
+    if (!openedOptions && await other.count() === 1 && await other.isVisible()) {
+        await other.click({ timeout: 5000 });
+        return 'options';
+    }
+    return null;
 }
 
 async function signIn(page, login) {
@@ -150,6 +182,9 @@ async function signIn(page, login) {
     let returnedHome = false;
     let choseSso = false;
     let loginHandled = false;
+    let submitted = false;
+    let openedOptions = false;
+    let waitingForDuo = false;
     const deadline = Date.now() + 240000;
     while (Date.now() < deadline) {
         if (await ready.isVisible()) return;
@@ -166,7 +201,16 @@ async function signIn(page, login) {
             await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
             returnedHome = true;
         }
-        if (!loginHandled && login && isNjitWorkdayLogin(url)) loginHandled = await autofillLogin(page, login);
+        if (!loginHandled && login && isNjitWorkdayLogin(url)) {
+            const result = await autofillLogin(page, login);
+            loginHandled = Boolean(result);
+            if (result === 'filled') submitted = await submitNjitLogin(page);
+        }
+        if (submitted && !waitingForDuo) {
+            const duo = await chooseDuoPush(page, openedOptions);
+            if (duo === 'options') openedOptions = true;
+            if (duo === 'waiting') waitingForDuo = true;
+        }
         await new Promise(resolve => setTimeout(resolve, 600));
     }
     throw new Error('Sign-in timed out. Complete NJIT sign-in in Edge and try again.');
@@ -220,4 +264,4 @@ if (require.main === module) main().catch(() => {
     process.stdout.write(JSON.stringify('The Edge helper stopped. Check Workday before retrying.') + '\n');
 });
 
-module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin };
+module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin, submitNjitLogin, chooseDuoPush };

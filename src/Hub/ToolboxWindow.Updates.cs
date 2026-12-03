@@ -84,7 +84,7 @@ namespace Toolbox
         {
             var version = Get<Button>("InstallUpdate").Tag as Version;
             if (version == null) return;
-            if (busy || winOptView != null && winOptView.IsWorking)
+            if (busy || workdayCancellation != null || winOptView != null && winOptView.IsWorking)
             {
                 UpdateMessage("Finish the current task, then choose Update now to update Toolbox.");
                 return;
@@ -92,28 +92,67 @@ namespace Toolbox
             var ready = false;
             Get<Button>("StartupUpdateNow").IsEnabled = false;
             Get<Button>("CheckForUpdates").IsEnabled = false;
-            await Operation("Downloading the Toolbox update…", async delegate
+            var updater = new UpdaterWindow("v" + ToolboxReleases.CurrentVersion + "  →  v" + version)
             {
-                try
+                Owner = this,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            updater.Show();
+            using (var cancellation = new CancellationTokenSource())
+            {
+                updater.SetAction("Cancel", delegate
                 {
-                    var downloaded = await ToolboxUpdater.Download(version, message =>
+                    updater.SetAction(null, null);
+                    cancellation.Cancel();
+                });
+                await Operation("Downloading the Toolbox update…", async delegate
+                {
+                    try
                     {
-                        UpdateMessage(message);
-                        SetStatus(message);
-                    });
-                    UpdateMessage("Restarting Toolbox to install the update…");
-                    await downloaded.Launch();
-                    ready = true;
-                }
-                catch
-                {
-                    UpdateMessage("Update could not complete. Try again or use View release downloads.");
-                    throw;
-                }
-            });
+                        var downloaded = await ToolboxUpdater.Download(version, (stage, percent) =>
+                            updater.Report(stage, percent), cancellation.Token);
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        updater.SetAction(null, null);
+                        updater.Report("Starting installer", null);
+                        await downloaded.Launch();
+                        ready = true;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        if (cancellation.IsCancellationRequested)
+                        {
+                            updater.AllowClose();
+                            updater.Close();
+                            SetStatus("Update canceled.");
+                        }
+                        else ShowUpdateFailure(updater, "The download timed out.");
+                    }
+                    catch (Exception exception)
+                    {
+                        ShowUpdateFailure(updater, exception.GetBaseException().Message);
+                    }
+                });
+            }
             Get<Button>("StartupUpdateNow").IsEnabled = true;
             Get<Button>("CheckForUpdates").IsEnabled = !updateChecking;
-            if (ready) Close();
+            if (ready)
+            {
+                updater.AllowClose();
+                updater.Close();
+                Close();
+            }
+        }
+
+        private void ShowUpdateFailure(UpdaterWindow updater, string message)
+        {
+            SetStatus("Update couldn’t finish.");
+            updater.Report("Update couldn’t finish", 0, message);
+            updater.AllowClose();
+            updater.SetAction("Retry", async delegate
+            {
+                updater.Close();
+                await InstallAvailableUpdate();
+            });
         }
     }
 }

@@ -121,8 +121,10 @@ namespace Toolbox
                 Get<Button>("CurrentTimesheets").IsEnabled = false;
                 Get<Button>("RefreshTimesheetsButton").IsEnabled = false;
                 Get<Button>("CancelWorkday").Visibility = Visibility.Visible;
-                SetWorkdayResult("Opening Edge. Complete NJIT sign-in if prompted.");
-                try { SetWorkdayResult(await WorkdayEntry.Add(days, ReadWorkdayLogin(), cancel.Token)); }
+                var login = ReadWorkdayLogin();
+                SetWorkdayResult(login == null ? "Opening Edge. Complete NJIT sign-in if prompted." :
+                    "Opening Edge. Approve Duo Push on your phone when prompted.");
+                try { SetWorkdayResult(await WorkdayEntry.Add(days, login, cancel.Token)); }
                 catch (OperationCanceledException) { SetWorkdayResult("Stopped. Check Workday for any entries already saved."); }
                 catch (Exception error) { SetWorkdayResult(error.Message); }
                 finally

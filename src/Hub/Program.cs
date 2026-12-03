@@ -1,6 +1,7 @@
 using System;
 using System.Net;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace Toolbox
@@ -13,7 +14,7 @@ namespace Toolbox
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             if (args.Length > 0 && args[0] == "--finish-update")
             {
-                try { ToolboxUpdater.Finish(args); }
+                try { RunUpdater(args); }
                 catch (Exception exception) { MessageBox.Show(exception.GetBaseException().Message, "Toolbox update", MessageBoxButton.OK, MessageBoxImage.Error); }
                 return;
             }
@@ -29,6 +30,32 @@ namespace Toolbox
                 try { new Application().Run(new ToolboxWindow()); }
                 catch (Exception exception) { MessageBox.Show(exception.GetBaseException().Message, "Thong Khong Toolbox", MessageBoxButton.OK, MessageBoxImage.Error); }
             }
+        }
+
+        private static void RunUpdater(string[] args)
+        {
+            var window = new UpdaterWindow("v" + ToolboxReleases.CurrentVersion);
+            window.Report("Waiting for Toolbox to close", null);
+            window.Loaded += async delegate
+            {
+                try
+                {
+                    var target = await Task.Run(() => ToolboxUpdater.Finish(args, (stage, percent) =>
+                        window.Dispatcher.Invoke(() => window.Report(stage, percent))));
+                    window.Report("Update complete", 100, "Reopening Toolbox…");
+                    await Task.Delay(450);
+                    ToolboxUpdater.Reopen(target);
+                    window.AllowClose();
+                    window.Close();
+                }
+                catch (Exception exception)
+                {
+                    window.Report("Update couldn’t finish", 0, exception.GetBaseException().Message);
+                    window.AllowClose();
+                    window.SetAction("Close", window.Close);
+                }
+            };
+            new Application().Run(window);
         }
     }
 }
