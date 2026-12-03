@@ -3,6 +3,7 @@
 const { chromium } = require('./playwright-core');
 
 const timeEntry = 'https://wd108.myworkday.com/njit/d/task/2998$10895.htmld';
+const workdayIdentity = 'https://identity.wd108.myworkday.com';
 const dayMs = 86400000;
 const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -175,10 +176,16 @@ async function chooseDuoPush(page, openedOptions) {
     return null;
 }
 
+function isWorkdayTimeout(url) {
+    return url.origin === workdayIdentity && /^\/wday\/authgwy\/njit\/upc\/signout\/timeout\/?$/.test(url.pathname);
+}
+
 async function signIn(page, login) {
     page.setDefaultTimeout(10000);
-    await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    if (!isWorkdayTimeout(new URL(page.url())))
+        await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const ready = page.getByRole('heading', { name: 'Summary', exact: true });
+    let recoveredTimeout = false;
     let returnedHome = false;
     let choseSso = false;
     let loginHandled = false;
@@ -187,9 +194,24 @@ async function signIn(page, login) {
     let waitingForDuo = false;
     const deadline = Date.now() + 240000;
     while (Date.now() < deadline) {
-        if (await ready.isVisible()) return;
         const url = new URL(page.url());
-        if (!choseSso && url.hostname === 'identity.wd108.myworkday.com') {
+        if (url.origin === 'https://wd108.myworkday.com' && await ready.isVisible()) return;
+        if (isWorkdayTimeout(url)) {
+            if (submitted) throw new Error('Workday ended the sign-in session. Try again from Toolbox.');
+            const restart = page.getByRole('button', { name: 'Sign In', exact: true })
+                .or(page.getByRole('link', { name: 'Sign In', exact: true }));
+            if (!recoveredTimeout && await restart.count() === 1 && await restart.isVisible()) {
+                if (!isWorkdayTimeout(new URL(page.url()))) continue;
+                await restart.click({ timeout: 8000 });
+                recoveredTimeout = true;
+                returnedHome = false;
+                choseSso = false;
+                loginHandled = false;
+            }
+            await new Promise(resolve => setTimeout(resolve, 600));
+            continue;
+        }
+        if (!choseSso && url.origin === workdayIdentity) {
             const sso = page.getByRole('button', { name: 'NJIT SSO', exact: true })
                 .or(page.getByRole('link', { name: 'NJIT SSO', exact: true }));
             if (await sso.isVisible()) {
@@ -218,16 +240,22 @@ async function signIn(page, login) {
 
 async function run(context, input) {
     const results = [];
+    let page;
+    let activeDay;
     try {
-        const page = context.pages()[0] ?? await context.newPage();
+        page = context.pages()[0] ?? await context.newPage();
         await signIn(page, input.login);
         input.login = null;
         for (const day of input.days) {
+            activeDay = day.Date;
             const saved = await addDay(page, day);
             results.push(day.Date + ' · ' + saved);
+            activeDay = null;
         }
     } catch (error) {
-        const message = error.name === 'TimeoutError' ? 'Workday did not respond as expected. Check Workday before retrying.' : error.message;
+        const message = activeDay && page && isWorkdayTimeout(new URL(page.url())) ?
+            activeDay + ' · Session expired. Check this date in Workday before retrying.' :
+            error.name === 'TimeoutError' ? 'Workday did not respond as expected. Check Workday before retrying.' : error.message;
         results.push(message.split('\n')[0]);
     } finally {
         input.login = null;
