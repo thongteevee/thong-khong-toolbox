@@ -185,7 +185,7 @@ async function signIn(page, login) {
     if (!isWorkdayTimeout(new URL(page.url())))
         await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const ready = page.getByRole('heading', { name: 'Summary', exact: true });
-    let recoveredTimeout = false;
+    let nextTimeoutRetry = 0;
     let returnedHome = false;
     let choseSso = false;
     let loginHandled = false;
@@ -200,10 +200,14 @@ async function signIn(page, login) {
             if (submitted) throw new Error('Workday ended the sign-in session. Try again from Toolbox.');
             const restart = page.getByRole('button', { name: 'Sign In', exact: true })
                 .or(page.getByRole('link', { name: 'Sign In', exact: true }));
-            if (!recoveredTimeout && await restart.count() === 1 && await restart.isVisible()) {
+            if (Date.now() >= nextTimeoutRetry && await restart.count() === 1 && await restart.isVisible()) {
                 if (!isWorkdayTimeout(new URL(page.url()))) continue;
-                await restart.click({ timeout: 8000 });
-                recoveredTimeout = true;
+                try {
+                    await restart.click({ timeout: Math.min(8000, Math.max(1, deadline - Date.now())) });
+                } catch (error) {
+                    if (error.name !== 'TimeoutError' || !isWorkdayTimeout(new URL(page.url()))) throw error;
+                }
+                nextTimeoutRetry = Date.now() + 3000;
                 returnedHome = false;
                 choseSso = false;
                 loginHandled = false;
@@ -235,6 +239,8 @@ async function signIn(page, login) {
         }
         await new Promise(resolve => setTimeout(resolve, 600));
     }
+    if (isWorkdayTimeout(new URL(page.url())))
+        throw new Error('Workday kept returning to the session timeout page. Try again from Toolbox.');
     throw new Error('Sign-in timed out. Complete NJIT sign-in in Edge and try again.');
 }
 
