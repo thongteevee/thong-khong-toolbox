@@ -144,11 +144,11 @@ async function autofillLogin(page, login) {
     }
 }
 
-async function submitNjitLogin(page) {
-    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
-    if (!isNjitWorkdayLogin(new URL(page.url())) || await signIn.count() !== 1 || !await signIn.isVisible())
+async function clickNjitSignInButton(page, name) {
+    const action = page.getByRole('button', { name, exact: true });
+    if (!isNjitWorkdayLogin(new URL(page.url())) || await action.count() !== 1 || !await action.isVisible())
         return false;
-    const button = await signIn.elementHandle();
+    const button = await action.elementHandle();
     try {
         if (!isNjitWorkdayLogin(new URL(page.url()))) return false;
         await button.click({ timeout: 5000 });
@@ -162,9 +162,14 @@ async function chooseDuoPush(page, openedOptions) {
     const pending = page.getByRole('heading', { name: /Check for a Duo Push|Verify with Duo Push|Enter the verification code/i });
     if (await pending.first().isVisible()) return 'waiting';
     const optionName = /^(?:(?:Verified )?Duo Push|Send (?:me )?a Push)(?:$|[\s:·,–-])/i;
-    const push = page.getByRole('button', { name: optionName }).or(page.getByRole('link', { name: optionName }));
-    if (await push.count() === 1 && await push.isVisible()) {
-        await push.click({ timeout: 5000 });
+    const push = page.getByRole('button', { name: optionName })
+        .or(page.getByRole('link', { name: optionName }))
+        .or(page.getByRole('option', { name: optionName }));
+    const count = await push.count();
+    const picker = page.getByRole('heading', { name: 'Select an option to log in', exact: true });
+    const choice = count === 0 && await picker.isVisible() ? page.getByText('Duo Push', { exact: true }) : push;
+    if (await choice.count() === 1 && await choice.isVisible()) {
+        await choice.click({ timeout: 5000 });
         return 'waiting';
     }
     const other = page.getByRole('button', { name: 'Other options', exact: true })
@@ -190,6 +195,7 @@ async function signIn(page, login) {
     let choseSso = false;
     let loginHandled = false;
     let submitted = false;
+    let verified = false;
     let openedOptions = false;
     let waitingForDuo = false;
     const deadline = Date.now() + 240000;
@@ -197,7 +203,7 @@ async function signIn(page, login) {
         const url = new URL(page.url());
         if (url.origin === 'https://wd108.myworkday.com' && await ready.isVisible()) return;
         if (isWorkdayTimeout(url)) {
-            if (submitted) throw new Error('Workday ended the sign-in session. Try again from Toolbox.');
+            if (submitted || verified) throw new Error('Workday ended the sign-in session. Try again from Toolbox.');
             const restart = page.getByRole('button', { name: 'Sign In', exact: true })
                 .or(page.getByRole('link', { name: 'Sign In', exact: true }));
             if (Date.now() >= nextTimeoutRetry && await restart.count() === 1 && await restart.isVisible()) {
@@ -230,9 +236,13 @@ async function signIn(page, login) {
         if (!loginHandled && login && isNjitWorkdayLogin(url)) {
             const result = await autofillLogin(page, login);
             loginHandled = Boolean(result);
-            if (result === 'filled') submitted = await submitNjitLogin(page);
+            if (result === 'filled') submitted = await clickNjitSignInButton(page, 'Sign in');
         }
-        if (submitted && !waitingForDuo) {
+        if (!verified && isNjitWorkdayLogin(new URL(page.url())) &&
+            await page.getByRole('heading', { name: 'Verify with NJIT Duo', exact: true }).isVisible()) {
+            verified = await clickNjitSignInButton(page, 'Verify');
+        }
+        if ((submitted || verified) && !waitingForDuo) {
             const duo = await chooseDuoPush(page, openedOptions);
             if (duo === 'options') openedOptions = true;
             if (duo === 'waiting') waitingForDuo = true;
@@ -298,4 +308,4 @@ if (require.main === module) main().catch(() => {
     process.stdout.write(JSON.stringify('The Edge helper stopped. Check Workday before retrying.') + '\n');
 });
 
-module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin, submitNjitLogin, chooseDuoPush };
+module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin, chooseDuoPush };
