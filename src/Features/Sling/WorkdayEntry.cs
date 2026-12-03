@@ -17,6 +17,12 @@ namespace Toolbox
     {
         private static Process helper;
 
+        internal sealed class Login
+        {
+            public string Ucid { get; set; }
+            public string Password { get; set; }
+        }
+
         internal sealed class Day
         {
             public string Date { get; set; }
@@ -36,12 +42,12 @@ namespace Toolbox
                         .ToString("0.##", CultureInfo.InvariantCulture) }).ToArray();
         }
 
-        internal static Task<string> Add(Day[] days, CancellationToken token)
+        internal static Task<string> Add(Day[] days, Login login, CancellationToken token)
         {
-            return Task.Run(() => Run(days, token), token);
+            return Task.Run(() => Run(days, login, token), token);
         }
 
-        private static string Run(Day[] days, CancellationToken token)
+        private static string Run(Day[] days, Login login, CancellationToken token)
         {
             var assembly = Assembly.GetExecutingAssembly();
             var folder = Path.Combine(LocalData.ToolboxFolder, "Workday");
@@ -83,6 +89,8 @@ namespace Toolbox
             if (helper == null || helper.HasExited)
             {
                 Stop();
+                foreach (var variable in new[] { "DEBUG", "PWDEBUG", "PLAYWRIGHT_DEBUG", "NODE_DEBUG", "NODE_OPTIONS", "NODE_PATH", "NODE_V8_COVERAGE" })
+                    info.EnvironmentVariables.Remove(variable);
                 try { helper = Process.Start(info); }
                 catch (Win32Exception) { throw new InvalidOperationException("Install Node.js to use Workday in Edge."); }
                 helper.BeginErrorReadLine();
@@ -93,9 +101,13 @@ namespace Toolbox
                 string output;
                 try
                 {
-                    var request = Encoding.UTF8.GetBytes(LocalData.Json().Serialize(new { days, profile = Path.Combine(folder, "EdgeProfile") }) + "\n");
-                    process.StandardInput.BaseStream.Write(request, 0, request.Length);
-                    process.StandardInput.BaseStream.Flush();
+                    var request = Encoding.UTF8.GetBytes(LocalData.Json().Serialize(new { days, login, profile = Path.Combine(folder, "EdgeProfile") }) + "\n");
+                    try
+                    {
+                        process.StandardInput.BaseStream.Write(request, 0, request.Length);
+                        process.StandardInput.BaseStream.Flush();
+                    }
+                    finally { Array.Clear(request, 0, request.Length); }
                     output = process.StandardOutput.ReadLine();
                 }
                 catch (IOException) { output = null; }

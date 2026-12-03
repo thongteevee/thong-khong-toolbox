@@ -122,6 +122,8 @@ The [website and Google OAuth handoff](docs/website-handoff.md) covers the produ
 
 Open **Sling → Timesheets**, select a week, and choose **Add hours to Workday**. The preview uses Sling-approved paid minutes by date, expressed as decimal hours to two places. Toolbox opens Edge, starts NJIT SSO, and remembers the session in an Edge profile dedicated to Toolbox. Complete any sign-in or Duo prompt that NJIT presents.
 
+For optional autofill, save your UCID and password under **Settings → Workday autofill**. Windows encrypts the login locally for your Windows account. Toolbox fills the official NJIT Workday sign-in page so you can press **Sign in** and complete Duo yourself. Use **Forget login** to clear the saved credentials.
+
 Toolbox adds **Worked Time** entries to empty, open dates and reports which dates it saved or skipped. Review the entries in Workday and submit them yourself. The browser helper is included in release builds. It requires Microsoft Edge and Node.js 20 or newer.
 
 To build the helper into the executable, pass `-PlaywrightCoreDirectory` to `Build.ps1` or `Build-Release.ps1` with the path to an installed `playwright-core` package directory.

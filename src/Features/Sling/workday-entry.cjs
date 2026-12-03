@@ -116,12 +116,40 @@ async function addDay(page, day) {
     throw new Error('Save could not be verified. Check Workday before retrying.');
 }
 
-async function signIn(page) {
+function isNjitWorkdayLogin(url) {
+    return url.origin === 'https://login.njit.edu' && !url.username && !url.password &&
+        /^\/app\/njit_workdayprod_1\/[a-zA-Z0-9]+\/sso\/saml\/?$/.test(url.pathname);
+}
+
+async function autofillLogin(page, login) {
+    if (!login?.Ucid || !login.Password || !isNjitWorkdayLogin(new URL(page.url()))) return false;
+    const user = page.getByLabel('UCID', { exact: true }).and(page.locator('input'));
+    const password = page.getByLabel('Password', { exact: true }).and(page.locator('input[type="password"]'));
+    if (await user.count() !== 1 || await password.count() !== 1 ||
+        !await user.isVisible() || !await password.isVisible()) return false;
+    const userField = await user.elementHandle();
+    const passwordField = await password.elementHandle();
+    try {
+        if (!isNjitWorkdayLogin(new URL(page.url()))) return false;
+        if (await userField.inputValue() || await passwordField.inputValue()) return true;
+        await userField.fill(login.Ucid, { timeout: 3000 });
+        await passwordField.fill(login.Password, { timeout: 3000 });
+        return true;
+    } catch {
+        throw new Error('Workday autofill could not finish. Sign in manually and try again.');
+    } finally {
+        await userField.dispose().catch(() => {});
+        await passwordField.dispose().catch(() => {});
+    }
+}
+
+async function signIn(page, login) {
     page.setDefaultTimeout(10000);
     await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const ready = page.getByRole('heading', { name: 'Summary', exact: true });
     let returnedHome = false;
     let choseSso = false;
+    let loginHandled = false;
     const deadline = Date.now() + 240000;
     while (Date.now() < deadline) {
         if (await ready.isVisible()) return;
@@ -138,6 +166,7 @@ async function signIn(page) {
             await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
             returnedHome = true;
         }
+        if (!loginHandled && login && isNjitWorkdayLogin(url)) loginHandled = await autofillLogin(page, login);
         await new Promise(resolve => setTimeout(resolve, 600));
     }
     throw new Error('Sign-in timed out. Complete NJIT sign-in in Edge and try again.');
@@ -147,7 +176,8 @@ async function run(context, input) {
     const results = [];
     try {
         const page = context.pages()[0] ?? await context.newPage();
-        await signIn(page);
+        await signIn(page, input.login);
+        input.login = null;
         for (const day of input.days) {
             const saved = await addDay(page, day);
             results.push(day.Date + ' · ' + saved);
@@ -155,6 +185,8 @@ async function run(context, input) {
     } catch (error) {
         const message = error.name === 'TimeoutError' ? 'Workday did not respond as expected. Check Workday before retrying.' : error.message;
         results.push(message.split('\n')[0]);
+    } finally {
+        input.login = null;
     }
     return results.join('\n');
 }
@@ -188,4 +220,4 @@ if (require.main === module) main().catch(() => {
     process.stdout.write(JSON.stringify('The Edge helper stopped. Check Workday before retrying.') + '\n');
 });
 
-module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked };
+module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin };

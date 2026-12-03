@@ -21,6 +21,7 @@ namespace Toolbox.Tests
             UnreadableAccounts(root);
             PreferenceRecovery(root);
             IncompleteAccounts(root);
+            WorkdayLoginStorage(root);
             RedirectHandling();
             DownloadCleanup(root);
             PortableBackups(root);
@@ -39,6 +40,24 @@ namespace Toolbox.Tests
                 "Unreadable connection file was not set aside.");
             accounts.SetSling(new SlingConnection { Token = "t", Org = "1", User = "2", Display = "x" });
             Require(new HubAccounts(folder).Sling != null, "Connections could not be saved again after recovery.");
+        }
+
+        private static void WorkdayLoginStorage(string root)
+        {
+            var folder = Path.Combine(root, "workday-login");
+            var path = Path.Combine(folder, "workday-login.dpapi");
+            var accounts = new HubAccounts(folder);
+            Require(accounts.WorkdayLogin == null, "Workday autofill was enabled by default.");
+            var login = new WorkdayEntry.Login { Ucid = "fixture-user", Password = "fixture-password" };
+            accounts.SetWorkdayLogin(login);
+            var stored = File.ReadAllBytes(path);
+            Require(!Encoding.UTF8.GetString(stored).Contains(login.Password), "The Workday password was visible on disk.");
+            var reopened = new HubAccounts(folder);
+            Require(reopened.WorkdayLogin.Ucid == login.Ucid && reopened.WorkdayLogin.Password == login.Password,
+                "Workday login did not round-trip through DPAPI.");
+            reopened.SetWorkdayLogin(null);
+            Require(new HubAccounts(folder).WorkdayLogin == null && !File.Exists(Path.Combine(folder, "accounts.dpapi")),
+                "Forgetting Workday login retained credentials or touched the Sling account vault.");
         }
 
         private static void RedirectHandling()

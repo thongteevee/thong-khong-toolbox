@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +14,7 @@ namespace Toolbox
         {
             WireMikuTheme();
             WireUpdateCheck();
+            WireWorkdayLogin();
             var demo = Get<CheckBox>("Demo");
             demo.IsChecked = settings.Demo;
             demo.Click += delegate
@@ -125,6 +127,62 @@ namespace Toolbox
                     SetStatus("Sling disconnected from Toolbox.");
                 });
             };
+        }
+
+        private void WireWorkdayLogin()
+        {
+            var ucid = Get<TextBox>("WorkdayUcid");
+            var password = Get<PasswordBox>("WorkdayPassword");
+            Get<Button>("SaveWorkdayLogin").Click += delegate
+            {
+                Guard(delegate
+                {
+                    try
+                    {
+                        var name = ucid.Text.Trim();
+                        if (String.IsNullOrWhiteSpace(name) || String.IsNullOrEmpty(password.Password))
+                            throw new InvalidOperationException("Enter your NJIT UCID and password.");
+                        accounts.SetWorkdayLogin(new WorkdayEntry.Login { Ucid = name, Password = password.Password });
+                        ShowWorkdayLogin(true);
+                    }
+                    finally { password.Clear(); }
+                });
+            };
+            Get<Button>("ForgetWorkdayLogin").Click += delegate
+            {
+                Guard(delegate
+                {
+                    accounts.SetWorkdayLogin(null);
+                    ucid.Clear();
+                    password.Clear();
+                    ShowWorkdayLogin(false);
+                });
+            };
+            Get<RadioButton>("SettingsNav").Checked += delegate
+            {
+                var saved = ReadWorkdayLogin();
+                ucid.Text = saved == null ? "" : saved.Ucid;
+                ShowWorkdayLogin(saved != null);
+            };
+            Get<RadioButton>("SettingsNav").Unchecked += delegate { password.Clear(); };
+        }
+
+        private WorkdayEntry.Login ReadWorkdayLogin()
+        {
+            try { return accounts.WorkdayLogin; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (Exception exception)
+            {
+                if (!LocalData.Unreadable(exception)) throw;
+                return null;
+            }
+        }
+
+        private void ShowWorkdayLogin(bool saved)
+        {
+            Get<TextBlock>("WorkdayLoginStatus").Text = saved ? "Saved on this Windows account." : "Autofill off.";
+            Get<Button>("ForgetWorkdayLogin").IsEnabled = saved;
         }
 
         private void FillCalendars(List<GoogleCalendar> items)

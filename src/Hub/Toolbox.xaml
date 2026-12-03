@@ -643,6 +643,26 @@
         </Border>
         <Border Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">
           <StackPanel>
+            <TextBlock Text="Workday autofill" Style="{StaticResource SectionTitle}"/>
+            <TextBlock x:Name="WorkdayLoginStatus" Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+            <WrapPanel>
+              <StackPanel Width="212" Margin="0,0,12,10" Style="{StaticResource Field}">
+                <Label Target="{Binding ElementName=WorkdayUcid}">NJIT UCID</Label>
+                <TextBox x:Name="WorkdayUcid"/>
+              </StackPanel>
+              <StackPanel Width="212" Margin="0,0,0,10" Style="{StaticResource Field}">
+                <Label Target="{Binding ElementName=WorkdayPassword}">Password</Label>
+                <PasswordBox x:Name="WorkdayPassword"/>
+              </StackPanel>
+            </WrapPanel>
+            <WrapPanel>
+              <Button x:Name="SaveWorkdayLogin" Content="Save for autofill" Style="{StaticResource PrimaryButton}" Margin="0,0,8,5"/>
+              <Button x:Name="ForgetWorkdayLogin" Content="Forget login" IsEnabled="False" Margin="0,0,0,5"/>
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">
+          <StackPanel>
             <TextBlock Text="Updates" Style="{StaticResource SectionTitle}"/>
             <TextBlock x:Name="ToolboxVersion" Style="{StaticResource Caption}" Margin="0,0,0,9"/>
             <TextBlock Text="Toolbox checks for updates when it starts. You choose when to download and restart." Style="{StaticResource Caption}" Margin="0,0,0,9"/>

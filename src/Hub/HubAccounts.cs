@@ -84,6 +84,18 @@ namespace Toolbox
 
         internal SlingConnection Sling { get { return current.Sling; } }
 
+        private string WorkdayLoginPath { get { return Path.Combine(Path.GetDirectoryName(path), "workday-login.dpapi"); } }
+
+        internal WorkdayEntry.Login WorkdayLogin
+        {
+            get { return LocalData.LoadSecret<WorkdayEntry.Login>(WorkdayLoginPath); }
+        }
+
+        internal void SetWorkdayLogin(WorkdayEntry.Login login)
+        {
+            LocalData.SaveSecret(WorkdayLoginPath, login);
+        }
+
         internal void ConfigureGoogle(GoogleCredential client)
         {
             var active = current.GoogleClient;

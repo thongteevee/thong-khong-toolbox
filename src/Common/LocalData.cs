@@ -82,14 +82,16 @@ namespace Toolbox
         internal static void SaveSecret<T>(string path, T value)
         {
             var bytes = Encoding.UTF8.GetBytes(Json().Serialize(value));
-            Write(path, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser));
+            try { Write(path, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser)); }
+            finally { Array.Clear(bytes, 0, bytes.Length); }
         }
 
         internal static T LoadSecret<T>(string path) where T : class
         {
             if (!File.Exists(path)) return null;
             var bytes = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
-            return Json().Deserialize<T>(Encoding.UTF8.GetString(bytes));
+            try { return Json().Deserialize<T>(Encoding.UTF8.GetString(bytes)); }
+            finally { Array.Clear(bytes, 0, bytes.Length); }
         }
     }
 }

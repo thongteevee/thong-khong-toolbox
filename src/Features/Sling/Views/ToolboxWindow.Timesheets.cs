@@ -122,7 +122,7 @@ namespace Toolbox
                 Get<Button>("RefreshTimesheetsButton").IsEnabled = false;
                 Get<Button>("CancelWorkday").Visibility = Visibility.Visible;
                 SetWorkdayResult("Opening Edge. Complete NJIT sign-in if prompted.");
-                try { SetWorkdayResult(await WorkdayEntry.Add(days, cancel.Token)); }
+                try { SetWorkdayResult(await WorkdayEntry.Add(days, ReadWorkdayLogin(), cancel.Token)); }
                 catch (OperationCanceledException) { SetWorkdayResult("Stopped. Check Workday for any entries already saved."); }
                 catch (Exception error) { SetWorkdayResult(error.Message); }
                 finally
