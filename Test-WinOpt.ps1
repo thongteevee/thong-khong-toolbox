@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Path $output | Out-Null
 [IO.File]::WriteAllText((Join-Path $output 'created-by-this-test-run.txt'), 'New isolated test run. All fixtures and outputs are retained.')
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' -File -Recurse | Select-Object -ExpandProperty FullName)
 $sources += Join-Path $PSScriptRoot 'tests\WinOpt\DuplicateTests.cs'
-$references = @('System.dll','System.Core.dll','System.Windows.Forms.dll','System.Web.dll','System.Web.Extensions.dll','System.Net.Http.dll','System.Security.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\UIAutomationTypes.dll') | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
+$references = @('System.dll','System.Core.dll','System.Windows.Forms.dll','System.Web.dll','System.Web.Extensions.dll','System.Net.Http.dll','System.Security.dll','System.IO.Compression.dll','System.Xml.dll','System.Xaml.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\UIAutomationTypes.dll') | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
 $layout = Join-Path $PSScriptRoot 'src\Features\WinOpt\Views\WinOpt.xaml'
 $exe = Join-Path $output 'DuplicateTests.exe'
 & $compiler /nologo /target:exe /main:DuplicateTests /codepage:65001 /warnaserror+ "/out:$exe" "/resource:$layout,WinOpt.xaml" $references $sources

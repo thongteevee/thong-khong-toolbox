@@ -132,6 +132,17 @@ namespace Toolbox.Tests
             Require(row.Period.Start == approved && row.Period.Approved, "The approved entry lost its edited date or status.");
             Require(!week.Rows[1].Period.Approved && !week.Rows[1].OriginalStart.HasValue,
                 "Pending time appeared approved or was presented as an original punch without history.");
+            row.Period.PaidMinutes = 175;
+            var additional = new TimesheetRow(row.Shift,
+                new WorkPeriod { Start = approved.AddHours(4), End = approved.AddHours(6), PaidMinutes = 120, Approved = true },
+                null, null);
+            week.Rows.Add(additional);
+            var workday = WorkdayEntry.Prepare(week);
+            Require(workday.Length == 1 && workday[0].Date == "2026-11-23" && workday[0].Hours == "4.92",
+                "Workday did not total approved paid minutes by the edited date.");
+            week.Unavailable = 1;
+            try { WorkdayEntry.Prepare(week); throw new Exception("Incomplete Sling hours were prepared for Workday."); }
+            catch (InvalidOperationException) { }
         }
 
         private static object Revision(string employee, string action, string type, DateTimeOffset to, DateTimeOffset? from, string editor = null)

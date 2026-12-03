@@ -469,10 +469,11 @@
           <TextBlock x:Name="TimesheetSummary" Style="{StaticResource Caption}" Margin="0,0,0,10"
                      AutomationProperties.LiveSetting="Polite"/>
           <WrapPanel Margin="0,0,0,12">
-            <Button x:Name="SubmitWorkday" Content="Submit to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
+            <Button x:Name="SubmitWorkday" Content="Add hours to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
                     Margin="0,0,10,4"/>
-            <TextBlock Text="Workday integration pending" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,0,4"/>
+            <Button x:Name="CancelWorkday" Content="Cancel" Visibility="Collapsed" Margin="0,0,10,4"/>
           </WrapPanel>
+          <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" Margin="0,0,0,8" Visibility="Collapsed"/>
           <ItemsControl x:Name="TimesheetRows">
             <ItemsControl.ItemTemplate>
               <DataTemplate>

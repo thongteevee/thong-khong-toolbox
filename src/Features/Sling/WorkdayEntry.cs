@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Toolbox
+{
+    internal static class WorkdayEntry
+    {
+        private static Process helper;
+
+        internal sealed class Day
+        {
+            public string Date { get; set; }
+            public string Hours { get; set; }
+        }
+
+        internal static Day[] Prepare(TimesheetWeek week)
+        {
+            var approved = week.Rows.Where(row => row.Period.Approved).ToArray();
+            if (week.Unavailable != 0 || approved.Any(row => !row.Period.PaidMinutes.HasValue))
+                throw new InvalidOperationException("Refresh Sling before adding hours. Some approved time may be missing.");
+            return approved.GroupBy(row => Planner.Local(row.Period.Start).Date).OrderBy(group => group.Key)
+                .Select(group => new { Date = group.Key, Minutes = group.Sum(row => row.Period.PaidMinutes.Value) })
+                .Where(day => day.Minutes > 0)
+                .Select(day => new Day { Date = day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    Hours = Math.Round(day.Minutes / 60, 2, MidpointRounding.AwayFromZero)
+                        .ToString("0.##", CultureInfo.InvariantCulture) }).ToArray();
+        }
+
+        internal static Task<string> Add(Day[] days, CancellationToken token)
+        {
+            return Task.Run(() => Run(days, token), token);
+        }
+
+        private static string Run(Day[] days, CancellationToken token)
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            var folder = Path.Combine(LocalData.ToolboxFolder, "Workday");
+            var bundle = Path.Combine(folder, "runtime-" + assembly.GetName().Version);
+            var script = Path.Combine(bundle, "workday-entry.cjs");
+            if (!File.Exists(script))
+            {
+                using (var zip = assembly.GetManifestResourceStream("Workday.Playwright.zip"))
+                using (var worker = assembly.GetManifestResourceStream("Workday.Entry.cjs"))
+                {
+                    if (zip == null || worker == null) throw new InvalidOperationException("This build does not include the Workday browser helper.");
+                    var staging = Path.Combine(folder, "runtime-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(staging);
+                    using (var archive = new ZipArchive(zip, ZipArchiveMode.Read))
+                    {
+                        foreach (var entry in archive.Entries)
+                        {
+                            var target = Path.GetFullPath(Path.Combine(staging, entry.FullName));
+                            if (!target.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidOperationException("Invalid browser helper package.");
+                            if (entry.Name.Length == 0) { Directory.CreateDirectory(target); continue; }
+                            Directory.CreateDirectory(Path.GetDirectoryName(target));
+                            using (var source = entry.Open())
+                            using (var file = new FileStream(target, FileMode.CreateNew)) source.CopyTo(file);
+                        }
+                    }
+                    using (var file = new FileStream(Path.Combine(staging, "workday-entry.cjs"), FileMode.CreateNew)) worker.CopyTo(file);
+                    try { Directory.Move(staging, bundle); }
+                    catch (IOException) { if (!File.Exists(script)) throw; }
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            var info = new ProcessStartInfo("node.exe", "\"" + script + "\"")
+            {
+                WorkingDirectory = bundle, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            if (helper == null || helper.HasExited)
+            {
+                Stop();
+                try { helper = Process.Start(info); }
+                catch (Win32Exception) { throw new InvalidOperationException("Install Node.js to use Workday in Edge."); }
+                helper.BeginErrorReadLine();
+            }
+            var process = helper;
+            using (token.Register(() => { try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } catch (Win32Exception) { } }))
+            {
+                string output;
+                try
+                {
+                    var request = Encoding.UTF8.GetBytes(LocalData.Json().Serialize(new { days, profile = Path.Combine(folder, "EdgeProfile") }) + "\n");
+                    process.StandardInput.BaseStream.Write(request, 0, request.Length);
+                    process.StandardInput.BaseStream.Flush();
+                    output = process.StandardOutput.ReadLine();
+                }
+                catch (IOException) { output = null; }
+                token.ThrowIfCancellationRequested();
+                if (String.IsNullOrEmpty(output)) throw new InvalidOperationException("The Edge helper stopped. Check Workday before retrying.");
+                return LocalData.Json().Deserialize<string>(output);
+            }
+        }
+
+        internal static void Stop()
+        {
+            if (helper == null) return;
+            try { if (!helper.HasExited) helper.StandardInput.Close(); }
+            catch (IOException) { }
+            helper.Dispose();
+            helper = null;
+        }
+    }
+}

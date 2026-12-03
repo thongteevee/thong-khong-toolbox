@@ -91,10 +91,13 @@ namespace Toolbox
             UpdateConnectionLabels();
             Closing += delegate(object sender, CancelEventArgs args)
             {
+                if (workdayCancellation != null)
+                { args.Cancel = true; workdayCancellation.Cancel(); return; }
                 if (winOptView != null && winOptView.IsWorking)
                 { args.Cancel = true; winOptView.CancelOperation(); Get<RadioButton>("WinOptNav").IsChecked = true; return; }
                 if (busy) { args.Cancel = true; SetStatus("Wait for the current operation to finish."); }
             };
+            Closed += delegate { WorkdayEntry.Stop(); };
             ResetReport();
             ShowHubPage("Home");
             if (startupNotice != null) SetStatus(startupNotice);

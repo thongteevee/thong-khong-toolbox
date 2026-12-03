@@ -118,4 +118,10 @@ The same suite checks Home search, keyboard navigation, and Sling's Today/Refres
 
 The [website and Google OAuth handoff](docs/website-handoff.md) covers the product page, download, privacy policy, terms, and Google Auth Platform settings.
 
-The [future Workday plan](docs/roadmap.md) records the deferred timesheet-submission idea. Current Sling timesheets remain read-only.
+### Add hours to NJIT Workday
+
+Open **Sling → Timesheets**, select a week, and choose **Add hours to Workday**. The preview uses Sling-approved paid minutes by date, expressed as decimal hours to two places. Toolbox opens Edge, starts NJIT SSO, and remembers the session in an Edge profile dedicated to Toolbox. Complete any sign-in or Duo prompt that NJIT presents.
+
+Toolbox adds **Worked Time** entries to empty, open dates and reports which dates it saved or skipped. Review the entries in Workday and submit them yourself. The browser helper is included in release builds. It requires Microsoft Edge and Node.js 20 or newer.
+
+To build the helper into the executable, pass `-PlaywrightCoreDirectory` to `Build.ps1` or `Build-Release.ps1` with the path to an installed `playwright-core` package directory.

@@ -1,7 +1,8 @@
 param(
     [string]$OutputDirectory,
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.0.0'
+    [string]$Version = '0.0.0',
+    [string]$PlaywrightCoreDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +22,7 @@ $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 if (Test-Path -LiteralPath (Join-Path $output 'ThongKhongToolbox.exe')) { throw 'Refusing to overwrite an existing build. Choose a new output directory.' }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $references = @('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Web.dll', 'System.Web.Extensions.dll', 'System.Net.Http.dll',
-    'System.Security.dll', 'System.Xaml.dll', 'System.Xml.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll',
+    'System.Security.dll', 'System.IO.Compression.dll', 'System.Xaml.dll', 'System.Xml.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll',
     'WPF\PresentationFramework.dll', 'WPF\UIAutomationTypes.dll') | ForEach-Object {
     '/reference:' + (Join-Path $framework $_)
 }
@@ -44,6 +45,16 @@ $metadata = Join-Path $output ('build-metadata-' + [Guid]::NewGuid().ToString('N
 if (Test-Path -LiteralPath $metadata) { throw 'Refusing to reuse existing build metadata.' }
 New-Item -ItemType Directory -Path $metadata | Out-Null
 $versionSource = Join-Path $metadata 'Version.cs'
+if ($PlaywrightCoreDirectory) {
+    $playwright = Get-Item -LiteralPath $PlaywrightCoreDirectory
+    if ($playwright.Name -ne 'playwright-core' -or -not (Test-Path -LiteralPath (Join-Path $playwright.FullName 'package.json'))) {
+        throw 'Pass the installed playwright-core package directory.'
+    }
+    $workdayBundle = Join-Path $metadata 'Workday.Playwright.zip'
+    Compress-Archive -LiteralPath $playwright.FullName -DestinationPath $workdayBundle
+    $workdayEntry = Join-Path $sourceRoot 'Features\Sling\workday-entry.cjs'
+    $resources += "/resource:$workdayBundle,Workday.Playwright.zip", "/resource:$workdayEntry,Workday.Entry.cjs"
+}
 try {
     Set-Content -LiteralPath $versionSource -Encoding ascii -Value @(
         "[assembly: System.Reflection.AssemblyVersionAttribute(`"$Version.0`")]"

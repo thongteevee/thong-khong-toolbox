@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,15 +13,18 @@ namespace Toolbox
     {
         private DateTime timesheetMonday;
         private TimesheetWeek timesheetWeek;
+        private CancellationTokenSource workdayCancellation;
 
         private void WireTimesheets()
         {
             Get<Button>("EarlierTimesheets").Click += async delegate { await ShowTimesheetWeek(timesheetMonday.AddDays(-7)); };
             Get<Button>("LaterTimesheets").Click += async delegate { await ShowTimesheetWeek(timesheetMonday.AddDays(7)); };
             Get<Button>("CurrentTimesheets").Click += async delegate { await ShowTimesheetWeek(CurrentTimesheetMonday()); };
+            Get<Button>("SubmitWorkday").Click += async delegate { await AddWorkdayHours(); };
+            Get<Button>("CancelWorkday").Click += delegate { if (workdayCancellation != null) workdayCancellation.Cancel(); };
             Get<Button>("RefreshTimesheetsButton").Click += async delegate
             {
-                if (busy) return;
+                if (busy || workdayCancellation != null) return;
                 ResetTimesheets();
                 await RefreshTimesheets();
             };
@@ -33,7 +37,7 @@ namespace Toolbox
 
         private async Task ShowTimesheetWeek(DateTime monday)
         {
-            if (busy || monday > CurrentTimesheetMonday() || monday == timesheetMonday) return;
+            if (busy || workdayCancellation != null || monday > CurrentTimesheetMonday() || monday == timesheetMonday) return;
             timesheetMonday = monday;
             ResetTimesheets();
             await RefreshTimesheets();
@@ -42,6 +46,8 @@ namespace Toolbox
         private void ResetTimesheets()
         {
             timesheetWeek = null;
+            Get<Button>("SubmitWorkday").IsEnabled = false;
+            Get<TextBlock>("WorkdayResult").Visibility = Visibility.Collapsed;
             Get<TextBlock>("TimesheetWeekLabel").Text = WeekLabel(timesheetMonday);
             Get<ItemsControl>("TimesheetRows").ItemsSource = null;
             Get<Button>("LaterTimesheets").IsEnabled = timesheetMonday < CurrentTimesheetMonday();
@@ -70,6 +76,7 @@ namespace Toolbox
                     else if (approved.Any(row => !row.Period.PaidMinutes.HasValue))
                         summary.Text += " · some paid minutes unavailable";
                     if (timesheetWeek.Unavailable > 0) summary.Text += " · some records unavailable";
+                    UpdateWorkdayButton();
                     SetStatus("Sling timesheets loaded.");
                 }
                 catch (InvalidOperationException error) { ShowTimesheetError(summary, error); }
@@ -82,6 +89,62 @@ namespace Toolbox
         {
             summary.Text = "Couldn’t load Sling timesheets. Try Refresh Sling.";
             SetStatus(error.Message);
+        }
+
+        private void UpdateWorkdayButton()
+        {
+            Get<Button>("SubmitWorkday").IsEnabled = timesheetWeek != null && timesheetWeek.Rows.Any(row => row.Period.Approved)
+                && workdayCancellation == null;
+        }
+
+        private async Task AddWorkdayHours()
+        {
+            if (busy || timesheetWeek == null || workdayCancellation != null) return;
+            WorkdayEntry.Day[] days;
+            try { days = WorkdayEntry.Prepare(timesheetWeek); }
+            catch (InvalidOperationException error) { SetWorkdayResult(error.Message); return; }
+            if (days.Length == 0) { SetWorkdayResult("No approved hours to add."); return; }
+            var review = String.Join(Environment.NewLine, days.Select(day =>
+                DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Hours + " h"));
+            if (MessageBox.Show(this, review + Environment.NewLine + Environment.NewLine +
+                "Save these hours in Workday for you to review and submit later?", "Add Workday hours",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+
+            using (var cancel = new CancellationTokenSource())
+            {
+                workdayCancellation = cancel;
+                UpdateWorkdayButton();
+                Get<FrameworkElement>("Heading").IsEnabled = false;
+                Get<FrameworkElement>("Navigation").IsEnabled = false;
+                Get<Button>("EarlierTimesheets").IsEnabled = false;
+                Get<Button>("LaterTimesheets").IsEnabled = false;
+                Get<Button>("CurrentTimesheets").IsEnabled = false;
+                Get<Button>("RefreshTimesheetsButton").IsEnabled = false;
+                Get<Button>("CancelWorkday").Visibility = Visibility.Visible;
+                SetWorkdayResult("Opening Edge. Complete NJIT sign-in if prompted.");
+                try { SetWorkdayResult(await WorkdayEntry.Add(days, cancel.Token)); }
+                catch (OperationCanceledException) { SetWorkdayResult("Stopped. Check Workday for any entries already saved."); }
+                catch (Exception error) { SetWorkdayResult(error.Message); }
+                finally
+                {
+                    workdayCancellation = null;
+                    Get<FrameworkElement>("Heading").IsEnabled = true;
+                    Get<FrameworkElement>("Navigation").IsEnabled = true;
+                    Get<Button>("EarlierTimesheets").IsEnabled = true;
+                    Get<Button>("LaterTimesheets").IsEnabled = timesheetMonday < CurrentTimesheetMonday();
+                    Get<Button>("CurrentTimesheets").IsEnabled = timesheetMonday != CurrentTimesheetMonday();
+                    Get<Button>("RefreshTimesheetsButton").IsEnabled = true;
+                    Get<Button>("CancelWorkday").Visibility = Visibility.Collapsed;
+                    UpdateWorkdayButton();
+                }
+            }
+        }
+
+        private void SetWorkdayResult(string message)
+        {
+            var result = Get<TextBlock>("WorkdayResult");
+            result.Text = message;
+            result.Visibility = Visibility.Visible;
         }
     }
 

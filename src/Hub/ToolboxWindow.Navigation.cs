@@ -61,7 +61,7 @@ namespace Toolbox
 
         internal bool HandleNavigationShortcut(Key key, ModifierKeys modifiers)
         {
-            if (busy || modifiers != ModifierKeys.Control) return false;
+            if (busy || workdayCancellation != null || modifiers != ModifierKeys.Control) return false;
             var target = key == Key.D1 ? "Home" : key == Key.D2 ? "Sling" : key == Key.D3 ? "WinOpt" : key == Key.OemComma ? "Settings" :
                 key == Key.F ? "Home" : null;
             if (target == null) return false;

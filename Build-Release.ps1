@@ -3,7 +3,8 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
     [string]$OutputDirectory,
-    [string]$InnoCompiler
+    [string]$InnoCompiler,
+    [string]$PlaywrightCoreDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +29,7 @@ if (-not $InnoCompiler -or -not (Test-Path -LiteralPath $InnoCompiler -PathType 
 }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot "dist\v$Version" }
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$portable = & (Join-Path $PSScriptRoot 'Build.ps1') -OutputDirectory $output -Version $Version
+$portable = & (Join-Path $PSScriptRoot 'Build.ps1') -OutputDirectory $output -Version $Version -PlaywrightCoreDirectory $PlaywrightCoreDirectory
 
 $script = Join-Path $PSScriptRoot 'installer\Toolbox.iss'
 & $InnoCompiler "/DToolboxVersion=$Version" "/DToolboxExe=$($portable.FullName)" "/O$output" $script | Out-Host
