@@ -41,7 +41,7 @@ Storage information remains available on request, alongside links to Task Manage
 
 **AI Roundtable** is a separate app that Toolbox ships and launches, like a game launcher: Claude, GPT and Gemini in one group chat with projects, live timed debates and work sessions, graphs, diagrams and math. Open **Roundtable** from Home or the sidebar (**Ctrl+4**).
 
-- **Launch** installs the bundled app to `%LOCALAPPDATA%\ThongKhongToolbox\Roundtable\app-<version>` on first use, starts its local server (`127.0.0.1:3737`, this PC only) and opens it in its own window. Launch handles server startup automatically; no terminal command is needed. A newer Toolbox build updates it the same way.
+- **Start** installs the bundled app to `%LOCALAPPDATA%\ThongKhongToolbox\Roundtable\app-<version>` on first use and starts its local server (`127.0.0.1:3737`, this PC only). The button then changes to **Launch**, which opens Roundtable in its own window. **Stop** shuts down the server and returns the button to **Start**. Opening Toolbox or the Roundtable page never starts the server. A newer Toolbox build updates the bundled app when you press Start.
 - **Chats, uploads and memory** live in `...\Roundtable\data`. Install, update and repair never touch that folder, and old app versions are kept.
 - **Requirements** are checked on the page: Node.js plus the command-line tools signed in with your own plans: Claude Code (`claude`), Codex (`codex`) and Antigravity (`agy`). Missing AIs are skipped.
 - Closing Toolbox leaves Roundtable running unless **Stop the AI server when I close Toolbox** is ticked. **Stop** shuts it down and ends its AI processes.

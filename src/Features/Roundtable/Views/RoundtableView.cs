@@ -18,7 +18,7 @@ namespace Toolbox.Roundtable
         private readonly RoundtableSettings settings;
         private readonly TextBlock statusTitle = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold };
         private readonly TextBlock statusDetail = new TextBlock { Margin = new Thickness(0, 4, 0, 12) };
-        private readonly Button launch = new Button { Content = "▶  Launch", MinHeight = 44, MinWidth = 140, Margin = new Thickness(0, 0, 8, 6), FontSize = 15 };
+        private readonly Button launch = new Button { Content = "▶  Start", MinHeight = 44, MinWidth = 140, Margin = new Thickness(0, 0, 8, 6), FontSize = 15 };
         private readonly Button stop = new Button { Content = "Stop", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
         private readonly Button openData = new Button { Content = "Open chats folder", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
         private readonly StackPanel requirements = new StackPanel();
@@ -31,14 +31,24 @@ namespace Toolbox.Roundtable
         private readonly DispatcherTimer poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         private bool busy;
         private string lastError;
+        private bool serverRunning;
+        private readonly Func<bool> checkServer;
+        private readonly Func<string, Task> startServer;
+        private readonly Action openWindow;
+        private readonly Func<Task> stopServer;
 
         internal bool IsWorking { get { return busy; } }
         internal bool StopOnClose { get { return settings.StopOnClose; } }
 
-        internal RoundtableView()
+        internal RoundtableView(Func<bool> checkServer = null, Func<string, Task> startServer = null,
+            Action openWindow = null, Func<Task> stopServer = null)
         {
             settings = LocalData.LoadPreferences(LocalData.SettingsPath("roundtable"), new RoundtableSettings(), null, null);
             launcher = new RoundtableLauncher(line => Dispatcher.BeginInvoke(new Action(() => AppendLog(line))));
+            this.checkServer = checkServer ?? (() => RoundtableLauncher.IsServerUp());
+            this.startServer = startServer ?? (name => launcher.StartAsync(name, CancellationToken.None));
+            this.openWindow = openWindow ?? RoundtableLauncher.OpenWindow;
+            this.stopServer = stopServer ?? (() => launcher.StopAsync());
 
             var page = new StackPanel { Margin = new Thickness(0, 22, 8, 12), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
             page.Children.Add(new TextBlock { Text = "AI Roundtable", FontSize = 29, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
@@ -108,7 +118,7 @@ namespace Toolbox.Roundtable
             Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
             launch.Click += async delegate { await Launch(); };
-            stop.Click += async delegate { await Run("Stopping…", () => launcher.StopAsync()); };
+            stop.Click += async delegate { await Run("Stopping…", () => this.stopServer()); };
             openData.Click += delegate { Guard(RoundtableLauncher.OpenDataFolder); };
             poll.Tick += async delegate { if (!busy && IsVisible) await RefreshState(); };
             IsVisibleChanged += async delegate { if (IsVisible) { poll.Start(); await RefreshState(); } else poll.Stop(); };
@@ -117,11 +127,16 @@ namespace Toolbox.Roundtable
 
         private async Task Launch()
         {
-            SaveSettings();
-            await Run("Starting AI Roundtable…", async () =>
+            if (!serverRunning)
             {
-                await launcher.StartAsync(settings.UserName, CancellationToken.None);
-                RoundtableLauncher.OpenWindow();
+                SaveSettings();
+                await Run("Starting AI Roundtable…", () => startServer(settings.UserName));
+                return;
+            }
+            await Run("Opening AI Roundtable…", async () =>
+            {
+                // A stopped server must return to Start; opening a window never starts it implicitly.
+                if (await Task.Run(checkServer)) openWindow();
             });
         }
 
@@ -148,25 +163,26 @@ namespace Toolbox.Roundtable
         private async Task RefreshState()
         {
             if (busy) return;
-            var up = await Task.Run(() => RoundtableLauncher.IsServerUp());
+            var up = await Task.Run(checkServer);
             if (busy) return;
+            serverRunning = up;
             var installed = RoundtableLauncher.InstalledVersion();
             var bundled = RoundtableLauncher.BundledVersion();
             if (up)
             {
                 statusTitle.Text = "● Running";
                 statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
-                statusDetail.Text = "Open at " + RoundtableLauncher.Url + " . Launch opens another window.";
+                statusDetail.Text = "Server running at " + RoundtableLauncher.Url + " . Press Launch to open Roundtable.";
             }
             else
             {
-                statusTitle.Text = bundled == null && installed == null ? "Not included in this build" : installed == null ? "Ready to install" : bundled != null && bundled != installed ? "Update ready" : "Ready to launch";
+                statusTitle.Text = bundled == null && installed == null ? "Not included in this build" : "Ready to start";
                 statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-                statusDetail.Text = installed == null ? "Launch installs it to your app data first (a few seconds)." : "Launch starts the server and opens Roundtable in its own window.";
-                if (lastError != null) { statusTitle.Text = "Launch failed"; statusDetail.Text = lastError + " See the log below, then retry Launch."; }
+                statusDetail.Text = "Press Start to start the server. Then press Launch to open Roundtable.";
+                if (lastError != null) { statusTitle.Text = "Action failed"; statusDetail.Text = lastError + " See the log below, then retry."; }
             }
-            launch.Content = up ? "▶  Open window" : installed == null ? "⬇  Install & launch" : bundled != null && bundled != installed ? "⬆  Update & launch" : "▶  Launch";
-            launch.IsEnabled = !busy && (bundled != null || installed != null);
+            launch.Content = up ? "▶  Launch" : "▶  Start";
+            launch.IsEnabled = !busy && (up || bundled != null || installed != null);
             stop.IsEnabled = !busy && up;
             versionText.Text = "Bundled with this Toolbox: " + (bundled ?? "none") + "   ·   Installed: " + (installed ?? "not yet") +
                 "\nApp files: " + RoundtableLauncher.Root + "\nChats and memory (kept across updates): " + RoundtableLauncher.DataFolder;
@@ -174,7 +190,7 @@ namespace Toolbox.Roundtable
 
         internal async Task StopIfConfigured()
         {
-            if (settings.StopOnClose && await Task.Run(() => RoundtableLauncher.IsServerUp())) await launcher.StopAsync();
+            if (settings.StopOnClose && await Task.Run(checkServer)) await stopServer();
         }
 
         private void RenderRequirements()

@@ -23,6 +23,7 @@ namespace Toolbox.Tests
             try
             {
                 NavigationChecks.Run();
+                RoundtableChecks.Run();
                 RobustnessChecks.Run();
                 CheckUpdaterProgress();
                 var calls = 0;
