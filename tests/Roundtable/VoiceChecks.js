@@ -17,7 +17,10 @@ const options = { Recognition, synthesis, Utterance, canListen: () => true, lang
 (async () => {
   const voice = createConversation(options);
   assert.equal(recorders.length, 0, 'Microphone started without user action');
-  voice.start(); await wait();
+  voice.start();
+  assert(recorders[0]?.started, 'Start must request the mic during the initiating user action');
+  recorders[0].onstart();
+  assert(states.at(-1).text.includes('Listening'));
   assert.equal(recorders.length, 1);
   const mic = recorders[0];
   const final = [{ transcript: 'Hello everyone' }]; final.isFinal = true;

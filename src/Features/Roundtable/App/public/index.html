@@ -259,6 +259,9 @@
   .sugg span, #mentionChips { display:none; }
   #modeBtn .sub { display:none; }
   #quickConversation { background:transparent; }
+  #podcastHost { background:var(--panel); color:inherit; border:0; font:inherit; }
+  #podcastFloor:not(:empty) { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center; font-size:13px; }
+  #talkStatus:not(:empty) { margin:8px 4px 0; font-size:13px; color:var(--text); }
   button:focus-visible, summary:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   @media (max-width:800px) {
     #side { position:fixed; height:100%; z-index:15; box-shadow:10px 0 40px rgba(0,0,0,.4); }
@@ -319,7 +322,9 @@
         <input type="file" id="fileIn" multiple hidden>
         <button class="icon-btn" id="attach" title="Attach images or files (or paste / drag and drop)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg></button>
         <button class="icon-btn" id="mic" title="Voice input"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <button class="chip" id="quickConversation" title="Start or stop a spoken conversation">Talk</button>
+        <label class="chip">Host <select id="podcastHost" aria-label="Podcast host"><option value="you">You</option><option value="gpt">GPT</option><option value="claude">Claude</option><option value="gemini">Gemini</option></select></label>
+        <button class="chip" id="quickConversation" title="Start a live call. OpenAI receives microphone audio. Guest AIs receive the discussion as text.">Talk</button>
+        <button class="chip" id="muteCall" aria-pressed="false" hidden>Mute mic</button>
         <span id="mentionChips"></span>
         <button class="chip" id="keepTalking" title="Let the AIs keep discussing without a new message">↻ Keep talking</button>
         <div class="spacer"></div>
@@ -327,6 +332,8 @@
         <button id="stop" title="Stop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
       </div>
     </div>
+    <div id="talkStatus" role="status" aria-live="polite"></div>
+    <div id="podcastFloor"></div>
     <div class="hint">Uses your signed-in AI plans.</div>
   </div>
 </main>
@@ -368,7 +375,7 @@
       </div>
     </div>
     <div class="sec"><h4>Voice</h4>
-      <div class="card"><div class="head"><b>Conversation mode</b><button class="btn" id="conversationToggle">Start conversation</button></div>
+      <div class="card"><div class="head"><b>Hands-free voice typing</b><button class="btn" id="conversationToggle">Start conversation</button></div>
       <div id="conversationStatus" class="small" role="status" aria-live="polite">Off — start when you want to talk.</div>
       <div class="small">AI replies speak one at a time, then the microphone listens. Pause after speaking to send automatically. Stop conversation ends listening and playback. Your browser may send audio to its speech provider; Roundtable does not store recordings.</div>
       <div id="voiceChoices" style="display:grid;gap:8px;margin-top:12px"></div></div>
@@ -404,6 +411,7 @@
 </aside>
 
 <script src="/conversation.js"></script>
+<script src="/podcast.js"></script>
 <script src="/usage-panel.js"></script>
 <script src="/model-picker.js"></script>
 <script src="/layout.js"></script>
@@ -669,6 +677,7 @@ function rename(el, c) {
 
 // ---------- Chat view ----------
 async function openChat(id) {
+  podcast.stop();
   voiceConversation.stop();
   if (controller) controller.abort();
   chat = id ? await api('/api/chats/' + id) : null;
@@ -927,21 +936,59 @@ const voiceConversation = RoundtableVoice.createConversation({
   canListen: () => !controller && !pending.some((file) => !file.file), language: () => navigator.language || 'en-US',
   voice: voiceFor, pitch: (who) => [1, 0.9, 1.1][meta.participants.findIndex((p) => p.id === who)] || 1,
   name: (who) => P(who)?.name || who,
-  onState: (text, active) => { $('#conversationStatus').textContent = text; $('#conversationToggle').textContent = active ? 'Stop conversation' : 'Start conversation'; $('#quickConversation').textContent = active ? 'End voice' : 'Talk'; $('#quickConversation').setAttribute('aria-pressed', String(active)); },
+  onState: (text, active) => {
+    $('#conversationStatus').textContent = text;
+    $('#conversationToggle').textContent = active ? 'Stop conversation' : 'Start conversation';
+  },
   onTranscript: async (text) => {
     $('#input').value = text; autoGrow();
     $('#send').click();
   },
 });
-$('#conversationToggle').onclick = () => {
+function toggleConversation() {
+  if (podcast.active) podcast.stop();
   if (voiceConversation.active) voiceConversation.stop();
   else { if (rec) { rec.abort(); rec = null; } voiceConversation.start(); }
+}
+$('#conversationToggle').onclick = toggleConversation;
+const hostSelect = $('#podcastHost');
+hostSelect.value = store.get('podcastHost') || 'you';
+hostSelect.onchange = () => store.set('podcastHost', hostSelect.value);
+const podcast = createPodcast({
+  ensureChat, voiceFor, participants: () => settings().participants, host: () => hostSelect.value,
+  status(text, active) {
+    $('#talkStatus').textContent = text;
+    $('#quickConversation').textContent = active ? 'End call' : 'Talk';
+    $('#quickConversation').setAttribute('aria-pressed', String(active));
+    hostSelect.disabled = active;
+  },
+  onFloor(people) {
+    const el = $('#podcastFloor'); el.replaceChildren();
+    $('#muteCall').hidden = !people.length;
+    $('#muteCall').textContent = 'Mute mic'; $('#muteCall').setAttribute('aria-pressed', 'false');
+    if (people.length) el.append('Give the floor to');
+    for (const who of people) {
+      const button = document.createElement('button'); button.className = 'chip'; button.textContent = P(who).name;
+      button.onclick = () => podcast.floor(who); el.append(button);
+    }
+  },
+});
+$('#muteCall').onclick = e => {
+  const button = e.currentTarget, muted = button.getAttribute('aria-pressed') !== 'true';
+  podcast.mute(muted); button.setAttribute('aria-pressed', String(muted)); button.textContent = muted ? 'Unmute mic' : 'Mute mic';
 };
-$('#quickConversation').onclick = () => $('#conversationToggle').click();
+$('#quickConversation').onclick = () => {
+  if (podcast.active) return podcast.stop('Call ended.');
+  if (controller) { $('#talkStatus').textContent = 'Finish or stop the current chat turn before joining a call.'; return; }
+  if (rec) rec.abort();
+  voiceConversation.stop();
+  podcast.start();
+};
 window.speechSynthesis?.addEventListener('voiceschanged', renderVoiceChoices);
-window.addEventListener('pagehide', () => voiceConversation.stop());
+window.addEventListener('pagehide', () => { podcast.stop(); voiceConversation.stop(); });
 let rec = null;
 $('#mic').onclick = () => {
+  if (podcast.active) podcast.stop();
   if (rec) return rec.stop();
   if (!window.isSecureContext) return note('🎤 Phones only allow the mic over HTTPS. Use the Tailscale https:// link, or the mic on your phone keyboard.');
   if (voiceConversation.active) voiceConversation.stop();
@@ -970,6 +1017,7 @@ function speak(who, text, interrupt) {
 $('#input').addEventListener('input', autoGrow);
 $('#input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isMobile()) { e.preventDefault(); $('#send').click(); } });
 $('#send').onclick = () => {
+  if (podcast.active) podcast.stop('Call ended. Switched to text chat.');
   const t = $('#input').value.trim(); const ready = pending.filter((f) => f.file);
   if (!t && !ready.length) return;
   if (pending.some((f) => !f.file)) return note('Wait for uploads to finish');

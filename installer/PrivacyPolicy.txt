@@ -59,6 +59,8 @@ Automatic topic titles use recent conversation messages in a background moderato
 
 Conversation mode starts only when you select Start conversation. It uses browser speech recognition for microphone input and the device's available speech voices for playback. Depending on your browser, audio may be processed by that browser's speech service. Roundtable does not save microphone recordings. Recognized text is sent and saved as a normal chat message. Stop conversation, switching chats, or leaving the page stops voice conversation. Browser microphone permissions control access to the microphone.
 
+Choosing Talk starts a podcast call and requests microphone access on the device you use. Microphone audio goes to OpenAI over WebRTC using your Codex sign-in. Recent chat context and text from the discussion may be sent to the AI providers participating in the call. Guest replies play through your device's available speech voices. Roundtable keeps call turns in memory and does not save a recording. Mute mic silences outgoing audio. End call, leaving the page, and switching chats release the microphone.
+
 8. Privacy questions
 
 Use the Toolbox issue tracker for general privacy questions. It is public, so omit calendar details, account identifiers, and credentials.

@@ -3,7 +3,7 @@
   function createConversation(options) {
     let active = false, paused = false, recognition = null, speech = null, timer = null, epoch = 0;
     const queue = [];
-    let micStopped = Promise.resolve();
+    let micStopped = null;
     const state = (text) => options.onState(text, active);
     function stopMic() {
       if (!recognition) return micStopped;
@@ -15,6 +15,8 @@
         current.onend = resolve;
         current.abort();
       });
+      const stopping = micStopped;
+      stopping.then(() => { if (micStopped === stopping) micStopped = null; });
       return micStopped;
     }
     function stop(message = 'Conversation off') {
@@ -30,7 +32,8 @@
     function listen() {
       if (!active || paused || speech || queue.length || recognition || !options.canListen()) return;
       const currentEpoch = epoch;
-      const rec = new options.Recognition();
+      let rec;
+      try { rec = new options.Recognition(); } catch { stop('Speech recognition is unavailable in this browser.'); return; }
       recognition = rec;
       rec.lang = options.language(); rec.continuous = false; rec.interimResults = true;
       let finalText = '';
@@ -52,7 +55,8 @@
           Promise.resolve(options.onTranscript(finalText)).catch(() => stop('Could not send your spoken reply.'));
         } else scheduleListen();
       };
-      state('Listening… Speak, then pause to send.');
+      state('Starting microphone… Allow access if prompted.');
+      rec.onstart = () => { if (recognition === rec && active) state('Listening… Speak, then pause to send.'); };
       try { rec.start(); } catch { recognition = null; stop('Microphone could not start. Check browser permissions.'); }
     }
     async function drain() {
@@ -70,7 +74,7 @@
         speech = null; drain();
       };
       utterance.onend = finish;
-      utterance.onerror = () => stop('Voice playback failed. Choose another voice and restart Conversation.');
+      utterance.onerror = () => { if (speech === item && currentEpoch === epoch) stop('Voice playback failed. Choose another voice and restart Conversation.'); };
       state(options.name(item.who) + ' is speaking…');
       try { options.synthesis.speak(utterance); } catch { stop('Voice playback is unavailable.'); }
     }
@@ -81,7 +85,8 @@
         stopMic(); options.synthesis.cancel();
         active = true; paused = !options.canListen(); epoch++;
         state(paused ? 'Waiting for the AI replies…' : 'Starting microphone…');
-        micStopped.then(scheduleListen);
+        if (micStopped) micStopped.then(scheduleListen);
+        else listen();
         return true;
       },
       stop,

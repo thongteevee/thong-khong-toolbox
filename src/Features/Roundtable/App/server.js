@@ -11,6 +11,7 @@ const { createMemoryStore, learnMemory } = require('./automatic-memory');
 const { updateTopic } = require('./automatic-topic');
 const { usageFromEvent, createUsageLedger } = require('./usage-metrics');
 const { readQuota } = require('./quota-reader');
+const { openLiveCall } = require('./live-call');
 const { readCodexCatalog } = require('./model-catalog');
 
 const PORT = Number(process.env.PORT) || 3737;
@@ -777,6 +778,7 @@ const readBody = (req) => new Promise((res, rej) => {
 });
 const json = (res, obj, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 const running = new Map(); // chatId -> AbortController
+const calls = new Map();
 
 // ---------- Access code (only when reached from another device) ----------
 const isLocalReq = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
@@ -808,6 +810,7 @@ const server = http.createServer(async (req, res) => {
     backgroundQueue.length = 0; clearTimeout(backgroundTimer);
     for (const job of memoryJobs) job.abort();
     for (const ac of running.values()) ac.abort(); // kills running AI CLIs
+    for (const call of calls.values()) call.stop();
     json(res, { ok: true });
     console.log('Shutting down (requested by launcher)');
     server.close(); setTimeout(() => process.exit(0), 300);
@@ -820,6 +823,44 @@ const server = http.createServer(async (req, res) => {
   }
   const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend)?$/i);
   try {
+    if (p.startsWith('/api/calls/') && req.method === 'POST') {
+      const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(new URL('http://' + req.headers.host).hostname);
+      if (!req.headers.origin || new URL(req.headers.origin).host !== req.headers.host ||
+          !(localHost && isLocalReq(req) || ACCESS_CODE && hasToken(req)) ||
+          req.headers['content-type'] !== 'application/json') return json(res, { error: 'Open Talk in your Roundtable window.' }, 403);
+      const body = await readBody(req);
+      if (p === '/api/calls/start') {
+        const chat = loadChat(String(body.chatId || ''));
+        if (!chat || !chat.settings.participants.gpt?.enabled) return json(res, { error: 'Enable GPT in this chat for live audio.' }, 400);
+        if (typeof body.sdp !== 'string' || !body.sdp.startsWith('v=0') || body.sdp.length > 65536) return json(res, { error: 'Invalid audio offer.' }, 400);
+        if (calls.size) return json(res, { error: 'Another live call is already open. End it before starting a new one.' }, 409);
+        const id = crypto.randomUUID();
+        const guests = ['claude', 'gemini'].filter(who => chat.settings.participants[who]?.enabled && installed(who) && !signedOut.has(who));
+        if (!['gpt', 'you', ...guests].includes(body.host)) return json(res, { error: 'The selected host must be enabled, installed and signed in.' }, 400);
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+        const send = event => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + '\n'); };
+        const call = { chat, guests, host: body.host };
+        calls.set(id, call);
+        send({ type: 'call', id, guests });
+        call.stop = openLiveCall({ offer: body.sdp, context: transcript(chat.messages).slice(-5000), send,
+          end: error => { calls.delete(id); call.guestJob?.abort(); if (error) send({ type: 'error', text: error }); res.end(); } });
+        res.once('close', call.stop);
+        return;
+      }
+      const call = calls.get(body.callId);
+      if (!call) return json(res, { error: 'Call has ended.' }, 410);
+      if (p !== '/api/calls/guest' || !call.guests.includes(body.who) || typeof body.context !== 'string') return json(res, { error: 'Unknown call participant.' }, 400);
+      call.guestJob?.abort();
+      const job = new AbortController();
+      call.guestJob = job;
+      res.once('close', () => job.abort());
+      const { model, effort } = call.chat.settings.participants[body.who];
+      const text = await runCLI(body.who, body.context.slice(-8000), { model, effort, signal: job.signal,
+        system: (body.who === call.host ? 'You host this podcast. Frame the question for the panel and guide the discussion.' : 'You are a guest on a live podcast.') +
+          ' Respond in your own voice to the latest speaker in one or two short sentences. Add a new point or a correction. No tools, stage directions or speaker labels.' });
+      if (!job.signal.aborted) return json(res, { text: cleanReply(body.who, text) });
+      return;
+    }
     if (p.startsWith('/api/model-catalog/') && req.method === 'GET') {
       const id = p.split('/').pop();
       const discovered = await catalogFor(id);

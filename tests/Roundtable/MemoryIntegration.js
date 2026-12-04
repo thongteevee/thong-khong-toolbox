@@ -6,7 +6,7 @@ const fixture = path.resolve(__dirname, '../../dist/MemoryIntegration', crypto.r
 fs.mkdirSync(fixture, { recursive: true });
 const data = path.join(fixture, 'data'); fs.mkdirSync(data);
 const manual = path.join(data, 'memory.md'); fs.writeFileSync(manual, 'Existing manual fixture note.');
-for (const name of ['server.js', 'automatic-memory.js', 'automatic-topic.js', 'usage-metrics.js', 'quota-reader.js', 'model-catalog.js']) fs.copyFileSync(path.join(appSource, name), path.join(fixture, name));
+for (const name of ['server.js', 'automatic-memory.js', 'automatic-topic.js', 'usage-metrics.js', 'quota-reader.js', 'live-call.js', 'model-catalog.js']) fs.copyFileSync(path.join(appSource, name), path.join(fixture, name));
 fs.cpSync(path.join(appSource, 'public'), path.join(fixture, 'public'), { recursive: true });
 const bin = path.join(fixture, 'bin'); fs.mkdirSync(bin);
 const temp = path.join(fixture, 'temp'); fs.mkdirSync(temp);

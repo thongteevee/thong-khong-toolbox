@@ -24,6 +24,7 @@ It's free to run: it uses your existing **Claude Pro, ChatGPT Plus and Google AI
    Open http://localhost:3737 and choose **Chat settings → Tools → Check sign-ins**. Repeat sign-in on each computer. To verify that a model can answer, mention its provider in a new chat.
 
 ## Features
+- **Live podcast**. Choose a host beside **Talk**. You can host, invite a speaker, or interrupt an AI host. The call uses your device microphone over WebRTC with GPT. Claude and Gemini contribute via their signed-in CLIs and distinct playback voices. GPT live audio requires Codex with realtime WebRTC support and a ChatGPT sign-in. Use localhost or an authenticated HTTPS address and grant microphone permission.
 - **Many chats** in a sidebar, saved in `data/` (ignored by git).
 - **Auto** asks the moderator to select models and effort for each task. It can request a second provider to check research and homework, or parallel answers for independent perspectives. Manual modes include Best AI, Panel, Everyone and Parallel. Type `@Claude`, `@GPT` or `@Gemini` to pick who answers.
 - **Pick the moderator** and every AI's **model** and **effort**, or turn an AI off.
