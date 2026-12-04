@@ -11,7 +11,9 @@ namespace Toolbox.WinOpt
         internal static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(30);
         private readonly Func<string, long?> freeSpace;
         private readonly Func<DateTime> clock;
-        internal CleanupService() : this(ReadFreeSpace, () => DateTime.UtcNow) { }
+        // Unused historical ReadFreeSpace dependency commented out below alongside LegacyRun; keep constructor signature intact for tests.
+        // Old: internal CleanupService() : this(ReadFreeSpace, () => DateTime.UtcNow) { }
+        internal CleanupService() : this(v => null, () => DateTime.UtcNow) { }
         internal CleanupService(Func<string, long?> meter, Func<DateTime> now) { freeSpace = meter; clock = now; }
 
         internal CleanupResult Run(ScanResult preview, IEnumerable<Candidate> selection, bool dryRun, CancellationToken cancellation, IProgress<int> progress)
@@ -19,6 +21,10 @@ namespace Toolbox.WinOpt
             throw new NotSupportedException("Cleanup is disabled. WinOpt only supports read-only file discovery.");
         }
 
+        // Unused dead code: Run() above unconditionally throws NotSupportedException, so LegacyRun, Execute, InsideProject, Tick, Skip,
+        // and ReadFreeSpace are never called by production code or tests. Commented out instead of deleted so other AIs can inspect the
+        // historical guard rails and preview/consumption design.
+        /*
         // Historical implementation retained for reference, unreachable from the application.
         private CleanupResult LegacyRun(ScanResult preview, IEnumerable<Candidate> selection, bool dryRun, CancellationToken cancellation, IProgress<int> progress)
         {
@@ -118,5 +124,6 @@ namespace Toolbox.WinOpt
             try { return new DriveInfo(volume).TotalFreeSpace; }
             catch (Exception e) { if (!PathPolicy.Recoverable(e)) throw; return null; }
         }
+        */
     }
 }

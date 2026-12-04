@@ -452,6 +452,9 @@
           <Button x:Name="TodayWeek" Content="Today" ToolTip="Return to this week" Padding="10,5" MinHeight="32" Margin="0,0,5,5"/>
           <Button x:Name="WeekRefresh" ToolTip="Refresh schedule" AutomationProperties.Name="Refresh schedule" Padding="10,5" MinHeight="32" Margin="0,0,10,5"><TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets"/></Button>
           <TextBlock x:Name="WeekText" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,5"/>
+          <DatePicker x:Name="JumpToWeek" FirstDayOfWeek="Monday" Width="135" Margin="0,0,10,5"
+                      DisplayDateStart="1900-01-01" DisplayDateEnd="9998-12-31"
+                      ToolTip="Choose a date to view its week" AutomationProperties.Name="Jump to week by date"/>
           <RadioButton x:Name="CalendarMode" GroupName="ScheduleLayout" Content="Calendar" Style="{StaticResource Navigation}" IsChecked="True"/>
           <RadioButton x:Name="AgendaMode" GroupName="ScheduleLayout" Content="Agenda" Style="{StaticResource Navigation}"/>
         </WrapPanel>
@@ -482,6 +485,7 @@
             <Button x:Name="SubmitWorkday" Content="Add to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
                     Margin="0,0,6,6"/>
             <Button x:Name="CancelWorkday" Content="Cancel" Visibility="Collapsed" Margin="0,0,0,6"/>
+            <Button x:Name="CopyTimesheet" Content="Copy week summary" IsEnabled="False" Margin="0,0,6,6"/>
           </WrapPanel>
           <Border x:Name="WorkdayResultPanel" Background="{DynamicResource RowHover}" BorderBrush="{DynamicResource Line}"
                   BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,4" Visibility="Collapsed">
@@ -569,6 +573,19 @@
         <StackPanel Margin="14,13,14,10">
           <TextBlock Text="Match results" Style="{StaticResource SectionTitle}"/>
           <TextBlock x:Name="ResultSummary" Text="Choose Preview matches to load your options." Style="{StaticResource Caption}"/>
+          <Expander x:Name="SkippedDetails" Visibility="Collapsed" Margin="0,5,0,0">
+            <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl x:Name="SkippedRows">
+                <ItemsControl.ItemTemplate><DataTemplate>
+                  <StackPanel Margin="8,3">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Schedule}" Style="{StaticResource Caption}"/>
+                    <TextBlock Text="{Binding Reason}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Expander>
         </StackPanel>
         <Grid Grid.Row="1" x:Name="ResultsLayout">
           <Grid.ColumnDefinitions>

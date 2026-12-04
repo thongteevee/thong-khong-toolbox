@@ -1,0 +1,59 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const { copilotAdapter, parseCopilotLine, readCopilotConfig, checkCopilotAuth } = require('../../src/Features/Roundtable/App/copilot-adapter');
+const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metrics');
+const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
+
+(async () => {
+  assert.equal(copilotAdapter.cmd, 'copilot');
+  assert.equal(copilotAdapter.name, 'Copilot');
+  assert.equal(copilotAdapter.short, 'Co');
+
+  const readOnlyArgs = copilotAdapter.args({ model: 'default', effort: 'default', folder: undefined, workdir: undefined, write: false });
+  assert.deepEqual(readOnlyArgs, ['--output-format', 'json', '-s', '--no-ask-user']);
+  assert.equal(copilotAdapter.devTeam, false, 'Copilot must remain off dev write teams.');
+
+  const devTurnArgs = copilotAdapter.args({ model: 'gpt-5', effort: 'high', workdir: 'C:\\worktree', write: true });
+  assert.deepEqual(devTurnArgs, ['--output-format', 'json', '-s', '--no-ask-user', '--add-dir', 'C:\\worktree', '--model', 'gpt-5', '--reasoning-effort', 'high']);
+  assert.ok(!devTurnArgs.includes('--allow-all-tools'), 'Copilot adapter must never pass --allow-all-tools.');
+
+  assert.deepEqual(parseCopilotLine({ type: 'assistant.message_delta', data: { deltaContent: 'Hello ' } }), { delta: 'Hello ' });
+  assert.deepEqual(parseCopilotLine({ type: 'assistant.message_delta', data: { content: 'world' } }), { delta: 'world' });
+  assert.deepEqual(parseCopilotLine({ type: 'assistant.message', data: { content: 'Hello world' } }), { final: 'Hello world' });
+  assert.deepEqual(parseCopilotLine({ type: 'result', result: 'Done' }), { final: 'Done' });
+  assert.deepEqual(parseCopilotLine({ type: 'error', error: { message: 'Not logged in' } }), { error: 'Not logged in' });
+
+  assert.deepEqual(usageFromEvent('copilot', { type: 'assistant.turn_end', data: { usage: { input_tokens: 80, output_tokens: 25, cache_read_input_tokens: 15 } } }), {
+    input: 80,
+    output: 25,
+    cached: 15,
+  });
+
+  // Ensure readQuota('copilot') does not spawn agy/codex.
+  let launched = false;
+  const quota = await readQuota('copilot', () => {
+    launched = true;
+    throw new Error('Should not launch CLI for copilot quota');
+  });
+  assert.equal(launched, false);
+  assert.deepEqual(quota.windows, []);
+  assert.match(quota.status, /Copilot/i);
+
+  // Auth checks in an isolated fixture directory (never touching real ~/.copilot).
+  const fixtureHome = path.resolve(__dirname, '../../dist/CopilotChecks', crypto.randomUUID());
+  fs.mkdirSync(path.join(fixtureHome, '.copilot'), { recursive: true });
+  assert.equal(readCopilotConfig(fixtureHome), null);
+
+  fs.writeFileSync(path.join(fixtureHome, '.copilot', 'config.json'), JSON.stringify({ last_logged_in_user: { login: 'student' } }), 'utf8');
+  assert.deepEqual(readCopilotConfig(fixtureHome), { last_logged_in_user: { login: 'student' } });
+  assert.equal(await checkCopilotAuth({ env: {}, homeDir: fixtureHome }), true);
+  assert.equal(await checkCopilotAuth({ env: { GITHUB_TOKEN: 'fixture' }, homeDir: os.tmpdir() }), true);
+  assert.equal(await checkCopilotAuth({ env: {}, homeDir: os.tmpdir(), runExec: async () => 'Logged in to github.com account student' }), true);
+
+  console.log('Passed Copilot CLI adapter args, JSONL parsing, usage extraction, quota safeguard, and auth checks.');
+  console.log('Preserved fixture:', fixtureHome);
+})();

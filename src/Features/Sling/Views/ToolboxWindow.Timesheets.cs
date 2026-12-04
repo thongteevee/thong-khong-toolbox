@@ -21,6 +21,16 @@ namespace Toolbox
             Get<Button>("LaterTimesheets").Click += async delegate { await ShowTimesheetWeek(timesheetMonday.AddDays(7)); };
             Get<Button>("CurrentTimesheets").Click += async delegate { await ShowTimesheetWeek(CurrentTimesheetMonday()); };
             Get<Button>("SubmitWorkday").Click += async delegate { await AddWorkdayHours(); };
+            Get<Button>("CopyTimesheet").Click += delegate
+            {
+                if (timesheetWeek == null) return;
+                Guard(delegate
+                {
+                    Clipboard.SetText(TimesheetDisplayRow.WeekSummary(WeekLabel(timesheetMonday),
+                        Get<TextBlock>("TimesheetSummary").Text, timesheetWeek));
+                    SetStatus("Copied this week’s timesheet summary.");
+                });
+            };
             Get<Button>("CancelWorkday").Click += delegate { if (workdayCancellation != null) workdayCancellation.Cancel(); };
             Get<Button>("RefreshTimesheetsButton").Click += async delegate
             {
@@ -46,6 +56,7 @@ namespace Toolbox
         private void ResetTimesheets()
         {
             timesheetWeek = null;
+            Get<Button>("CopyTimesheet").IsEnabled = false;
             Get<Button>("SubmitWorkday").IsEnabled = false;
             Get<Border>("WorkdayResultPanel").Visibility = Visibility.Collapsed;
             Get<TextBlock>("TimesheetWeekLabel").Text = WeekLabel(timesheetMonday);
@@ -76,6 +87,7 @@ namespace Toolbox
                     else if (approved.Any(row => !row.Period.PaidMinutes.HasValue))
                         summary.Text += " · some paid minutes unavailable";
                     if (timesheetWeek.Unavailable > 0) summary.Text += " · some records unavailable";
+                    Get<Button>("CopyTimesheet").IsEnabled = true;
                     UpdateWorkdayButton();
                     SetStatus("Sling timesheets loaded.");
                 }
@@ -173,6 +185,19 @@ namespace Toolbox
             var localEnd = Planner.Local(end);
             return localStart.ToString("ddd, MMM d · h:mm tt", CultureInfo.CurrentCulture) + " – " +
                 localEnd.ToString(localStart.Date == localEnd.Date ? "h:mm tt" : "ddd, MMM d · h:mm tt", CultureInfo.CurrentCulture);
+        }
+
+        internal static string WeekSummary(string week, string summary, TimesheetWeek timesheet)
+        {
+            var lines = new System.Collections.Generic.List<string> { week, summary };
+            foreach (var entry in timesheet.Rows.OrderBy(row => row.Period.Start))
+            {
+                var row = new TimesheetDisplayRow(entry);
+                var detail = entry.Period.Approved ? row.Approved + " · " + row.Paid :
+                    Range(entry.Period.Start, entry.Period.End) + " · " + row.Approved;
+                lines.Add(row.Shift + " · " + detail);
+            }
+            return String.Join(Environment.NewLine, lines);
         }
 
         internal static string Duration(double minutes)

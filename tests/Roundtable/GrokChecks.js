@@ -1,0 +1,62 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const { grokAdapter, parseGrokLine, readGrokAuthFile, parseGrokAbout, checkGrokAuth } = require('../../src/Features/Roundtable/App/grok-adapter');
+const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metrics');
+const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
+
+(async () => {
+  assert.equal(grokAdapter.cmd, 'grok');
+  assert.equal(grokAdapter.name, 'Grok');
+  assert.equal(grokAdapter.short, 'Gr');
+  assert.deepEqual(grokAdapter.listModels, ['models']);
+
+  const readOnlyArgs = grokAdapter.args({ model: 'default', workdir: undefined, write: false });
+  assert.deepEqual(readOnlyArgs, ['--no-auto-update', '-p', '--output-format', 'streaming-json']);
+  assert.equal(grokAdapter.devTeam, false, 'Grok must remain off dev write teams.');
+
+  const devTurnArgs = grokAdapter.args({ model: 'grok-4.7', workdir: 'C:\\worktree', write: true });
+  assert.deepEqual(devTurnArgs, ['--no-auto-update', '-p', '--output-format', 'streaming-json', '--cwd', 'C:\\worktree', '-m', 'grok-4.7']);
+  assert.ok(!devTurnArgs.includes('--always-approve'), 'Grok adapter must never pass --always-approve.');
+
+  assert.deepEqual(parseGrokLine({ delta: 'Hello ' }), { delta: 'Hello ' });
+  assert.deepEqual(parseGrokLine({ event: { delta: { type: 'text_delta', text: 'world' } } }), { delta: 'world' });
+  assert.deepEqual(parseGrokLine({ text_delta: '!' }), { delta: '!' });
+  assert.deepEqual(parseGrokLine({ type: 'result', result: 'Done' }), { final: 'Done' });
+  assert.deepEqual(parseGrokLine({ text: 'Done JSON', sessionId: 's1', stopReason: 'end_turn' }), { final: 'Done JSON' });
+  assert.deepEqual(parseGrokLine({ type: 'error', error: { message: 'Rate limited' } }), { error: 'Rate limited' });
+
+  assert.deepEqual(usageFromEvent('grok', { type: 'result', usage: { prompt_tokens: 120, completion_tokens: 45, cached_input_tokens: 30 } }), {
+    input: 120,
+    output: 45,
+    cached: 30,
+  });
+
+  // Ensure readQuota('grok') does not spawn agy/codex.
+  let launched = false;
+  const quota = await readQuota('grok', () => {
+    launched = true;
+    throw new Error('Should not launch CLI for grok quota');
+  });
+  assert.equal(launched, false);
+  assert.deepEqual(quota.windows, []);
+  assert.match(quota.status, /Grok CLI/i);
+
+  // Auth checks in an isolated fixture directory (never touching real ~/.grok).
+  const fixtureHome = path.resolve(__dirname, '../../dist/GrokChecks', crypto.randomUUID());
+  fs.mkdirSync(path.join(fixtureHome, '.grok'), { recursive: true });
+  assert.equal(readGrokAuthFile(fixtureHome), null);
+  assert.equal(parseGrokAbout(JSON.stringify({ authenticated: true, account: 'student@example.edu' })), true);
+  assert.equal(parseGrokAbout(JSON.stringify({ authenticated: false })), false);
+
+  fs.writeFileSync(path.join(fixtureHome, '.grok', 'auth.json'), JSON.stringify({ token: 'fixture-only' }), 'utf8');
+  assert.deepEqual(readGrokAuthFile(fixtureHome), { token: 'fixture-only' });
+  assert.equal(await checkGrokAuth({ env: {}, homeDir: fixtureHome }), true);
+  assert.equal(await checkGrokAuth({ env: { XAI_API_KEY: 'fixture' }, homeDir: os.tmpdir() }), true);
+
+  console.log('Passed Grok CLI adapter args, stream parsing, usage extraction, quota safeguard, and auth checks.');
+  console.log('Preserved fixture:', fixtureHome);
+})();

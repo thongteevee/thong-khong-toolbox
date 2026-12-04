@@ -15,6 +15,10 @@ namespace Toolbox.Tests
             RoundtableLauncher launcher = null;
             try
             {
+                var expectedRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixture-user-data", "Roundtable");
+                Require(String.Equals(Path.GetFullPath(RoundtableLauncher.Root), Path.GetFullPath(expectedRoot),
+                    StringComparison.OrdinalIgnoreCase) && !Directory.Exists(expectedRoot),
+                    "Launch checks require a fresh fixture folder beside the test executable.");
                 var listener = new TcpListener(IPAddress.Loopback, 0);
                 listener.Start();
                 var port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -24,6 +28,8 @@ namespace Toolbox.Tests
                 Require(!RoundtableLauncher.IsServerUp(launcher.ServerUrl), "Fixture port already in use.");
                 Directory.CreateDirectory(RoundtableLauncher.DataFolder);
                 CheckNodeLookup();
+                CheckRequirementsAndScripts();
+                CheckHostBridgeApi();
                 CheckMicrophoneUnblock();
                 var marker = Path.Combine(RoundtableLauncher.DataFolder, "preserve-fixture.txt");
                 File.WriteAllText(marker, "Created by this test run; preserve across install and launch.");
@@ -65,6 +71,121 @@ namespace Toolbox.Tests
                 Require(RoundtableLauncher.FindNode() == executable, "Native launch should use node.exe, including when a shim comes first.");
             }
             finally { Environment.SetEnvironmentVariable("PATH", previousPath); }
+        }
+
+        private static void CheckRequirementsAndScripts()
+        {
+            var requirements = RoundtableLauncher.CheckRequirements();
+            Require(requirements.Count == 1 && requirements[0].Command == "node", "Launcher requirements should stay minimal (Node.js only; AI CLIs belong in the webapp).");
+            var nodeReq = requirements[0];
+            Require(nodeReq.CanAutoInstall, "Node.js requirement must support one-click install if missing.");
+            var installScript = RoundtableLauncher.BuildInstallScript(nodeReq);
+            Require(installScript.Contains(nodeReq.InstallCommand), "Install script missing command for Node.js.");
+            var encoded = RoundtableLauncher.EncodePowerShell(installScript);
+            Require(System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(encoded)) == installScript, "Encoded install script must decode cleanly.");
+        }
+
+        private static void CheckHostBridgeApi()
+        {
+            string installedId = null;
+            string loggedInId = null;
+            using (var bridge = new RoundtableHostBridge(
+                Console.WriteLine,
+                spec =>
+                {
+                    installedId = spec.Id;
+                    var outcome = new RoundtableHostBridge.HostOutcome { Ok = true, Path = "fixture\\" + spec.Command };
+                    outcome.Logs.Add("Installed " + spec.Id);
+                    return System.Threading.Tasks.Task.FromResult(outcome);
+                },
+                spec => { loggedInId = spec.Id; return true; }))
+            {
+                // Unauthorized call without Bearer token must be rejected.
+                try
+                {
+                    var unauth = (HttpWebRequest)WebRequest.Create(bridge.BaseUrl + "/tools");
+                    unauth.Proxy = null;
+                    using (unauth.GetResponse()) { throw new Exception("Unauthorized bridge call should fail."); }
+                }
+                catch (WebException ex)
+                {
+                    var resp = ex.Response as HttpWebResponse;
+                    Require(resp != null && resp.StatusCode == HttpStatusCode.Unauthorized,
+                        "Expected HTTP 401 from the local host bridge. Received " +
+                        (resp == null ? ex.Status + " (" + ex.GetBaseException().Message + ")" : resp.StatusCode.ToString()));
+                }
+
+                // Script installers must fail with 400 unless confirmScript: true is explicitly supplied.
+                var unconfirmedBody = System.Text.Encoding.UTF8.GetBytes("{\"id\":\"grok\"}");
+                try
+                {
+                    var unconfirmedReq = (HttpWebRequest)WebRequest.Create(bridge.BaseUrl + "/install");
+                    unconfirmedReq.Method = "POST";
+                    unconfirmedReq.Proxy = null;
+                    unconfirmedReq.ContentType = "application/json";
+                    unconfirmedReq.Headers["Authorization"] = "Bearer " + bridge.Token;
+                    using (var stream = unconfirmedReq.GetRequestStream()) stream.Write(unconfirmedBody, 0, unconfirmedBody.Length);
+                    using (unconfirmedReq.GetResponse()) { throw new Exception("Unconfirmed script installer must return 400."); }
+                }
+                catch (WebException ex)
+                {
+                    var resp = ex.Response as HttpWebResponse;
+                    Require(resp != null && resp.StatusCode == HttpStatusCode.BadRequest, "Unconfirmed script installer must be rejected with 400.");
+                }
+
+                // Authenticated POST /install & POST /login delegate strictly by whitelisted ID.
+                var req = (HttpWebRequest)WebRequest.Create(bridge.BaseUrl + "/install");
+                req.Method = "POST";
+                req.Proxy = null;
+                req.ContentType = "application/json";
+                req.Headers["Authorization"] = "Bearer " + bridge.Token;
+                var body = System.Text.Encoding.UTF8.GetBytes("{\"id\":\"grok\",\"confirmScript\":true}");
+                using (var stream = req.GetRequestStream()) stream.Write(body, 0, body.Length);
+                using (var res = (HttpWebResponse)req.GetResponse())
+                using (var reader = new StreamReader(res.GetResponseStream()))
+                {
+                    var json = reader.ReadToEnd();
+                    Require(res.StatusCode == HttpStatusCode.OK && installedId == "grok" && json.Contains("Installed grok"), "Host bridge /install did not delegate cleanly.");
+                }
+
+                var loginReq = (HttpWebRequest)WebRequest.Create(bridge.BaseUrl + "/login");
+                loginReq.Method = "POST";
+                loginReq.Proxy = null;
+                loginReq.ContentType = "application/json";
+                loginReq.Headers["Authorization"] = "Bearer " + bridge.Token;
+                using (var stream = loginReq.GetRequestStream()) stream.Write(body, 0, body.Length);
+                using (var res = (HttpWebResponse)loginReq.GetResponse())
+                {
+                    Require(res.StatusCode == HttpStatusCode.OK && loggedInId == "grok", "Host bridge /login did not delegate cleanly.");
+                }
+
+                var toolsReq = (HttpWebRequest)WebRequest.Create(bridge.BaseUrl + "/tools");
+                toolsReq.Proxy = null;
+                toolsReq.Headers["Authorization"] = "Bearer " + bridge.Token;
+                using (var res = (HttpWebResponse)toolsReq.GetResponse())
+                using (var reader = new StreamReader(res.GetResponseStream()))
+                {
+                    var json = reader.ReadToEnd();
+                    Require(res.StatusCode == HttpStatusCode.OK && json.Contains("\"grok\"") && json.Contains("\"kilo\""), "Host bridge /tools did not enumerate tools.");
+                }
+
+                try
+                {
+                    var badReq = (HttpWebRequest)WebRequest.Create(bridge.BaseUrl + "/install");
+                    badReq.Method = "POST";
+                    badReq.Proxy = null;
+                    badReq.ContentType = "application/json";
+                    badReq.Headers["Authorization"] = "Bearer " + bridge.Token;
+                    var badBody = System.Text.Encoding.UTF8.GetBytes("{\"id\":\"not-a-tool\"}");
+                    using (var stream = badReq.GetRequestStream()) stream.Write(badBody, 0, badBody.Length);
+                    using (badReq.GetResponse()) { throw new Exception("Unknown tool id must fail with 400."); }
+                }
+                catch (WebException ex)
+                {
+                    var resp = ex.Response as HttpWebResponse;
+                    Require(resp != null && resp.StatusCode == HttpStatusCode.BadRequest, "Host bridge must reject non-whitelisted tool ids with 400.");
+                }
+            }
         }
 
         private static void CheckMicrophoneUnblock()

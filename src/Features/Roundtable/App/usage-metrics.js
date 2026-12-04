@@ -9,8 +9,9 @@ const epochSeconds = (value) => {
 function usageFromEvent(id, event) {
   let usage;
   if (id === 'claude' && event.type === 'result') usage = event.usage;
-  if (id === 'gpt' && event.type === 'turn.completed') usage = event.usage;
-  if (id === 'gemini' && event.event === 'result') usage = event.result?.usage || event.result?.usage_metadata || event.result?.usageMetadata;
+  else if (id === 'gpt' && event.type === 'turn.completed') usage = event.usage;
+  else if (id === 'gemini' && event.event === 'result') usage = event.result?.usage || event.result?.usage_metadata || event.result?.usageMetadata;
+  else if (id !== 'claude' && id !== 'gpt' && id !== 'gemini') usage = event.usage || event.result?.usage || event.data?.usage || event.part?.usage;
   if (!usage) return null;
   return { input: number(usage.input_tokens ?? usage.promptTokenCount ?? usage.prompt_tokens),
     output: number(usage.output_tokens ?? usage.candidatesTokenCount ?? usage.completion_tokens),
@@ -91,13 +92,37 @@ function createUsageLedger(file) {
   let events = [];
   try { events = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(JSON.parse); }
   catch (error) { if (error.code !== 'ENOENT') throw new Error('Usage history is unreadable; original file preserved.'); }
+
+  // Optimization: maintain incremental O(1) per-provider aggregates in memory instead of scanning the full
+  // events array 11 times (filter/some/reduce) per provider on every 5-second /api/usage poll.
+  const emptyTotals = () => ({ calls: 0, helperCalls: 0, failed: 0, reportedCalls: 0,
+    input: null, output: null, cached: null, lastDurationMs: null, firstTokenMs: null });
+  const byId = new Map();
+  function accumulate(event) {
+    let entry = byId.get(event.id);
+    if (!entry) { entry = emptyTotals(); byId.set(event.id, entry); }
+    entry.calls += 1;
+    if (event.purpose !== 'reply') entry.helperCalls += 1;
+    if (event.failed) entry.failed += 1;
+    if (event.input !== null || event.output !== null) entry.reportedCalls += 1;
+    if (event.input !== null) entry.input = (entry.input || 0) + event.input;
+    if (event.output !== null) entry.output = (entry.output || 0) + event.output;
+    if (event.cached !== null) entry.cached = (entry.cached || 0) + event.cached;
+    entry.lastDurationMs = event.durationMs ?? null;
+    entry.firstTokenMs = event.firstTokenMs ?? null;
+  }
+  for (const event of events) accumulate(event);
+
   function record(event) {
     const safe = { id: event.id, purpose: event.purpose || 'reply', durationMs: number(event.durationMs),
       firstTokenMs: number(event.firstTokenMs), input: number(event.input), output: number(event.output), cached: number(event.cached),
       failed: !!event.failed, at: Date.now() };
-    fs.appendFileSync(file, JSON.stringify(safe) + '\n'); events.push(safe);
+    fs.appendFileSync(file, JSON.stringify(safe) + '\n');
+    events.push(safe);
+    accumulate(safe);
   }
   function totals(ids) {
+    /* Old O(ids * events) implementation replaced above by incremental O(1) per-id lookup:
     return Object.fromEntries(ids.map((id) => {
       const rows = events.filter((event) => event.id === id);
       const reported = rows.filter((event) => event.input !== null || event.output !== null);
@@ -108,6 +133,8 @@ function createUsageLedger(file) {
         cached: rows.some((event) => event.cached !== null) ? rows.reduce((sum, event) => sum + (event.cached || 0), 0) : null,
         lastDurationMs: rows.at(-1)?.durationMs ?? null, firstTokenMs: rows.at(-1)?.firstTokenMs ?? null }];
     }));
+    */
+    return Object.fromEntries(ids.map((id) => [id, { ...(byId.get(id) || emptyTotals()) }]));
   }
   return { record, totals };
 }

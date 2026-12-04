@@ -137,6 +137,11 @@ namespace Toolbox.Tests
                 new WorkPeriod { Start = approved.AddHours(4), End = approved.AddHours(6), PaidMinutes = 120, Approved = true },
                 null, null);
             week.Rows.Add(additional);
+            var copied = TimesheetDisplayRow.WeekSummary("Fixture week", "4h 55m approved", week);
+            Require(copied.StartsWith("Fixture week" + Environment.NewLine + "4h 55m approved") &&
+                copied.Contains("2h 55m paid") && copied.IndexOf("2h 0m paid") < copied.IndexOf("Pending approval") &&
+                copied.Contains("2h 0m paid") && copied.Contains("Pending approval"),
+                "Copied timesheet lost its total, paid minutes, approval status or chronological ordering.");
             var workday = WorkdayEntry.Prepare(week);
             Require(workday.Length == 1 && workday[0].Date == "2026-11-23" && workday[0].Hours == "4.92",
                 "Workday did not total approved paid minutes by the edited date.");

@@ -1,7 +1,18 @@
 const { spawn } = require('child_process');
 const { codexWindows, codexCredits, geminiWindows } = require('./usage-metrics');
+const LOCAL_OR_MANUAL_QUOTAS = {
+  claude: 'Claude reports its limits while answering. They appear after its next reply.',
+  grok: 'Run /usage inside Grok CLI to view free promotional window limits.',
+  copilot: 'Run /usage inside Copilot CLI or check your GitHub Copilot plan usage.',
+  cursor: 'Check usage in Cursor settings or with cursor agent usage limits.',
+  ollama: 'Local Ollama runs on your PC with no remote usage limits.',
+  opencode: 'Free local/Zen models depend on the provider configured in OpenCode.',
+  qwen: 'Limits depend on your configured Qwen or local model provider.',
+  kiro: 'Check your AWS Builder ID / Kiro plan usage inside Kiro CLI.',
+  kilo: 'Run kilo /connect or check your Kilo Code provider account.',
+};
 function readQuota(id, launch = spawn) {
-  if (id === 'claude') return Promise.resolve({ windows: [], status: 'Claude reports its limits while answering. They appear after its next reply.' });
+  if (LOCAL_OR_MANUAL_QUOTAS[id]) return Promise.resolve({ windows: [], status: LOCAL_OR_MANUAL_QUOTAS[id] });
   return new Promise((resolve) => {
     let done = false, output = '', buffer = '';
     const command = id === 'gpt' ? 'codex' : 'agy';

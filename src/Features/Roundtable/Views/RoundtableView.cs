@@ -58,7 +58,7 @@ namespace Toolbox.Roundtable
             VerticalContentAlignment = VerticalAlignment.Stretch;
             var page = new StackPanel { Margin = new Thickness(0, 22, 0, 12) };
             page.Children.Add(new TextBlock { Text = "AI Roundtable", FontSize = 29, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
-            page.Children.Add(Caption("Chat with Claude, GPT and Gemini using your connected accounts.", 0, 18));
+            page.Children.Add(Caption("Desktop launcher for AI Roundtable. Manage AIs, one-click CLI installs, sign-ins, API keys, and CLI/API mode inside the web app after Launch.", 0, 18));
 
             // Hero card: status + Launch / Stop
             var hero = Card();
@@ -90,12 +90,12 @@ namespace Toolbox.Roundtable
             // Requirements
             var req = Card();
             var reqStack = new StackPanel();
-            reqStack.Children.Add(Caption("These checks find tools installed on this PC. After launch, open Chat settings → Tools → Check sign-ins to verify your AI accounts.", 0, 10));
+            reqStack.Children.Add(Caption("Only Node.js is required here to start the local web server. AI tools, sign-ins, and API keys live inside AI Roundtable.", 0, 10));
             reqStack.Children.Add(requirements);
             var recheck = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
             recheck.Click += delegate { RenderRequirements(); };
             reqStack.Children.Add(recheck);
-            var tools = new Expander { Header = "Tools on this PC", Content = reqStack };
+            var tools = new Expander { Header = "Server runtime", Content = reqStack };
             req.Child = tools;
 
             // Settings
@@ -251,23 +251,37 @@ namespace Toolbox.Roundtable
             requirements.Children.Clear();
             foreach (var item in RoundtableLauncher.CheckRequirements())
             {
+                var current = item;
                 var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-                var mark = new TextBlock { Text = item.Ok ? "✓" : "✗", FontSize = 16, FontWeight = FontWeights.Bold, Width = 26, VerticalAlignment = VerticalAlignment.Top };
-                mark.SetResourceReference(TextBlock.ForegroundProperty, item.Ok ? "Accent" : "PinkAccent");
+                var mark = new TextBlock { Text = current.Ok ? "✓" : "✗", FontSize = 16, FontWeight = FontWeights.Bold, Width = 26, VerticalAlignment = VerticalAlignment.Top };
+                mark.SetResourceReference(TextBlock.ForegroundProperty, current.Ok ? "Accent" : "PinkAccent");
                 DockPanel.SetDock(mark, Dock.Left);
                 row.Children.Add(mark);
-                if (!item.Ok)
+                if (!current.Ok)
                 {
                     missing = true;
-                    var get = new Button { Content = "How to install", MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Top };
-                    var link = item.Link;
+                    var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+                    DockPanel.SetDock(actions, Dock.Right);
+                    if (current.CanAutoInstall)
+                    {
+                        var install = new Button { Content = "Install Node.js", MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0) };
+                        install.SetResourceReference(StyleProperty, "PrimaryButton");
+                        install.Click += async delegate
+                        {
+                            await Run("Installing " + current.Name + "…", () => launcher.InstallRequirementAsync(current, CancellationToken.None));
+                            RenderRequirements();
+                        };
+                        actions.Children.Add(install);
+                    }
+                    var get = new Button { Content = current.CanAutoInstall ? "Docs" : "How to install", MinHeight = 30, Padding = new Thickness(10, 4, 10, 4) };
+                    var link = current.Link;
                     get.Click += delegate { Guard(() => Process.Start(new ProcessStartInfo(link) { UseShellExecute = true })); };
-                    DockPanel.SetDock(get, Dock.Right);
-                    row.Children.Add(get);
+                    actions.Children.Add(get);
+                    row.Children.Add(actions);
                 }
                 var text = new StackPanel();
-                text.Children.Add(new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold });
-                text.Children.Add(Caption(item.Ok ? item.Path : item.Help, 0, 0));
+                text.Children.Add(new TextBlock { Text = current.Name, FontWeight = FontWeights.SemiBold });
+                text.Children.Add(Caption(current.Ok ? current.Path : current.Help, 0, 0));
                 row.Children.Add(text);
                 requirements.Children.Add(row);
             }

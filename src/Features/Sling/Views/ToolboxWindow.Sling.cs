@@ -48,6 +48,11 @@ namespace Toolbox
             }
             Get<Button>("PreviousWeek").Click += async delegate { await MoveWeek(-7); };
             Get<Button>("NextWeek").Click += async delegate { await MoveWeek(7); };
+            var jump = Get<DatePicker>("JumpToWeek");
+            jump.SelectedDateChanged += async delegate
+            {
+                if (jump.SelectedDate.HasValue) await ShowScheduleWeek(Planner.Monday(jump.SelectedDate.Value));
+            };
             Get<Button>("TodayWeek").Click += async delegate { await ShowScheduleWeek(Planner.Monday(Planner.Local(DateTimeOffset.UtcNow).Date)); };
             Get<Button>("WeekRefresh").Click += async delegate
             {
@@ -137,6 +142,7 @@ namespace Toolbox
             resultItems.Clear();
             Get<ItemsControl>("ResultList").ItemsSource = null;
             Get<TextBlock>("ResultSummary").Text = "Choose Preview matches to load your options.";
+            UpdateSkippedDetails();
             UpdateWeek();
             UpdateResultsWeek();
             UpdateApplyState();
@@ -153,6 +159,9 @@ namespace Toolbox
         private void UpdateWeek()
         {
             Get<TextBlock>("WeekText").Text = WeekLabel(visibleMonday);
+            var jump = Get<DatePicker>("JumpToWeek");
+            if (!jump.SelectedDate.HasValue || Planner.Monday(jump.SelectedDate.Value) != visibleMonday)
+                jump.SelectedDate = visibleMonday >= jump.DisplayDateStart && visibleMonday <= jump.DisplayDateEnd ? (DateTime?)visibleMonday : null;
             schedule.Render(visibleMonday, weekReport, Get<RadioButton>("AgendaMode").IsChecked == true);
         }
 
@@ -242,6 +251,7 @@ namespace Toolbox
 
         private void ShowResults(bool submit)
         {
+            UpdateSkippedDetails();
             var visibleResults = report.Results.Where(row => row.Status == "Eligible" || row.Status == "Needs confirmation" ||
                 row.Status == "Check Sling" || submit && new[] { "Assigned", "Declined", "Not sent", "No longer available" }
                     .Contains(row.Status)).ToList();
@@ -274,6 +284,18 @@ namespace Toolbox
             if (resultItems.Count == 0) resultItems.Add(new ResultItem(null, false, UpdateApplyState));
             Get<ItemsControl>("ResultList").ItemsSource = resultItems;
             UpdateApplyState();
+        }
+
+        private void UpdateSkippedDetails()
+        {
+            var skipped = report == null ? new List<ResultItem>() : report.Results
+                .Where(row => row.Status == "Skipped").OrderBy(row => row.Shift.Start)
+                .Select(row => new ResultItem(row, false, null)).ToList();
+            var panel = Get<Expander>("SkippedDetails");
+            panel.IsExpanded = false;
+            panel.Visibility = skipped.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            panel.Header = "Why shifts were skipped (" + skipped.Count + ")";
+            Get<ItemsControl>("SkippedRows").ItemsSource = skipped;
         }
     }
 }

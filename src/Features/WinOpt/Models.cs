@@ -63,23 +63,38 @@ namespace Toolbox.WinOpt
         { Policy = policy; Files = files.AsReadOnly(); Reasons = reasons; Cancelled = cancelled; Limited = limited; }
     }
 
+    // Cleanup is disabled under read-only WinOpt policy (see CleanupService.cs); these fields are converted to
+    // auto-properties so -warnaserror builds do not fail with CS0649 while preserving source compatibility for legacy tests.
     internal sealed class CleanupResult
     {
+        /* Old raw fields (triggered CS0649 once CleanupService.LegacyRun/Execute were commented out):
         internal bool DryRun;
         internal bool Cancelled;
         internal int Completed;
         internal int Skipped;
         internal int Failed;
         internal long Bytes;
+        */
+        internal bool DryRun { get; set; }
+        internal bool Cancelled { get; set; }
+        internal int Completed { get; set; }
+        internal int Skipped { get; set; }
+        internal int Failed { get; set; }
+        internal long Bytes { get; set; }
         internal readonly Dictionary<string, int> Reasons = new Dictionary<string, int>();
         internal readonly List<SpaceObservation> Volumes = new List<SpaceObservation>();
     }
 
     internal sealed class SpaceObservation
     {
+        /* Old raw fields (triggered CS0649 once CleanupService.Execute was commented out):
         internal string Volume;
         internal long? Before;
         internal long? After;
+        */
+        internal string Volume { get; set; }
+        internal long? Before { get; set; }
+        internal long? After { get; set; }
         internal long? Delta { get { return Before.HasValue && After.HasValue ? After - Before : null; } }
     }
 

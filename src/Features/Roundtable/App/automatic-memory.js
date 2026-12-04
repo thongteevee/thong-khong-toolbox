@@ -5,6 +5,10 @@ const key = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 const secret = (text) => /\b(password|passphrase|secret|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|bearer|private[ _-]?key|ssn|credit[ _-]?card)\b|\bsk-[a-z0-9_-]{12,}/i.test(text);
 
 function createMemoryStore(file) {
+  // Optimization: cache parsed journal state keyed by (mtimeMs, size, ino) instead of re-reading and JSON-parsing
+  // the entire JSONL file on every state() / list() / add() / forget() call (previously triggered on every turn and poll).
+  // Old uncached implementation kept commented below for clarity:
+  /*
   function state() {
     const facts = new Map(), forgotten = new Set();
     let raw;
@@ -19,10 +23,44 @@ function createMemoryStore(file) {
     }
     return { facts, forgotten };
   }
+  */
+  let cachedStamp = '';
+  let cachedState = null;
+  function fileStamp() {
+    try {
+      const stats = fs.statSync(file);
+      return `${stats.mtimeMs}:${stats.size}:${stats.ino}`;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+  function state() {
+    const stamp = fileStamp();
+    if (stamp === null) {
+      cachedStamp = '';
+      cachedState = null;
+      return { facts: new Map(), forgotten: new Set() };
+    }
+    if (cachedState && stamp === cachedStamp) return cachedState;
+    const facts = new Map(), forgotten = new Set();
+    const raw = fs.readFileSync(file, 'utf8');
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      let event;
+      try { event = JSON.parse(line); } catch { throw new Error('Automatic memory journal is unreadable; original file preserved.'); }
+      if (event.type === 'add' && typeof event.text === 'string') facts.set(event.id, event);
+      if (event.type === 'forget') { forgotten.add(event.key); facts.delete(event.id); }
+    }
+    cachedStamp = stamp;
+    cachedState = { facts, forgotten };
+    return cachedState;
+  }
   function list() { return [...state().facts.values()]; }
   function add(candidates, source) {
     if (!Array.isArray(candidates)) return [];
-    const { facts, forgotten } = state();
+    const current = state();
+    const { facts, forgotten } = current;
     const known = new Set([...facts.values()].map((fact) => key(fact.text)));
     const added = [];
     for (const candidate of candidates.slice(0, 3)) {
@@ -31,14 +69,25 @@ function createMemoryStore(file) {
       if (text.length < 8 || text.length > 400 || secret(text) || known.has(key(text)) || forgotten.has(key(text))) continue;
       const event = { type: 'add', id: crypto.randomUUID(), text, source, created: Date.now() };
       fs.appendFileSync(file, JSON.stringify(event) + '\n', 'utf8');
+      facts.set(event.id, event);
       known.add(key(text)); added.push(event);
+    }
+    if (added.length) {
+      cachedState = current;
+      cachedStamp = fileStamp() || '';
     }
     return added;
   }
   function forget(id) {
-    const fact = state().facts.get(id);
+    const current = state();
+    const fact = current.facts.get(id);
     if (!fact) return false;
-    fs.appendFileSync(file, JSON.stringify({ type: 'forget', id, key: key(fact.text), created: Date.now() }) + '\n', 'utf8');
+    const factKey = key(fact.text);
+    fs.appendFileSync(file, JSON.stringify({ type: 'forget', id, key: factKey, created: Date.now() }) + '\n', 'utf8');
+    current.forgotten.add(factKey);
+    current.facts.delete(id);
+    cachedState = current;
+    cachedStamp = fileStamp() || '';
     return true;
   }
   return { list, add, forget };

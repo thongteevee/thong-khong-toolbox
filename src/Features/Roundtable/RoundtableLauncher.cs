@@ -28,6 +28,7 @@ namespace Toolbox.Roundtable
         private static string CurrentMarker { get { return Path.Combine(Root, "current.txt"); } }
 
         private Process server;
+        private RoundtableHostBridge hostBridge;
         private readonly Action<string> log;
         private readonly int serverPort;
         internal string ServerUrl { get { return "http://127.0.0.1:" + serverPort + "/"; } }
@@ -131,20 +132,93 @@ namespace Toolbox.Roundtable
             return null;
         }
 
+        internal static string BuildExtraPathString()
+        {
+            return string.Join(Path.PathSeparator.ToString(), new List<string>(ExtraSearchFolders()).ToArray());
+        }
+
+        private static IEnumerable<string> ExtraSearchFolders()
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return new[]
+            {
+                Path.Combine(home, ".local", "bin"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links"),
+                Path.Combine(home, ".grok", "bin"),
+            };
+        }
+
+        // Optimization: resolve multiple commands in one deduplicated pass over PATH directories instead of repeating
+        // PATH splitting and file checks N times (used by RoundtableHostBridge GET /tools).
+        internal static Dictionary<string, string> FindManyOnPath(IEnumerable<string> commands, params string[] extensions)
+        {
+            if (extensions.Length == 0) extensions = new[] { ".exe", ".cmd", ".bat", "" };
+            var targetList = new List<string>();
+            var resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var command in commands)
+            {
+                if (string.IsNullOrWhiteSpace(command) || resolved.ContainsKey(command)) continue;
+                targetList.Add(command);
+                resolved[command] = null;
+            }
+            if (targetList.Count == 0) return resolved;
+
+            var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            var rawFolders = new List<string>(path.Split(Path.PathSeparator));
+            rawFolders.AddRange(ExtraSearchFolders());
+            var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int remaining = targetList.Count;
+            foreach (var folder in rawFolders)
+            {
+                if (remaining == 0 || string.IsNullOrWhiteSpace(folder)) continue;
+                // A relative PATH entry would resolve against the current folder, such as Downloads.
+                var directory = folder.Trim().Trim('"');
+                if (!IsAbsoluteDirectory(directory) || !seenDirs.Add(directory) || !Directory.Exists(directory)) continue;
+                Dictionary<string, string> filesByName = null;
+                try
+                {
+                    filesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var fullPath in Directory.GetFiles(directory))
+                    {
+                        var fileName = Path.GetFileName(fullPath);
+                        if (!filesByName.ContainsKey(fileName)) filesByName[fileName] = fullPath;
+                    }
+                }
+                catch (ArgumentException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                catch (IOException) { continue; }
+                foreach (var command in targetList)
+                {
+                    if (resolved[command] != null) continue;
+                    foreach (var extension in extensions)
+                    {
+                        string hit;
+                        if (filesByName.TryGetValue(command + extension, out hit))
+                        {
+                            resolved[command] = hit;
+                            remaining--;
+                            break;
+                        }
+                    }
+                }
+            }
+            return resolved;
+        }
+
         // Finds a command on PATH the way cmd.exe does (npm installs .cmd shims).
         internal static string FindOnPath(string command, params string[] extensions)
         {
+            /* Old unbatched loop kept for clarity; delegated to deduplicated FindManyOnPath:
             if (extensions.Length == 0) extensions = new[] { ".exe", ".cmd", ".bat", "" };
             var path = Environment.GetEnvironmentVariable("PATH") ?? "";
             var extra = new List<string>(path.Split(Path.PathSeparator));
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            extra.Add(Path.Combine(home, ".local", "bin"));
-            extra.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
-            extra.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin"));
+            extra.AddRange(ExtraSearchFolders());
             foreach (var folder in extra)
             {
                 if (string.IsNullOrWhiteSpace(folder)) continue;
-                // A relative PATH entry would resolve against the current folder, such as Downloads.
                 var directory = folder.Trim().Trim('"');
                 if (!IsAbsoluteDirectory(directory)) continue;
                 foreach (var extension in extensions)
@@ -158,6 +232,9 @@ namespace Toolbox.Roundtable
                 }
             }
             return null;
+            */
+            string hit;
+            return FindManyOnPath(new[] { command }, extensions).TryGetValue(command, out hit) ? hit : null;
         }
 
         private static bool IsAbsoluteDirectory(string directory)
@@ -179,17 +256,103 @@ namespace Toolbox.Roundtable
             public string Path { get; set; }
             public string Help { get; set; }
             public string Link { get; set; }
+            public string InstallCommand { get; set; }
             public bool Ok { get { return Path != null; } }
+            public bool CanAutoInstall { get { return !string.IsNullOrEmpty(InstallCommand); } }
         }
 
+        // Launcher-only prerequisite: Node.js is needed before the Roundtable webapp can boot.
+        // All AI CLI detection, one-click CLI installs, sign-ins, API keys, and CLI<->API switches live inside the Roundtable webapp (`cli-setup.js` + `public/tools-panel.js`).
         internal static List<Requirement> CheckRequirements()
         {
             return new List<Requirement> {
-                new Requirement { Name = "Node.js", Command = "node", Path = FindNode(), Help = "Runs the Roundtable server. Install the LTS version.", Link = "https://nodejs.org/" },
-                new Requirement { Name = "Claude (Claude Code)", Command = "claude", Path = FindOnPath("claude"), Help = "npm i -g @anthropic-ai/claude-code, then run claude and /login with your Pro account.", Link = "https://docs.claude.com/en/docs/claude-code/setup" },
-                new Requirement { Name = "GPT (Codex CLI)", Command = "codex", Path = FindOnPath("codex"), Help = "npm i -g @openai/codex, then codex login with ChatGPT.", Link = "https://developers.openai.com/codex/cli" },
-                new Requirement { Name = "Gemini (Antigravity CLI)", Command = "agy", Path = FindOnPath("agy"), Help = "In PowerShell: irm https://antigravity.google/cli/install.ps1 | iex, then run agy to sign in.", Link = "https://antigravity.google/docs/cli/install" },
+                new Requirement {
+                    Name = "Node.js",
+                    Command = "node",
+                    Path = FindNode(),
+                    Help = "Required to start the local AI Roundtable web server. Install the LTS version.",
+                    Link = "https://nodejs.org/",
+                    InstallCommand = "winget install OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements",
+                },
             };
+        }
+
+        internal static void RefreshProcessPath()
+        {
+            var merged = new List<string>();
+            foreach (var raw in new[] {
+                Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine),
+                Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User),
+                Environment.GetEnvironmentVariable("PATH")
+            })
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                foreach (var entry in raw.Split(Path.PathSeparator))
+                {
+                    var trimmed = entry.Trim().Trim('"');
+                    if (string.IsNullOrWhiteSpace(trimmed) || !IsAbsoluteDirectory(trimmed)) continue;
+                    if (!merged.Exists(x => string.Equals(x, trimmed, StringComparison.OrdinalIgnoreCase))) merged.Add(trimmed);
+                }
+            }
+            Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator.ToString(), merged.ToArray()));
+        }
+
+        internal static string EncodePowerShell(string script)
+        {
+            return Convert.ToBase64String(Encoding.Unicode.GetBytes(script ?? ""));
+        }
+
+        internal static string BuildInstallScript(string command)
+        {
+            if (string.IsNullOrWhiteSpace(command)) return "";
+            return "$ErrorActionPreference = 'Stop'\n" + command + "\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n";
+        }
+
+        internal static string BuildInstallScript(Requirement item)
+        {
+            return item == null ? "" : BuildInstallScript(item.InstallCommand);
+        }
+
+        internal static async Task<int> RunPowerShellAsync(string script, Action<string> onLine, CancellationToken token)
+        {
+            RefreshProcessPath();
+            var encoded = EncodePowerShell(script);
+            var info = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using (var process = new Process { StartInfo = info, EnableRaisingEvents = true })
+            {
+                var exit = new TaskCompletionSource<int>();
+                DataReceivedEventHandler forward = delegate(object sender, DataReceivedEventArgs args)
+                {
+                    if (!string.IsNullOrWhiteSpace(args.Data) && onLine != null) onLine(args.Data);
+                };
+                process.OutputDataReceived += forward;
+                process.ErrorDataReceived += forward;
+                process.Exited += delegate { try { exit.TrySetResult(process.ExitCode); } catch { } };
+                process.Start();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                using (token.Register(delegate { try { if (!process.HasExited) process.Kill(); } catch { } exit.TrySetCanceled(); }))
+                {
+                    var code = await exit.Task;
+                    RefreshProcessPath();
+                    return code;
+                }
+            }
+        }
+
+        internal async Task InstallRequirementAsync(Requirement item, CancellationToken token)
+        {
+            if (item == null || !item.CanAutoInstall) throw new InvalidOperationException("No automatic installer is configured for this runtime.");
+            log("Installing " + item.Name + "…");
+            var code = await RunPowerShellAsync(BuildInstallScript(item), log, token);
+            if (code != 0) throw new InvalidOperationException(item.Name + " install exited with code " + code + ". Try clicking Docs or check the log.");
+            log("Installed " + item.Name + ".");
         }
 
         // ---------- Server ----------
@@ -231,16 +394,21 @@ namespace Toolbox.Roundtable
             };
             var searchPath = new List<string>((info.EnvironmentVariables["PATH"] ?? "").Split(Path.PathSeparator));
             searchPath.RemoveAll(entry => !IsAbsoluteDirectory(entry.Trim().Trim('"')));
-            foreach (var tool in CheckRequirements())
+            var nodeDir = Path.GetDirectoryName(node);
+            if (!string.IsNullOrEmpty(nodeDir) && !searchPath.Exists(entry => string.Equals(entry, nodeDir, StringComparison.OrdinalIgnoreCase))) searchPath.Add(nodeDir);
+            foreach (var directory in ExtraSearchFolders())
             {
-                if (!tool.Ok) continue;
-                var directory = Path.GetDirectoryName(tool.Path);
-                if (!searchPath.Exists(entry => string.Equals(entry, directory, StringComparison.OrdinalIgnoreCase))) searchPath.Add(directory);
+                if (IsAbsoluteDirectory(directory) && Directory.Exists(directory)
+                    && !searchPath.Exists(entry => string.Equals(entry, directory, StringComparison.OrdinalIgnoreCase)))
+                    searchPath.Add(directory);
             }
             info.EnvironmentVariables["PATH"] = string.Join(Path.PathSeparator.ToString(), searchPath.ToArray());
             info.EnvironmentVariables["DATA_DIR"] = DataFolder;
             info.EnvironmentVariables["PORT"] = serverPort.ToString();
             info.EnvironmentVariables["HOST"] = "127.0.0.1";
+            if (hostBridge == null) hostBridge = new RoundtableHostBridge(log);
+            info.EnvironmentVariables["ROUNDTABLE_HOST_URL"] = hostBridge.BaseUrl;
+            info.EnvironmentVariables["ROUNDTABLE_HOST_TOKEN"] = hostBridge.Token;
             if (!string.IsNullOrWhiteSpace(userName)) info.EnvironmentVariables["USER_NAME"] = userName.Trim();
             server = new Process { StartInfo = info, EnableRaisingEvents = true };
             server.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) { if (args.Data != null) log(args.Data); };
@@ -279,6 +447,7 @@ namespace Toolbox.Roundtable
                 using (var process = Process.Start(kill)) process.WaitForExit(5000);
             }
             server = null;
+            if (hostBridge != null) { hostBridge.Dispose(); hostBridge = null; }
         }
 
         // ---------- Game window ----------

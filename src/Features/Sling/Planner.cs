@@ -72,6 +72,12 @@ namespace Toolbox
             if (shift.OpenEnd) return new Decision(shift, "Skipped", "Sling lists an open-ended shift.");
             string allowedBy = null;
             var needsConfirmation = new List<string>();
+            // Optimization:
+            // 1) Short-circuit non-Calendar or multi-day conflicting blocks before formatting weekday/date strings or scanning rules.
+            // 2) Lazily pre-parse enabled rules (Days, Ready, Dates) at most once per Evaluate() call instead of re-splitting Tokens(...)
+            //    and Time(...) inside the inner rule loop for every conflicting block, and eliminate the temporary matching.ToList() allocation.
+            // Old implementation kept below for comparison:
+            /*
             foreach (var block in busy)
             {
                 if (block.Kind == "Pending" || block.Kind == "Sling closure" || shift.Start >= block.End || shift.End <= block.Start) continue;
@@ -92,10 +98,65 @@ namespace Toolbox
                 else
                     needsConfirmation.Add("Confirm " + block.Name + " for " + date + ".");
             }
+            */
+            List<PreparedRule> preparedRules = null;
+            foreach (var block in busy)
+            {
+                if (block.Kind == "Pending" || block.Kind == "Sling closure" || shift.Start >= block.End || shift.End <= block.Start) continue;
+                if (block.Kind != "Calendar")
+                    return new Decision(shift, "Skipped", "Conflicts with " + block.Name + ".");
+                var blockStart = Local(block.Start);
+                var blockEnd = Local(block.End);
+                if (blockStart.Date != blockEnd.Date)
+                    return new Decision(shift, "Skipped", "Conflicts with " + block.Name + ".");
+                if (preparedRules == null)
+                {
+                    preparedRules = new List<PreparedRule>();
+                    foreach (var rule in settings.Rules)
+                    {
+                        if (!rule.Enabled) continue;
+                        preparedRules.Add(new PreparedRule
+                        {
+                            Rule = rule,
+                            Ready = Time(rule.Ready),
+                            Days = Tokens(rule.Days),
+                            Dates = Tokens(rule.Dates)
+                        });
+                    }
+                }
+                var weekday = blockStart.ToString("ddd", CultureInfo.InvariantCulture);
+                var date = blockStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                bool anyMatch = false;
+                bool autoAllowed = false;
+                foreach (var entry in preparedRules)
+                {
+                    var rule = entry.Rule;
+                    if (block.Name.IndexOf(rule.Title, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (entry.Days.Length > 0 && !entry.Days.Contains(weekday, StringComparer.OrdinalIgnoreCase)) continue;
+                    if (entry.Ready <= blockStart.TimeOfDay || entry.Ready > blockEnd.TimeOfDay) continue;
+                    if (shift.Start < At(blockStart.Date, entry.Ready)) continue;
+                    anyMatch = true;
+                    if (rule.Mode == "Recurring" || entry.Dates.Contains(date)) { autoAllowed = true; break; }
+                }
+                if (!anyMatch)
+                    return new Decision(shift, "Skipped", "Conflicts with " + block.Name + ".");
+                if (autoAllowed)
+                    allowedBy = block.Name;
+                else
+                    needsConfirmation.Add("Confirm " + block.Name + " for " + date + ".");
+            }
             if (needsConfirmation.Count > 0)
                 return new Decision(shift, "Needs confirmation", String.Join("\n", needsConfirmation.Distinct().OrderBy(item => item, StringComparer.Ordinal)));
 
             return new Decision(shift, "Eligible", allowedBy == null ? "Fits your schedule." : "Allowed by your " + allowedBy + " exception.");
+        }
+
+        private struct PreparedRule
+        {
+            public Rule Rule;
+            public TimeSpan Ready;
+            public string[] Days;
+            public string[] Dates;
         }
     }
 }

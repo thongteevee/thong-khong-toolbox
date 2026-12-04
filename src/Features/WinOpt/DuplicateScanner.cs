@@ -152,6 +152,9 @@ namespace Toolbox.WinOpt
             using (NativeFiles.PinDirectory(Path.GetDirectoryName(file.Path)))
             using (var handle = NativeFiles.OpenFile(file.Path, false)) Validate(file, handle);
         }
+        // Reusable empty byte array so TransformFinalBlock avoids per-file zero-length array allocations (.NET 4 / C# 5 compatible).
+        private static readonly byte[] EmptyBytes = new byte[0];
+
         private static string Hash(DuplicateFile file, CancellationToken token, byte[] buffer, Action<int> read)
         {
             using (NativeFiles.PinDirectory(Path.GetDirectoryName(file.Path)))
@@ -163,8 +166,17 @@ namespace Toolbox.WinOpt
                 {
                     int length;
                     while ((length = stream.Read(buffer, 0, buffer.Length)) > 0)
-                    { token.ThrowIfCancellationRequested(); sha.TransformBlock(buffer, 0, length, buffer, 0); read(length); }
-                    token.ThrowIfCancellationRequested(); sha.TransformFinalBlock(new byte[0], 0, 0);
+                    {
+                        token.ThrowIfCancellationRequested();
+                        // Optimization: pass null as outputBuffer so SHA256 skips copying 64KB chunks back over `buffer`,
+                        // and reuse EmptyBytes in TransformFinalBlock instead of allocating `new byte[0]` for every file.
+                        // Old: { token.ThrowIfCancellationRequested(); sha.TransformBlock(buffer, 0, length, buffer, 0); read(length); }
+                        sha.TransformBlock(buffer, 0, length, null, 0);
+                        read(length);
+                    }
+                    token.ThrowIfCancellationRequested();
+                    // Old: sha.TransformFinalBlock(new byte[0], 0, 0);
+                    sha.TransformFinalBlock(EmptyBytes, 0, 0);
                     Validate(file, handle);
                     return Convert.ToBase64String(sha.Hash);
                 }
@@ -186,7 +198,15 @@ namespace Toolbox.WinOpt
                     {
                         token.ThrowIfCancellationRequested(); int offset = 0;
                         while (offset < count) { int n = second.Read(two, offset, count - offset); if (n == 0) return false; offset += n; }
-                        for (int i = 0; i < count; i++) if (one[i] != two[i]) return false;
+                        // Optimization: compare 8 bytes per iteration using BitConverter.ToInt64 (~8x fewer loop checks)
+                        // with a byte loop for the trailing 0..7 bytes.
+                        // Old byte-by-byte loop:
+                        // for (int i = 0; i < count; i++) if (one[i] != two[i]) return false;
+                        int i = 0;
+                        for (; i + 8 <= count; i += 8)
+                            if (BitConverter.ToInt64(one, i) != BitConverter.ToInt64(two, i)) return false;
+                        for (; i < count; i++)
+                            if (one[i] != two[i]) return false;
                     }
                     if (second.ReadByte() != -1) return false;
                     Validate(left, a); Validate(right, b); return true;
