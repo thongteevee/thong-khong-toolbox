@@ -15,18 +15,21 @@ module.exports = {
     name: 'Claude',
     short: 'Cl',
     color: '#d97757',
+    canReadFolder: true,
     strengths: 'nuanced reasoning, writing and editing, careful analysis, explaining tradeoffs, code review',
     cmd: 'claude',
     models: ['default', 'haiku', 'sonnet', 'opus', 'fable'],
     efforts: ['default', 'low', 'medium', 'high'],
     supportsSystem: true, // replaces Claude Code's long coding prompt = faster, more chat-like
-    args: ({ model, effort, system, files = [], folder, workdir, write }) => [
+    args: ({ model, effort, system, files = [], folder, workdir, write, tempDir }) => [
       '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      // dev mode: file tools in the worktree (cwd) only, no shell; edits auto-approved inside it
-      ...(write ? ['--tools', 'Read,Glob,Grep,Edit,Write', '--allowedTools', 'Read,Glob,Grep,Edit,Write', '--permission-mode', 'acceptEdits']
-        : workdir ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep']
+      // dev / write mode: file tools in the worktree or linked folder only, no shell; edits auto-approved inside it
+      ...(write ? ['--tools', 'Read,Glob,Grep,Edit,Write', '--allowedTools', 'Read,Glob,Grep,Edit,Write', '--permission-mode', 'acceptEdits',
+          ...(tempDir && (workdir || folder) && files.length ? ['--add-dir', tempDir] : [])]
+        : (workdir || folder) ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep',
+          ...(folder && !workdir ? ['--add-dir', folder] : []),
+          ...(tempDir && files.length ? ['--add-dir', tempDir] : [])]
       // no tools, unless there are attachments: then only Read (images, PDFs), auto-approved
-        : folder ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--add-dir', folder]
         : files.length ? ['--tools', 'Read', '--allowedTools', 'Read'] : ['--tools', '']),
       '--strict-mcp-config', '--no-session-persistence',
       ...opt('--system-prompt', system), ...opt('--model', model), ...opt('--effort', effort),
@@ -41,14 +44,15 @@ module.exports = {
     name: 'GPT',
     short: 'GPT',
     color: '#10a37f',
+    canReadFolder: true,
     strengths: 'coding, math, step-by-step problem solving, structured answers, brainstorming',
     cmd: 'codex',
     models: ['default'], // current account models are read from the CLI's model catalog cache
     efforts: ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     // read-only sandbox: can read the linked folder, cannot write. Dev mode build steps: workspace-write in the worktree only.
-    args: ({ model, effort, outFile, files = [], folder, workdir, write }) => [
+    args: ({ model, effort, outFile, files = [], folder, workdir, write, tempDir }) => [
       'exec', '--json', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '--ephemeral',
-      ...(workdir || folder ? ['-C', workdir || folder] : []),
+      ...(workdir || folder ? ['-C', workdir || folder, ...(tempDir && files.length ? ['--add-dir', tempDir] : [])] : []),
       ...opt('-m', model), ...(effort && effort !== 'default' ? ['-c', `model_reasoning_effort=${effort}`] : []),
       ...files.filter((f) => f.image).flatMap((f) => ['-i', f.abs]), // images attached natively
       '-o', outFile, '-',
@@ -67,18 +71,22 @@ module.exports = {
     name: 'Gemini',
     short: 'Ge',
     color: '#4285f4',
+    canReadFolder: true,
     strengths: 'broad and recent knowledge, research, long documents, Google products, quick factual answers',
     cmd: 'agy',
     models: ['default'], // filled from `agy models` at runtime
     listModels: ['models'],
     efforts: ['default', 'low', 'medium', 'high'],
-    args: ({ model, effort, write }) => [
+    args: ({ model, effort, files = [], folder, workdir, write, settingsFile, tempDir }) => [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
       // agy has no read-only flag: plan mode makes no edits and the sandbox restricts its terminal.
       // Do not add --disable-slash-commands: agy then ignores --mode plan ("--mode plan has no effect
       // while slash command expansion is disabled"). formatInput keeps a prompt from starting with "/".
-      // dev mode build steps use accept-edits in the worktree (cwd); the sandbox still restricts its terminal.
+      // dev/write steps use accept-edits in the worktree/folder; session --settings grants only the safe file tools.
       '--mode', write ? 'accept-edits' : 'plan', '--sandbox',
+      ...(workdir || folder ? ['--add-dir', workdir || folder] : []),
+      ...(tempDir && (workdir || folder) && files.length ? ['--add-dir', tempDir] : []),
+      ...(settingsFile ? ['--settings', settingsFile] : []),
       ...opt('--model', model), ...opt('--effort', effort),
     ],
     formatInput: (prompt) => JSON.stringify({ event: 'user', message: {

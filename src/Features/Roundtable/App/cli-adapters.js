@@ -142,6 +142,7 @@ const EXTRA_ADAPTERS = {
     short: 'Gr',
     color: '#6366f1',
     devTeam: false,
+    canReadFolder: true,
     strengths: 'fast synthesis, real-time web and X context, direct pragmatic coding and debugging',
     cmd: 'grok',
     // Verified locally against Grok Build 1.0.100 (`grok-4.7` active); additional slugs come from `grok models`.
@@ -152,17 +153,20 @@ const EXTRA_ADAPTERS = {
     // Grok's -p takes the prompt as an argument, so the prompt goes in a file instead.
     // Its --sandbox is not enforced on Windows, so tools are limited to reading: no terminal, no writes, no web.
     promptFile: true,
-    args: ({ model, workdir, promptFile }) => [
-      '--no-auto-update',
-      ...(promptFile ? ['--prompt-file', promptFile] : ['-p']),
-      '--output-format', 'streaming-json',
-      '--permission-mode', 'plan',
-      '--tools', 'read_file,list_dir,grep',
-      '--disallowed-tools', 'use_tool,search_tool',
-      '--no-subagents', '--no-memory', '--disable-web-search',
-      ...(workdir ? ['--cwd', workdir] : []),
-      ...opt('-m', model),
-    ],
+    args: ({ model, folder, workdir, promptFile }) => {
+      const targetDir = workdir || folder;
+      return [
+        '--no-auto-update',
+        ...(promptFile ? ['--prompt-file', promptFile] : ['-p']),
+        '--output-format', 'streaming-json',
+        '--permission-mode', 'plan',
+        '--tools', 'read_file,list_dir,grep',
+        '--disallowed-tools', 'use_tool,search_tool',
+        '--no-subagents', '--no-memory', '--disable-web-search',
+        ...(targetDir ? ['--cwd', targetDir] : []),
+        ...opt('-m', model),
+      ];
+    },
     parseLine: (o) => parseStreamEvent(o, 'Grok error'),
   },
 
@@ -171,6 +175,7 @@ const EXTRA_ADAPTERS = {
     short: 'Co',
     color: '#8b5cf6',
     devTeam: false,
+    canReadFolder: true,
     strengths: 'GitHub context, fast code edits, multi-model routing, practical debugging',
     cmd: 'copilot',
     models: ['default'],
@@ -179,17 +184,24 @@ const EXTRA_ADAPTERS = {
     // Copilot needs -p <text>; a long prompt would not fit on a command line, so it reads prompt.md instead.
     // No shell, no file writes, no built-in MCP servers.
     promptFile: true,
-    args: ({ model, effort, folder, workdir, promptFile, usageFile }) => [
-      ...(usageFile ? ['--usage-output-file', usageFile] : []),
-      ...(promptFile ? ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.'] : []),
-      '--output-format', 'json',
-      '-s',
-      '--no-ask-user',
-      '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update',
-      ...(workdir ? ['--add-dir', workdir] : folder ? ['--add-dir', folder] : []),
-      ...opt('--model', model),
-      ...opt('--reasoning-effort', effort),
-    ],
+    args: ({ model, effort, folder, workdir, promptFile, usageFile }) => {
+      const targetDir = workdir || folder;
+      const promptInstruction = promptFile && targetDir && path.isAbsolute(promptFile)
+        ? `Read the file ${promptFile} and follow it. Reply with your answer only.`
+        : 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.';
+      return [
+        ...(usageFile ? ['--usage-output-file', usageFile] : []),
+        ...(promptFile ? ['-p', promptInstruction] : []),
+        '--output-format', 'json',
+        '-s',
+        '--no-ask-user',
+        ...(targetDir ? ['--allow-tool', 'read', '--trust-folder'] : []),
+        '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update',
+        ...(targetDir ? ['--add-dir', targetDir] : []),
+        ...opt('--model', model),
+        ...opt('--reasoning-effort', effort),
+      ];
+    },
     parseLine: (o) => parseStreamEvent(o, 'Copilot error'),
   },
 
@@ -232,6 +244,7 @@ const EXTRA_ADAPTERS = {
     short: 'OC',
     color: '#f59e0b',
     devTeam: false,
+    canReadFolder: true,
     strengths: 'open-source multi-provider routing, free Zen models, local Ollama integration',
     cmd: 'opencode',
     models: ['default'],

@@ -122,7 +122,8 @@ let server;
   assert.deepEqual(recordLines.map((r) => [r.ai, r.kind, r.firstPass, r.testsOk, r.fixRounds]), [['claude', 'docs', true, true, 0], ['gpt', 'server', false, true, 1]]);
   assert.deepEqual(done.dev.record.find((r) => r.ai === 'gpt'), { ai: 'gpt', kind: 'server', tasks: 1, firstPass: 0, testsOk: 1, testsTotal: 1, avgFixes: 1 });
 
-  // 4) Diff, then commit to the session branch. The user's branch does not move.
+  // 4) Diff, then commit to the session branch, run tests on demand, and merge into the repo checkout.
+  assert.equal((await call('/api/chats/' + chat.id + '/dev/merge', 'POST')).status, 409, 'merge requires committed changes');
   const diff = await api('/api/chats/' + chat.id + '/dev/diff');
   assert(diff.diff.includes('a.txt') && diff.diff.includes('+B2'));
   const committed = await api('/api/chats/' + chat.id + '/dev/commit', 'POST', {});
@@ -130,6 +131,16 @@ let server;
   assert.equal(gitIn(repo, 'rev-parse', 'HEAD'), mainHead, 'main branch unchanged');
   assert.equal(gitIn(repo, 'log', '-1', '--format=%s', dev.branch), 'Add a and b');
   assert.equal((await call('/api/chats/' + chat.id + '/dev/commit', 'POST', {})).status, 409, 'nothing new to commit');
+  const onDemandTest = await api('/api/chats/' + chat.id + '/dev/test', 'POST');
+  assert.equal(onDemandTest.ok, true, 'on-demand dev test pass succeeds');
+  assert.equal(onDemandTest.dev.status, 'committed');
+  const merged = await api('/api/chats/' + chat.id + '/dev/merge', 'POST');
+  assert.equal(merged.dev.status, 'merged');
+  assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'A1', 'merged changes reach main repo checkout');
+  assert.equal(fs.readFileSync(path.join(repo, 'b.txt'), 'utf8'), 'B2');
+  const inspectInfo = await api('/api/workspace/inspect?folder=' + encodeURIComponent(repo));
+  assert.equal(inspectInfo.isGitRepo, true);
+  assert.equal((await api('/api/workspace/inspect?folder=' + encodeURIComponent(plain))).isGitRepo, false);
 
   // 5) Stop during a slow run, then discard what was left.
   await api('/api/chats/' + chat.id + '/dev', 'PATCH', { testCmd: '', rounds: 0 });

@@ -24,6 +24,9 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
 
   const devTurnArgs = grokAdapter.args({ model: 'grok-4.7', workdir: 'C:\\worktree', write: true, promptFile: 'p.md' });
   assert.deepEqual(devTurnArgs, ['--no-auto-update', '--prompt-file', 'p.md', '--output-format', 'streaming-json', '--permission-mode', 'plan', '--tools', 'read_file,list_dir,grep', '--disallowed-tools', 'use_tool,search_tool', '--no-subagents', '--no-memory', '--disable-web-search', '--cwd', 'C:\\worktree', '-m', 'grok-4.7']);
+  const folderArgs = grokAdapter.args({ model: 'default', folder: 'C:\\proj', promptFile: 'p.md' });
+  assert.equal(folderArgs[folderArgs.indexOf('--cwd') + 1], 'C:\\proj', 'Grok uses --cwd for linked workspace folders');
+  assert.equal(grokAdapter.canReadFolder, true);
   assert.deepEqual(parseGrokLine({ type: 'text', data: 'Hi' }), { delta: 'Hi' }, 'Grok streaming-json text events');
   assert.equal(parseGrokLine({ type: 'thought', data: 'thinking' }), undefined, 'Grok thoughts stay hidden');
   assert.ok(!devTurnArgs.includes('--always-approve'), 'Grok adapter must never pass --always-approve.');

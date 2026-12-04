@@ -13,6 +13,11 @@ for (const write of [false, true]) {
   assert.equal(args[args.indexOf('--mode') + 1], write ? 'accept-edits' : 'plan');
 }
 
+const folderArgs = gemini.args({ model: 'default', effort: 'default', folder: 'C:\\proj', settingsFile: 'C:\\tmp\\s.json', write: false });
+assert.equal(folderArgs[folderArgs.indexOf('--add-dir') + 1], 'C:\\proj');
+assert.equal(folderArgs[folderArgs.indexOf('--settings') + 1], 'C:\\tmp\\s.json');
+assert.equal(gemini.canReadFolder, true);
+
 const content = (prompt) => JSON.parse(gemini.formatInput(prompt)).message.content;
 assert.equal(content('hello'), 'hello');
 assert.ok(!content('/skill run').trimStart().startsWith('/'), 'a prompt must not start with a slash command');

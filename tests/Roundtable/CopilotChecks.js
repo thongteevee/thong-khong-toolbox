@@ -20,7 +20,11 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
   assert.equal(copilotAdapter.devTeam, false, 'Copilot must remain off dev write teams.');
 
   const devTurnArgs = copilotAdapter.args({ model: 'gpt-5', effort: 'high', workdir: 'C:\\worktree', write: true, promptFile: 'prompt.md' });
-  assert.deepEqual(devTurnArgs, ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.', '--output-format', 'json', '-s', '--no-ask-user', '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update', '--add-dir', 'C:\\worktree', '--model', 'gpt-5', '--reasoning-effort', 'high']);
+  assert.deepEqual(devTurnArgs, ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.', '--output-format', 'json', '-s', '--no-ask-user', '--allow-tool', 'read', '--trust-folder', '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update', '--add-dir', 'C:\\worktree', '--model', 'gpt-5', '--reasoning-effort', 'high']);
+  const absPromptArgs = copilotAdapter.args({ model: 'default', effort: 'default', folder: 'C:\\proj', promptFile: 'C:\\temp\\prompt.md' });
+  assert.ok(absPromptArgs[1].includes('C:\\temp\\prompt.md'), 'Absolute promptFile passes its full path when cwd is the workspace folder');
+  assert.equal(absPromptArgs[absPromptArgs.indexOf('--add-dir') + 1], 'C:\\proj');
+  assert.equal(copilotAdapter.canReadFolder, true);
   assert.ok(!devTurnArgs.includes('--allow-all-tools'), 'Copilot adapter must never pass --allow-all-tools.');
 
   assert.deepEqual(parseCopilotLine({ type: 'assistant.message_delta', data: { deltaContent: 'Hello ' } }), { delta: 'Hello ' });

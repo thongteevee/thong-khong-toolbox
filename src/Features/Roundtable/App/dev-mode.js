@@ -544,7 +544,49 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
     for (const t of dev.tasks) t.status = 'discarded';
   }
 
-  return { start, update, run, stop, diff, commit, discard };
+  async function merge(dev) {
+    const uncommitted = await changedFiles(dev);
+    if (uncommitted.length) throw Object.assign(new Error('Commit the uncommitted changes on ' + dev.branch + ' first, then merge.'), { status: 409 });
+    if (!dev.commits?.length) throw Object.assign(new Error('No committed AI changes on ' + dev.branch + ' to merge yet.'), { status: 409 });
+    const targetBranch = (await git(dev.repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim() || 'HEAD';
+    const res = await git(dev.repo, ['merge', '--no-edit', dev.branch]);
+    if (res.code) {
+      const merging = await git(dev.repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+      if (merging.code === 0) await git(dev.repo, ['merge', '--abort']);
+      throw Object.assign(new Error('Could not merge ' + dev.branch + ' cleanly into ' + targetBranch + ': ' + (res.err || res.out).trim().slice(0, 400)), { status: 409 });
+    }
+    const sha = (await git(dev.repo, ['rev-parse', 'HEAD'])).out.trim();
+    dev.mergedSha = sha; dev.mergedBranch = targetBranch; dev.mergedAt = Date.now(); dev.status = 'merged';
+    return { sha, branch: dev.branch, targetBranch };
+  }
+
+  async function test(chat, signal) {
+    const dev = chat.dev;
+    if (!dev.testCmd) throw Object.assign(new Error('Set a test command in Setup first.'), { status: 400 });
+    set(chat, { status: 'testing', waiting: [] });
+    const result = await runTests(dev, signal);
+    dev.lastTest = result;
+    post(chat, 'dev', (result.ok ? 'Tests passed' : `Tests failed (exit ${result.code})`) +
+      (result.tail ? '\n```\n' + result.tail.slice(-2500) + '\n```' : ''), { dev: 'test', ok: result.ok });
+    set(chat, { status: dev.commits?.length ? 'committed' : 'ready', waiting: [] });
+    return result;
+  }
+
+  return { start, update, run, stop, diff, commit, merge, test, discard };
 }
 
-module.exports = { createDevMode, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };
+function suggestTestCmd(folder) {
+  try {
+    if (!folder || !fs.existsSync(folder)) return '';
+    if (fs.existsSync(path.join(folder, 'Test-Roundtable.ps1'))) return 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\Test-Roundtable.ps1';
+    if (fs.existsSync(path.join(folder, 'package.json'))) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8'));
+      const testScript = pkg?.scripts?.test;
+      if (testScript && !/no test specified/i.test(testScript)) return 'npm test';
+    }
+    if (fs.existsSync(path.join(folder, 'pytest.ini')) || fs.existsSync(path.join(folder, 'pyproject.toml'))) return 'pytest';
+  } catch { }
+  return '';
+}
+
+module.exports = { createDevMode, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };

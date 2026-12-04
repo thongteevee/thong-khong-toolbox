@@ -12,7 +12,7 @@ const { updateTopic } = require('./automatic-topic');
 const { copilotTotals, usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metrics');
 const { createScheduler, PRIORITY } = require('./process-scheduler');
 const { createAutomations } = require('./automations');
-const { createDevMode } = require('./dev-mode');
+const { createDevMode, suggestTestCmd, DEV_BUILDERS } = require('./dev-mode');
 const { readQuota, readClaudeQuota } = require('./quota-reader');
 const { createApiKeyStore } = require('./api-keys-store');
 const { runApiPrompt } = require('./api-runner');
@@ -120,12 +120,22 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onAc
   const promptFile = a.promptFile ? path.join(dir, 'prompt.md') : undefined;
   if (promptFile) fs.writeFileSync(promptFile, prompt);
   const usageFile = id === 'copilot' ? path.join(dir, '.copilot-usage.json') : undefined;
-  const args = a.args({ usageFile, model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write, promptFile });
+  const workCwd = workdir || (folderOk(folder) ? folder : undefined);
+  // Antigravity (agy) headless runs require session-only permission allow-rules to read/edit workspace files inside its sandbox.
+  let settingsFile;
+  if (id === 'gemini' && workCwd) {
+    settingsFile = path.join(dir, '.agy-settings.json');
+    const allow = write
+      ? ['read_file', 'list_dir', 'grep_search', 'find_by_name', 'view_file_outline', 'view_code_item', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']
+      : ['read_file', 'list_dir', 'grep_search', 'find_by_name', 'view_file_outline', 'view_code_item'];
+    fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow } }));
+  }
+  const args = a.args({ usageFile, model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write, promptFile, settingsFile, tempDir: dir });
   let streamed = '', final, lineErr;
   try {
     const stdout = await new Promise((resolve, reject) => {
       const child = spawn(a.cmd, IS_WIN ? args.map(winArg) : args, {
-        cwd: (promptFile ? dir : workdir) || dir, shell: IS_WIN, windowsHide: true,
+        cwd: workCwd || dir, shell: IS_WIN, windowsHide: true,
         // an extra CLI may read its saved key from the environment; the main three keep their own sign-ins
         env: { ...process.env, ...(CORE_IDS.includes(id) ? {} : keyStore.envFor(id)), NO_COLOR: '1' },
       });
@@ -236,13 +246,16 @@ function transcript(messages) {
 
 // Kept on one line with no quotes: it is passed as a CLI argument (see winArg).
 const VISUALS = 'Visuals render in this chat: use a mermaid code block for diagrams, flowcharts, mind maps and timelines; a chart code block holding a Chart.js JSON config (type, data, options) for graphs and plots, computing the data points yourself; LaTeX between $ or $$ for math; an svg code block for simple drawings. Use them whenever a picture would explain better than words. To hand over a downloadable file, put its full content in a code block whose language is file:NAME.ext (for example file:notes.md or file:app.py).';
-function speakerSystem(id, present, solo) {
+function speakerSystem(id, present, solo, { write = false } = {}) {
   const me = ADAPTERS[id].name;
   const others = present.filter((x) => x !== id).map(nameOf);
   const room = solo
     ? `You are ${me}, chatting with ${USER_NAME}. Other AIs (${shownIds().filter((x) => x !== id).map(nameOf).join(', ')}) may appear in the history; you can reference what they said.`
     : `You are ${me} in a group chat with ${USER_NAME} (the human)${others.length ? ' and ' + others.join(', ') : ''}. Address others by name, build on or challenge their points, and do not repeat what was already said.`;
-  return `${room} Write only your own message, never lines for anyone else, and no name prefix. Use Markdown when it helps. ${VISUALS} Be concise unless ${USER_NAME} asks for depth. Do not edit files or run commands.`;
+  const fileRule = write
+    ? 'Workspace edits are enabled for the linked folder: create or edit files inside it with your file tools when asked; do not run shell commands or modify files outside it.'
+    : 'Do not edit files or run commands.';
+  return `${room} Write only your own message, never lines for anyone else, and no name prefix. Use Markdown when it helps. ${VISUALS} Be concise unless ${USER_NAME} asks for depth. ${fileRule}`;
 }
 // A short tree of the linked folder so every AI knows what is there.
 function folderTree(root, max = 300) {
@@ -258,12 +271,17 @@ function folderTree(root, max = 300) {
   return out.join('\n') + (out.length >= max ? '\n  …(more files not listed)' : '');
 }
 const folderOk = (f) => { try { return !!f && path.isAbsolute(f) && fs.statSync(f).isDirectory(); } catch { return false; } };
-function speakerPrompt(messages, id, { memory, files = [], project, folder = project?.folder, instructions, sideChats = false } = {}) {
+function speakerPrompt(messages, id, { memory, files = [], project, folder = project?.folder, instructions, sideChats = false, write = false } = {}) {
   let p = '';
   if (instructions?.trim()) p += `Instructions from ${USER_NAME} for every chat (follow them):\n${instructions.trim()}\n`;
   if (folderOk(folder)) {
-    p += `Linked folder on ${USER_NAME}'s computer (read-only, never modify it): ${folder}\n`;
-    p += (apiMode(id) || !['gpt', 'claude'].includes(id)) ? `You can see its file list below but cannot open files there; ask Claude or GPT to read a file for you.\n` : `Open files there by their full path when you need them.\n`;
+    const canRead = !apiMode(id) && !!ADAPTERS[id]?.canReadFolder;
+    p += write
+      ? `Linked folder on ${USER_NAME}'s computer (edits enabled inside this folder only): ${folder}\nYour current working directory is this folder. Open, search, create, or edit files inside it by relative or full path when asked.\n`
+      : `Linked folder on ${USER_NAME}'s computer (read-only, never modify it): ${folder}\n` +
+        (canRead
+          ? `Your current working directory is this folder. Open or search files inside it by relative or full path when you need them.\n`
+          : `You can see its file list below but cannot open files there; ask ${shownIds().filter((x) => !apiMode(x) && ADAPTERS[x]?.canReadFolder).map(nameOf).join(', ') || 'Claude or GPT'} to read a file for you.\n`);
     p += folderTree(folder) + '\n';
   }
   if (project) {
@@ -733,9 +751,11 @@ function makeSpeaker(chat, send, signal) {
     try {
       activity('Waiting for reply');
       const offerSide = sideChatsAllowed(chat) && !(pendingSide.get(chat.id) || []).length;
-      const raw = await runCLI(id, speakerPrompt(history, id, { memory, files, project, folder, instructions: readAppSettings().instructions, sideChats: offerSide }), {
+      const linked = folderOk(folder) ? folder : undefined;
+      const canWriteFolder = !!(linked && chat.workspaceWrite && !apiMode(id) && DEV_BUILDERS.includes(id));
+      const raw = await runCLI(id, speakerPrompt(history, id, { memory, files, project, folder, instructions: readAppSettings().instructions, sideChats: offerSide, write: canWriteFolder }), {
         model: p.model, effort: p.effort, signal, files: [...files, ...pfiles], system,
-        folder: id !== 'gemini' && folderOk(folder) ? folder : undefined,
+        folder: linked, write: canWriteFolder,
         onImages: (list) => {
           const dir = chatUploads(chat.id); fs.mkdirSync(dir, { recursive: true });
           for (const src of list) {
@@ -839,8 +859,10 @@ async function runTurn(chat, text, attachments, send, signal, followUp = false) 
   if (needsReviewer) send({ type: 'note', text: 'Single-provider answer. A cross-check needs two installed, enabled providers and two seats.' });
   const s = chat.settings;
   const speak = makeSpeaker(chat, send, signal);
-  const sys = (id) => speakerSystem(id, plan, plan.length === 1);
-  if (parallel) {
+  const chatFolder = chat.workspaceFolder || (chat.projectId && loadProject(chat.projectId)?.folder);
+  const canWriteFor = (id) => !!(chat.workspaceWrite && folderOk(chatFolder) && !apiMode(id) && DEV_BUILDERS.includes(id));
+  const sys = (id) => speakerSystem(id, plan, plan.length === 1, { write: canWriteFor(id) });
+  if (parallel && !chat.workspaceWrite) {
     const results = await Promise.all(plan.map((id) => speak(id, history, sys(id), selections[id])));
     const taken = [...plan], subs = [];
     for (const r of results.filter((m) => m.limit)) {
@@ -1415,6 +1437,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, { folder });
       } finally { folderPickerOpen = false; }
     }
+    if (p === '/api/workspace/inspect' && req.method === 'GET') {
+      if (!local) return json(res, { error: 'Inspect workspace folders from this PC.' }, 403);
+      const qFolder = String(new URL(req.url, 'http://x').searchParams.get('folder') || '').trim().replace(/^"(.*)"$/, '$1');
+      if (!folderOk(qFolder)) return json(res, { error: 'Enter the full path to an existing folder on this PC.' }, 400);
+      const resolved = path.resolve(qFolder);
+      const isGitRepo = await new Promise((resolve) => execFile('git', ['rev-parse', '--show-toplevel'], { cwd: resolved, windowsHide: true }, (err) => resolve(!err)));
+      return json(res, { folder: resolved, isGitRepo, suggestedTestCmd: suggestTestCmd(resolved) });
+    }
     if (p === '/api/app-settings' && req.method === 'GET') return json(res, readAppSettings());
     if (p === '/api/app-settings' && req.method === 'PUT') return json(res, writeAppSettings(await readBody(req)));
     if (p === '/api/memory' && req.method === 'GET') return json(res, { text: readMemory(), manual: readManualMemory(), automatic: automaticMemory.list() });
@@ -1439,7 +1469,7 @@ const server = http.createServer(async (req, res) => {
       saveChat(chat);
       return json(res, chat);
     }
-    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|discard))?$/i);
+    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard))?$/i);
     if (dm) {
       const chat = loadChat(dm[1]);
       if (!chat?.dev) return json(res, { error: 'not a dev session' }, 404);
@@ -1461,6 +1491,18 @@ const server = http.createServer(async (req, res) => {
       if (dm[2] === 'commit' && req.method === 'POST') {
         try { const r = await devMode.commit(chat.dev, (await readBody(req)).message); saveChat(chat); return json(res, { ...r, dev: chat.dev }); }
         catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      }
+      if (dm[2] === 'merge' && req.method === 'POST') {
+        if (!local) return json(res, { error: 'Merge branches from this PC.' }, 403);
+        try { const r = await devMode.merge(chat.dev); saveChat(chat); return json(res, { ...r, dev: chat.dev }); }
+        catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      }
+      if (dm[2] === 'test' && req.method === 'POST') {
+        const ac = new AbortController();
+        running.set(chat.id, { abort: () => ac.abort() });
+        try { const r = await devMode.test(chat, ac.signal); return json(res, { ...r, dev: chat.dev }); }
+        catch (e) { return json(res, { error: e.message }, e.status || 500); }
+        finally { running.delete(chat.id); }
       }
       if (dm[2] === 'discard' && req.method === 'POST') { await devMode.discard(chat.dev); saveChat(chat, false); return json(res, chat.dev); }
       return json(res, { error: 'not found' }, 404);
@@ -1488,6 +1530,13 @@ const server = http.createServer(async (req, res) => {
           const folder = String(body.workspaceFolder || '').trim().replace(/^"(.*)"$/, '$1');
           if (folder && !folderOk(folder)) return json(res, { error: 'Enter the full path to an existing folder on this PC.' }, 400);
           chat.workspaceFolder = folder ? path.resolve(folder) : '';
+          if (!chat.workspaceFolder && !(chat.projectId && loadProject(chat.projectId)?.folder)) chat.workspaceWrite = false;
+        }
+        if ('workspaceWrite' in body) {
+          if (!local) return json(res, { error: 'Change workspace permissions from this PC.' }, 403);
+          const effectiveFolder = chat.workspaceFolder || (chat.projectId && loadProject(chat.projectId)?.folder);
+          if (body.workspaceWrite && !folderOk(effectiveFolder)) return json(res, { error: 'Link an existing folder first before enabling edits.' }, 400);
+          chat.workspaceWrite = !!body.workspaceWrite;
         }
         if ('projectId' in body) { if (body.projectId && loadProject(body.projectId)) chat.projectId = body.projectId; else delete chat.projectId; }
         if (typeof body.pinned === 'boolean') chat.pinned = body.pinned;

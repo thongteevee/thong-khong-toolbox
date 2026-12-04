@@ -125,6 +125,17 @@ let server, browser;
   await page.locator('#workspacePath').fill(root); await page.getByRole('button', { name: 'Save folder' }).click();
   await page.locator('#workspaceFolder').waitFor();
   assert.equal((await (await browser.request.get(url + '/api/chats/branchtest1')).json()).workspaceFolder, root);
+  await page.locator('#workspaceFolder').click();
+  await page.locator('#workspaceWrite').check();
+  await page.getByRole('button', { name: 'Save folder' }).click();
+  await page.waitForFunction(() => document.querySelector('#workspaceFolder').classList.contains('writable'));
+  assert.equal((await (await browser.request.get(url + '/api/chats/branchtest1')).json()).workspaceWrite, true);
+  assert.equal(await page.evaluate(() => {
+    const nav = document.querySelector('.side-nav').getBoundingClientRect();
+    const newChat = document.querySelector('#newChat').getBoundingClientRect();
+    const search = document.querySelector('#historySearch').getBoundingClientRect();
+    return nav.top >= newChat.bottom - 1 && nav.bottom <= search.top + 1;
+  }), true, 'Sidebar navigation tools must appear under #newChat and above #historySearch');
   await page.evaluate(() => {
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [], speak: u => u.onstart?.(), cancel: () => { window.cancelledReadAloud = true; } } });
   });
