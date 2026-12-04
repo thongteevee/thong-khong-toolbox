@@ -10,7 +10,7 @@
     host.replaceChildren();
     const modelLabel = document.createElement('label'); modelLabel.textContent = 'Model';
     const select = document.createElement('select'); select.setAttribute('aria-label', 'Model');
-    for (const model of models) { const option = document.createElement('option'); option.value = model.id; option.textContent = model.label; select.append(option); }
+    for (const model of models) { const option = document.createElement('option'); option.value = model.id; option.textContent = model.id === 'default' ? 'Auto' : model.label; select.append(option); }
     const customOption = document.createElement('option'); customOption.value = '__custom__'; customOption.textContent = 'Custom model ID…'; select.append(customOption);
     select.value = savedModel || 'default'; modelLabel.append(select);
     const custom = document.createElement('input'); custom.placeholder = 'Enter exact model ID'; custom.setAttribute('aria-label', 'Custom model ID'); custom.style.display = 'none';
@@ -20,7 +20,7 @@
     function fillEffort() {
       effort.replaceChildren();
       const available = models.find((model) => model.id === select.value)?.efforts || ['default'];
-      for (const value of available) { const option = document.createElement('option'); option.value = value; option.textContent = value; effort.append(option); }
+      for (const value of available) { const option = document.createElement('option'); option.value = value; option.textContent = value === 'default' ? 'Auto' : value; effort.append(option); }
       effort.value = available.includes(savedEffort) ? savedEffort : 'default';
     }
     fillEffort(); host.append(modelLabel, effortLabel);

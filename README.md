@@ -37,11 +37,21 @@ Links, cloud placeholders, system files, locked/inaccessible files, hard-linked 
 
 Storage information remains available on request, alongside links to Task Manager, Startup apps and Installed apps. These are separate from duplicate discovery. WinOpt makes no claim that finding duplicates speeds up Windows or recovers storage.
 
+## Test on another Windows PC
+
+1. On the second PC, download the installer or portable EXE from the links above. Open it under the Windows account that will use Toolbox.
+2. For Roundtable, install Node.js and the AI CLIs you plan to use. Sign in on that PC using `claude auth login`, `codex login` or the interactive `agy` command. Reopen Toolbox after installing the CLIs so it sees the updated PATH.
+3. Choose **Roundtable → Start → Launch**, then **Chat settings → Tools → Check sign-ins**. For an end-to-end test, mention one provider at a time, for example `@GPT reply with hello`. A reply verifies that account can use the selected model. A Gemini account with unavailable quota data can show **Sign-in unconfirmed** even when it can answer.
+4. For Sling, connect Google Calendar and Sling again in **Toolbox Settings** using the setup below. The public build requires a Google Desktop OAuth client. Open **Choose calendars for Sling**, select a calendar, and run **Preview matches** to exercise both connections on the new PC. For Workday, complete the institutional sign-in and Duo prompt on that device when requested.
+
+Each computer keeps its own account connections. Copying the EXE is enough to transfer the program. Leave credential stores, browser profiles and OAuth tokens on their original device.
+
 ## AI Roundtable (launcher)
 
 **AI Roundtable** is a separate app that Toolbox ships and launches, like a game launcher: Claude, GPT and Gemini in one group chat with projects, live timed debates and work sessions, graphs, diagrams and math. Open **Roundtable** from Home or the sidebar (**Ctrl+4**).
 
 - **Start** installs the bundled app to `%LOCALAPPDATA%\ThongKhongToolbox\Roundtable\app-<version>` on first use and starts its local server (`127.0.0.1:3737`, this PC only). The button then changes to **Launch**, which opens Roundtable in its own window. **Stop** shuts down the server and returns the button to **Start**. Opening Toolbox or the Roundtable page never starts the server. A newer Toolbox build updates the bundled app when you press Start.
+- **Auto** is the starting mode for new chats. A moderator chooses a provider, model and effort for the task. Routine requests get one answer. For research or hard homework, a second provider can check the draft and give a corrected answer. Enable two providers and allow at least two seats for cross-checks. Choosing a specific model or effort pins that setting.
 - **Chats, uploads and memory** live in `...\Roundtable\data`. Install, update and repair never touch that folder, and old app versions are kept.
 - **Requirements** are checked on the page: Node.js plus the command-line tools signed in with your own plans: Claude Code (`claude`), Codex (`codex`) and Antigravity (`agy`). Missing AIs are skipped.
 - Closing Toolbox leaves Roundtable running unless **Stop the AI server when I close Toolbox** is ticked. **Stop** shuts it down and ends its AI processes.
@@ -51,6 +61,7 @@ Storage information remains available on request, alongside links to Task Manage
 - **Faster replies** skips the extra AI routing call in Best mode using local keyword routing. Turn it off for model-based routing. Use Parallel mode when you want independent replies at once. Memory and topic helpers wait until foreground conversations finish; model speed and provider latency still affect response time.
 - **AI usage**, at the bottom of the sidebar, separates reported subscription quota windows and resets from local Roundtable calls, helper calls, token counts and the last call's duration. Limits are refreshed through the Codex and Antigravity CLIs where supported; Claude limit events are shown when its CLI reports them. Missing quotas/tokens are marked unavailable, never estimated. Local usage counts persist across server restarts and do not include other apps.
 - **Model pickers** show Claude model aliases, GPT models and reasoning levels from the local Codex catalog cache, and models listed by Antigravity. Custom model IDs remain supported. Model selection and reasoning effort are separate controls. Routing banners appear only when the selected mode changes.
+- Settings open with **Models** visible; Conversation, Memory, Voice, Moderator and Tools expand when needed. The compact usage rows expand to show quota windows, resets and token details. **Talk** beside the message box starts or stops voice conversation.
 - Builds bundle the app from `..\Multi-AI-Ochestra` automatically, or pass `-RoundtableDirectory` to `Build.ps1` / `Build-Release.ps1`. Without it the page says the app is not included.
 
 Search Home by app name or description. **Ctrl+F** opens search; **Ctrl+1/2/3/4** opens Home/Sling/WinOpt/Roundtable, and **Ctrl+,** opens Settings. Enter opens a single search match; Escape clears the search.

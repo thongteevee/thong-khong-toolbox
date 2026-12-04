@@ -70,7 +70,7 @@ namespace Toolbox.Roundtable
             var req = Card();
             var reqStack = new StackPanel();
             reqStack.Children.Add(Title("What it needs"));
-            reqStack.Children.Add(Caption("Each AI runs through its own command-line tool, signed in with your plan. Missing ones are skipped in chats.", 0, 10));
+            reqStack.Children.Add(Caption("These checks find tools installed on this PC. After launch, open Chat settings → Tools → Check sign-ins to verify your AI accounts.", 0, 10));
             reqStack.Children.Add(requirements);
             var recheck = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
             recheck.Click += delegate { RenderRequirements(); };

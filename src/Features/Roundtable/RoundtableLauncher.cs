@@ -139,6 +139,7 @@ namespace Toolbox.Roundtable
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             extra.Add(Path.Combine(home, ".local", "bin"));
             extra.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
+            extra.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin"));
             foreach (var folder in extra)
             {
                 if (string.IsNullOrWhiteSpace(folder)) continue;
@@ -212,6 +213,14 @@ namespace Toolbox.Roundtable
                 WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
             };
+            var searchPath = new List<string>((info.EnvironmentVariables["PATH"] ?? "").Split(Path.PathSeparator));
+            foreach (var tool in CheckRequirements())
+            {
+                if (!tool.Ok) continue;
+                var directory = Path.GetDirectoryName(tool.Path);
+                if (!searchPath.Exists(entry => string.Equals(entry, directory, StringComparison.OrdinalIgnoreCase))) searchPath.Add(directory);
+            }
+            info.EnvironmentVariables["PATH"] = string.Join(Path.PathSeparator.ToString(), searchPath.ToArray());
             info.EnvironmentVariables["DATA_DIR"] = DataFolder;
             info.EnvironmentVariables["PORT"] = serverPort.ToString();
             info.EnvironmentVariables["HOST"] = "127.0.0.1";

@@ -218,6 +218,42 @@
   .ok { color:#4caf7d; } .bad { color:var(--err); }
   #scrim { position:fixed; inset:0; background:rgba(0,0,0,.25); display:none; z-index:9; } #scrim.on { display:block; }
   body { height:100dvh; }
+  /* Keep chat controls prominent and secondary settings out of the way. */
+  #usagePanel { padding:10px 14px; max-height:40vh; }
+  #usagePanel > .head { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
+  #usagePanel > .small { display:none; }
+  #usagePanel .usage-row { padding:0; border:0; }
+  #usagePanel summary { display:flex; align-items:center; justify-content:space-between; padding:7px 0; cursor:pointer; list-style:none; }
+  #usagePanel summary::-webkit-details-marker { display:none; }
+  #usagePanel .usage-balance { color:var(--muted); font-variant-numeric:tabular-nums; }
+  #usagePanel .usage-details { padding:0 0 8px; font-size:11px; }
+  #usagePanel .usage-row[open] summary { padding-bottom:4px; }
+  #drawer { width:400px; }
+  #drawer > .body { gap:0; padding:6px 18px 18px; }
+  .settings-section { border-bottom:1px solid var(--line); }
+  .settings-section > summary { list-style:none; padding:15px 0; font-size:14px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:space-between; }
+  .settings-section > summary::-webkit-details-marker { display:none; }
+  .settings-section > summary::after { content:'+'; color:var(--muted); font-weight:400; }
+  .settings-section[open] > summary::after { content:'−'; }
+  .setting-content { padding:0 0 16px; display:flex; flex-direction:column; gap:16px; }
+  .setting-content > .sec:only-child > h4 { display:none; }
+  .setting-content .card { border:0; padding:0; background:transparent; border-radius:0; gap:10px; }
+  #cards > .card { border:1px solid var(--line); padding:12px; background:var(--panel); border-radius:10px; }
+  #cards .str { display:none; }
+  .fields { grid-template-columns:minmax(0, 1fr) 126px; }
+  .fields label { min-width:0; font-size:12px; }
+  .fields select { min-width:0; padding:8px; }
+  .settings-section .small { font-size:12px; line-height:1.5; }
+  #memText { min-height:90px; }
+  .empty { margin:8vh auto 0; max-width:560px; }
+  .empty h2 { font-size:24px; font-weight:600; margin:18px 0 8px; }
+  .empty p { margin-bottom:24px; font-size:14px; }
+  .sugg { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+  .sugg button { padding:12px 16px; border-radius:10px; text-align:center; background:transparent; }
+  .sugg span, #mentionChips { display:none; }
+  #modeBtn .sub { display:none; }
+  #quickConversation { background:transparent; }
+  button:focus-visible, summary:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   @media (max-width:800px) {
     #side { position:fixed; height:100%; z-index:15; box-shadow:10px 0 40px rgba(0,0,0,.4); }
     #side.hidden { margin-left:-280px; box-shadow:none; }
@@ -244,7 +280,7 @@
   <button id="newChat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
   <div id="projArea"></div>
   <div id="chatList"></div>
-  <section id="usagePanel" aria-label="AI usage"><div class="head"><b>AI usage</b><button class="btn" id="refreshUsage">Refresh limits</button></div><div id="usageRows">Loading usage…</div><div class="small">Roundtable totals include helper calls. Plan quotas are separate.</div></section>
+  <section id="usagePanel" aria-label="AI usage"><div class="head"><b>Usage</b><button class="icon-btn" id="refreshUsage" title="Refresh account limits" aria-label="Refresh account limits">↻</button></div><div id="usageRows">Loading usage…</div><div class="small">Roundtable totals include helper calls. Plan quotas are separate.</div></section>
 </aside>
 
 <main id="main">
@@ -276,6 +312,7 @@
         <input type="file" id="fileIn" multiple hidden>
         <button class="icon-btn" id="attach" title="Attach images or files (or paste / drag and drop)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg></button>
         <button class="icon-btn" id="mic" title="Voice input"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="chip" id="quickConversation" title="Start or stop a spoken conversation">Talk</button>
         <span id="mentionChips"></span>
         <button class="chip" id="keepTalking" title="Let the AIs keep discussing without a new message">↻ Keep talking</button>
         <div class="spacer"></div>
@@ -283,7 +320,7 @@
         <button id="stop" title="Stop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
       </div>
     </div>
-    <div class="hint">Runs on your Claude, ChatGPT and Google AI plans. Replies count toward their limits. Useful facts are remembered automatically when shared memory is enabled.</div>
+    <div class="hint">Uses your signed-in AI plans.</div>
   </div>
 </main>
 
@@ -332,7 +369,7 @@
       <div class="small">Each AI gets its own voice. Click 🔊 on any reply to hear it.</div></div>
     </div>
     <div class="sec"><h4>Tools</h4>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveDefault">Use for new chats</button><button class="btn" id="health">Check CLIs</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveDefault">Use for new chats</button><button class="btn" id="health">Check sign-ins</button></div>
       <div id="healthOut" style="margin-top:8px"></div>
     </div>
   </div>
@@ -362,6 +399,7 @@
 <script src="/conversation.js"></script>
 <script src="/usage-panel.js"></script>
 <script src="/model-picker.js"></script>
+<script src="/layout.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const log = $('#log');
@@ -370,6 +408,7 @@ let session = null; // { deadline, start, timer }
 let projects = [], currentProject = null; // project object or null
 const modelLists = {};
 const MODE_INFO = {
+  auto: ['Auto', 'Let the moderator choose models and bring in a reviewer for research or hard homework.'],
   best: ['Best AI', 'Moderator picks the one AI best suited to each message.'],
   panel: ['Panel', 'Moderator picks who joins (up to your seats) and the order.'],
   everyone: ['Everyone', 'All enabled AIs reply in turn and react to each other.'],
@@ -461,7 +500,7 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 const scrollDown = (force) => { const s = $('#scroll'); if (force || s.scrollHeight - s.scrollTop - s.clientHeight < 160) s.scrollTop = s.scrollHeight; };
 const avatar = (id) => { const p = P(id); const d = document.createElement('div'); d.className = 'av'; d.style.background = p?.color || '#666'; d.textContent = p?.short || (p?.name || '?')[0]; return d; };
 const isMobile = () => window.matchMedia('(max-width:800px)').matches;
-const MODE_ICON = { best: '🎯', panel: '👥', everyone: '🔄', parallel: '⚡' };
+const MODE_ICON = { auto: '✦', best: '🎯', panel: '👥', everyone: '🔄', parallel: '⚡' };
 
 // ---------- Sidebar ----------
 async function refreshList() {
@@ -594,7 +633,7 @@ async function ensureChat() {
 const settings = () => chat?.settings || store.get('defaults') || meta.defaults;
 
 function renderEmpty() {
-  log.innerHTML = `<div class="empty"><div class="avatars" style="justify-content:center"></div><h2>Who's at the table today?</h2><p>Ask anything. The moderator sends it to the right AI, or let them debate.</p><div class="sugg"></div></div>`;
+  log.innerHTML = `<div class="empty"><div class="avatars" style="justify-content:center"></div><h2>Start a conversation</h2><p>Choose your AIs, then ask away.</p><div class="sugg"></div></div>`;
   const a = log.querySelector('.avatars'); meta.participants.forEach((p) => a.append(avatar(p.id)));
   const ideas = [
     ['Live debate', 'Start a 10 minute debate about whether Jensen Huang is the best tech CEO of the decade'],
@@ -604,9 +643,10 @@ function renderEmpty() {
 
   ];
   const s = log.querySelector('.sugg');
-  for (const [b, t] of ideas) { const btn = document.createElement('button'); btn.innerHTML = `<b>${b}</b><span>${escapeHtml(t)}</span>`; btn.onclick = () => { $('#input').value = t; autoGrow(); $('#input').focus(); }; s.append(btn); }
+  for (const [b, t] of ideas) { const btn = document.createElement('button'); btn.title = t; btn.innerHTML = `<b>${b}</b><span>${escapeHtml(t)}</span>`; btn.onclick = () => { $('#input').value = t; autoGrow(); $('#input').focus(); }; s.append(btn); }
 }
 function renderHeader() {
+  $('#keepTalking').style.display = chat?.messages.length ? '' : 'none';
   const s = settings();
   const bar = $('#seatsBar'); bar.innerHTML = '';
   meta.participants.forEach((p) => {
@@ -651,7 +691,8 @@ function renderMsg(m) {
   } else {
     const p = P(m.who);
     row.className = 'row ai' + (m.error ? ' err' : '');
-    const model = m.model && m.model !== 'default' ? `<span class="tag">${escapeHtml(m.model)}</span>` : '';
+    const model = (m.model && m.model !== 'default' ? `<span class="tag">${escapeHtml(m.model)}</span>` : '') +
+      (m.reviewOf ? '<span class="tag">Cross-check</span>' : '');
     const secs = m.ms ? `<span class="tag">${(m.ms / 1000).toFixed(1)}s</span>` : '';
     row.append(avatar(m.who));
     const b = document.createElement('div'); b.className = 'bubble';
@@ -829,7 +870,7 @@ const voiceConversation = RoundtableVoice.createConversation({
   canListen: () => !controller && !pending.some((file) => !file.file), language: () => navigator.language || 'en-US',
   voice: voiceFor, pitch: (who) => [1, 0.9, 1.1][meta.participants.findIndex((p) => p.id === who)] || 1,
   name: (who) => P(who)?.name || who,
-  onState: (text, active) => { $('#conversationStatus').textContent = text; $('#conversationToggle').textContent = active ? 'Stop conversation' : 'Start conversation'; },
+  onState: (text, active) => { $('#conversationStatus').textContent = text; $('#conversationToggle').textContent = active ? 'Stop conversation' : 'Start conversation'; $('#quickConversation').textContent = active ? 'End voice' : 'Talk'; $('#quickConversation').setAttribute('aria-pressed', String(active)); },
   onTranscript: async (text) => {
     $('#input').value = text; autoGrow();
     $('#send').click();
@@ -839,6 +880,7 @@ $('#conversationToggle').onclick = () => {
   if (voiceConversation.active) voiceConversation.stop();
   else { if (rec) { rec.abort(); rec = null; } voiceConversation.start(); }
 };
+$('#quickConversation').onclick = () => $('#conversationToggle').click();
 window.speechSynthesis?.addEventListener('voiceschanged', renderVoiceChoices);
 window.addEventListener('pagehide', () => voiceConversation.stop());
 let rec = null;
@@ -933,7 +975,7 @@ function renderSettings() {
     m.onclick = () => patch({ mode: k }); modes.append(m);
   }
   $('#seatsSec').style.display = s.mode === 'best' ? 'none' : '';
-  $('#modSec').style.display = s.mode === 'best' || s.mode === 'panel' ? '' : 'none';
+  $('#modSec').style.display = '';
   $('#seats').max = meta.participants.length; $('#seats').value = s.seats; $('#seatsVal').textContent = s.seats;
   $('#modId').innerHTML = meta.participants.map((p) => `<option value="${p.id}" ${p.id === s.moderator.id ? 'selected' : ''}>${p.name}</option>`).join('');
   const moderatorHost = $('#modId').closest('.card').querySelector('.moderator-model');
@@ -953,9 +995,9 @@ function renderSettings() {
     const ps = s.participants[p.id];
     const c = document.createElement('div'); c.className = 'card' + (ps.enabled ? '' : ' off');
     c.innerHTML = `<div class="head"></div><div class="str">Good at: ${escapeHtml(p.strengths)}</div>
-      <div class="fields model-picker"></div><div class="small">Choose a model above; reasoning effort controls how much it thinks. Custom IDs must be supported by your CLI/account.</div>`;
+      <div class="fields model-picker"></div>`;
     const head = c.querySelector('.head'); head.append(avatar(p.id));
-    const nm = document.createElement('b'); nm.textContent = p.name; head.append(nm);
+    const nm = document.createElement('b'); nm.textContent = p.name; nm.title = p.strengths; head.append(nm);
     const sw = document.createElement('label'); sw.className = 'switch'; sw.innerHTML = `<input type="checkbox" ${ps.enabled ? 'checked' : ''}><span></span>`; head.append(sw);
     sw.querySelector('input').onchange = (e) => patch({ participants: { [p.id]: { enabled: e.target.checked } } });
     cards.append(c);
@@ -976,11 +1018,14 @@ $('#closeSettings').onclick = $('#scrim').onclick = () => { openDrawer(false); $
 $('#saveDefault').onclick = () => { store.set('defaults', settings()); $('#saveDefault').textContent = 'Saved ✓'; setTimeout(() => ($('#saveDefault').textContent = 'Use for new chats'), 1500); };
 $('#health').onclick = async () => {
   const out = $('#healthOut'); out.textContent = 'Checking…';
-  const h = await api('/api/health'); out.innerHTML = '';
+  let h;
+  try { h = await api('/api/health'); } catch { out.textContent = 'Could not check sign-ins. Check that the Roundtable server is running.'; return; }
+  out.innerHTML = '';
   for (const [id, r] of Object.entries(h)) { const d = document.createElement('div'); d.className = r.ok ? 'ok' : 'bad'; d.textContent = `${r.ok ? '✓' : '✗'} ${P(id)?.name}: ${r.info}`; out.append(d); }
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openDrawer(false); });
 
+RoundtableLayout.organize();
 (async () => {
   meta = await api('/api/meta');
   RoundtableUsage.mount({ api, participants: meta.participants, refreshTopics: refreshList });

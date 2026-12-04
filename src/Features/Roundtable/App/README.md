@@ -21,11 +21,11 @@ It's free to run: it uses your existing **Claude Pro, ChatGPT Plus and Google AI
    ```
    node server.js
    ```
-   Open http://localhost:3737 and click **Check CLIs**.
+   Open http://localhost:3737 and choose **Chat settings → Tools → Check sign-ins**. Repeat sign-in on each computer. To verify that a model can answer, mention its provider in a new chat.
 
 ## Features
 - **Many chats** in a sidebar, saved in `data/` (ignored by git).
-- **Modes** (⚙️ Settings): Best AI, Panel, Everyone, Parallel. Type `@Claude`, `@GPT` or `@Gemini` to pick who answers.
+- **Auto** asks the moderator to select models and effort for each task. It can request a second provider to check research and homework, or parallel answers for independent perspectives. Manual modes include Best AI, Panel, Everyone and Parallel. Type `@Claude`, `@GPT` or `@Gemini` to pick who answers.
 - **Pick the moderator** and every AI's **model** and **effort**, or turn an AI off.
 - **Attach** images and files (📎, paste, drag and drop). **Voice**: 🎤 to talk (or Win+H), 🔊 to listen.
 - **Live timed debates**: "start a 20 minute debate about X". The AIs keep going until the timer ends; type anytime to jump in (they answer you next), "wrap up" to finish early, +5 min to extend.

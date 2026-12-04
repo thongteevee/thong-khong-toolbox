@@ -8,6 +8,7 @@
   }
   function mount({ api, participants, refreshTopics }) {
     let updating = false;
+    const expanded = new Set();
     async function refresh() {
       if (updating || document.visibilityState !== 'visible') return;
       updating = true;
@@ -16,8 +17,14 @@
         const rows = document.querySelector('#usageRows'); rows.replaceChildren();
         for (const participant of participants) {
           const totals = usage.totals[participant.id] || {};
-          const row = document.createElement('div'); row.className = 'usage-row';
+          const row = document.createElement('details'); row.className = 'usage-row'; row.open = expanded.has(participant.id);
+          row.ontoggle = () => { if (row.open) expanded.add(participant.id); else expanded.delete(participant.id); };
+          const summary = document.createElement('summary');
           const name = document.createElement('b'); name.textContent = participant.name; name.style.color = participant.color;
+          const balance = document.createElement('span'); balance.className = 'usage-balance';
+          const quota = usage.quotas[participant.id];
+          balance.textContent = quota?.windows?.length ? Math.round(quota.windows[0].usedPercent) + '% used' : (totals.calls || 0) + ' calls';
+          summary.title = formatQuota(quota); summary.append(name, balance);
           const details = document.createElement('div'); details.className = 'usage-details';
           const tokens = totals.input == null && totals.output == null ? 'Tokens not reported'
             : (totals.input == null ? '?' : Number(totals.input).toLocaleString()) + ' in / '
@@ -27,7 +34,7 @@
           const time = typeof totals.lastDurationMs === 'number' ? ' · last ' + (totals.lastDurationMs / 1000).toFixed(1) + 's' : '';
           details.textContent = formatQuota(usage.quotas[participant.id]) + '\n'
             + (totals.calls || 0) + ' calls (' + (totals.helperCalls || 0) + ' helpers) · ' + tokens + time;
-          row.append(name, details); rows.append(row);
+          row.append(summary, details); rows.append(row);
         }
       } catch { document.querySelector('#usageRows').textContent = 'Usage unavailable. Retry refresh.'; }
       finally { updating = false; }
