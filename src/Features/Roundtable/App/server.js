@@ -1534,6 +1534,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/dev' && req.method === 'POST') { // start a dev session: a worktree on a new branch, and its chat
       const b = await readBody(req);
+      // the test command runs as a shell command, so only this PC may set it
+      if (!local && String(b.testCmd || '').trim()) return json(res, { error: 'Set the test command from this PC.' }, 403);
       let dev;
       try { dev = await devMode.start(b); } catch (e) { return json(res, { error: e.message }, e.status || 500); }
       const chat = { id: newId(), title: 'Dev: ' + path.basename(dev.repo), titleManual: true, created: Date.now(), messages: [], dev,
@@ -1550,7 +1552,11 @@ const server = http.createServer(async (req, res) => {
       if (dm[2] === 'stop' && req.method === 'POST') { running.get(chat.id)?.abort(); devMode.stop(chat.id); return json(res, { ok: true }); }
       if (dm[2] === 'diff' && req.method === 'GET') return json(res, await devMode.diff(chat.dev));
       if (busy && req.method !== 'GET') return json(res, { error: 'The AIs are still working. Stop them first.' }, 409);
-      if (!dm[2] && req.method === 'PATCH') { devMode.update(chat.dev, await readBody(req)); saveChat(chat, false); return json(res, chat.dev); }
+      if (!dm[2] && req.method === 'PATCH') {
+        const b = await readBody(req);
+        if (!local && typeof b.testCmd === 'string' && b.testCmd.trim() !== (chat.dev.testCmd || '')) return json(res, { error: 'Set the test command from this PC.' }, 403);
+        devMode.update(chat.dev, b); saveChat(chat, false); return json(res, chat.dev);
+      }
       if (dm[2] === 'run' && req.method === 'POST') {
         const goal = String((await readBody(req)).text || '').trim().slice(0, 8000);
         if (!goal) return json(res, { error: 'Write what the team should do.' }, 400);

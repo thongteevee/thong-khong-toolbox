@@ -157,7 +157,7 @@ let server, fakeApi;
   assert.equal(noConfirm.status, 400);
   assert.match(noConfirm.body.error, /Confirm script installation/);
   const remote = { 'X-Forwarded-For': '203.0.113.9' };
-  for (const [route, method, body] of [['/api/tools/grok/install', 'POST', { confirmScript: true }], ['/api/tools/grok/login', 'POST'], ['/api/keys/grok', 'PUT', { key: 'x' }], ['/api/keys/grok', 'DELETE'], ['/api/keys/mode', 'PUT', { mode: 'api' }]]) {
+  for (const [route, method, body] of [['/api/tools/grok/install', 'POST', { confirmScript: true }], ['/api/tools/grok/login', 'POST'], ['/api/keys/grok', 'PUT', { key: 'x' }], ['/api/keys/grok', 'DELETE'], ['/api/keys/mode', 'PUT', { mode: 'api' }], ['/api/dev', 'POST', { repo: fixture, testCmd: 'echo phone' }]]) {
     const r = await call(route, method, body, remote);
     assert.equal(r.status, 403, route + ' from a phone: ' + r.status);
   }
