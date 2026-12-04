@@ -36,8 +36,8 @@ module.exports = {
     color: '#10a37f',
     strengths: 'coding, math, step-by-step problem solving, structured answers, brainstorming',
     cmd: 'codex',
-    models: ['default', 'gpt-5.6', 'gpt-5.6-luna', 'gpt-5.4-mini'],
-    efforts: ['default', 'minimal', 'low', 'medium', 'high'],
+    models: ['default'], // current account models are read from the CLI's model catalog cache
+    efforts: ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     args: ({ model, effort, outFile, files = [] }) => [ // read-only sandbox: can read the linked folder, cannot write
       'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '--ephemeral',
       ...opt('-m', model), ...(effort && effort !== 'default' ? ['-c', `model_reasoning_effort=${effort}`] : []),

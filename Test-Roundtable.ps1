@@ -4,7 +4,7 @@ $output = Join-Path $PSScriptRoot ('dist\RoundtableTests\' + [Guid]::NewGuid().T
 New-Item -ItemType Directory -Path $output | Out-Null
 $stage = Join-Path $output 'bundle-source'
 New-Item -ItemType Directory -Path $stage | Out-Null
-foreach ($item in @('server.js', 'adapters.js', 'automatic-memory.js', 'package.json', 'README.md', 'public')) {
+foreach ($item in @('server.js', 'adapters.js', 'automatic-memory.js', 'automatic-topic.js', 'usage-metrics.js', 'quota-reader.js', 'model-catalog.js', 'package.json', 'README.md', 'public')) {
     Copy-Item -LiteralPath (Join-Path $RoundtableDirectory $item) -Destination $stage -Recurse
 }
 $bundle = Join-Path $output 'Roundtable.App.zip'

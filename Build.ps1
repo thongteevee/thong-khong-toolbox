@@ -58,7 +58,7 @@ if ($RoundtableDirectory) {
     # Copy only the app files (never chats in data\ or tests) into this run's own metadata folder, then zip them.
     $roundtableStage = Join-Path $metadata 'roundtable'
     New-Item -ItemType Directory -Path $roundtableStage | Out-Null
-    foreach ($item in @('server.js', 'adapters.js', 'automatic-memory.js', 'package.json', 'README.md', 'public')) {
+    foreach ($item in @('server.js', 'adapters.js', 'automatic-memory.js', 'automatic-topic.js', 'usage-metrics.js', 'quota-reader.js', 'model-catalog.js', 'package.json', 'README.md', 'public')) {
         $source = Join-Path $roundtable $item
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $roundtableStage -Recurse }
     }

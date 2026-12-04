@@ -55,6 +55,8 @@ Roundtable sends chat messages, relevant shared memory, and any selected project
 
 Forget removes an automatic fact from active shared memory and blocks its automatic re-addition. It records a marker in an append-only local journal; it does not securely erase historical records or remove the original chat message. Existing manual notes and prior journal records are preserved.
 
+Automatic topic titles use recent conversation messages in a background moderator-model call. You can disable automatic titles or manually rename a chat to preserve your chosen title. Roundtable stores local usage counts, reported token amounts, call purpose and timings in Roundtable\data\usage-roundtable.jsonl; it does not put chat text or account credentials in that usage journal. The usage panel can ask the signed-in Codex and Antigravity CLIs for account limits and reset times. Missing metrics are not estimated. GPT model discovery reads only model identifiers, display names and reasoning levels from the CLI's local model catalog cache.
+
 Conversation mode starts only when you select Start conversation. It uses browser speech recognition for microphone input and the device's available speech voices for playback. Depending on your browser, audio may be processed by that browser's speech service. Roundtable does not save microphone recordings. Recognized text is sent and saved as a normal chat message. Stop conversation, switching chats, or leaving the page stops voice conversation. Browser microphone permissions control access to the microphone.
 
 8. Privacy questions

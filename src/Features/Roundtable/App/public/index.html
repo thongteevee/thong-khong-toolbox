@@ -44,6 +44,10 @@
   #newChat { margin:8px 12px; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel); display:flex; gap:8px; align-items:center; justify-content:center; font-weight:600; }
   #newChat:hover { border-color:var(--accent); }
   #chatList { flex:1; overflow-y:auto; padding:6px 8px 16px; }
+  #usagePanel { padding:10px 12px; border-top:1px solid var(--line); font-size:11px; max-height:34vh; overflow:auto; }
+  #usagePanel .usage-row { padding:6px 0; border-bottom:1px solid var(--line); }
+  #usagePanel .usage-details { color:var(--muted); line-height:1.5; white-space:pre-line; }
+  #usagePanel button { font-size:11px; padding:3px 8px; }
   .group-label { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); padding:12px 8px 4px; }
   .chat-item { display:flex; align-items:center; gap:4px; padding:8px 10px; border-radius:9px; cursor:pointer; color:var(--text); }
   .chat-item:hover { background:var(--panel2); }
@@ -240,6 +244,7 @@
   <button id="newChat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
   <div id="projArea"></div>
   <div id="chatList"></div>
+  <section id="usagePanel" aria-label="AI usage"><div class="head"><b>AI usage</b><button class="btn" id="refreshUsage">Refresh limits</button></div><div id="usageRows">Loading usage…</div><div class="small">Roundtable totals include helper calls. Plan quotas are separate.</div></section>
 </aside>
 
 <main id="main">
@@ -292,6 +297,9 @@
     </div>
     <div class="sec"><h4>Conversation flow</h4>
       <div class="card">
+        <div class="head"><b>Faster replies</b><label class="switch"><input type="checkbox" id="fastReplies"><span></span></label></div>
+        <div class="small">Best mode routes locally to skip the extra moderator request. Choose Parallel mode for independent AI replies at once. Memory and topic updates run after replies.</div>
+        <div class="head"><b>Auto-update chat topic</b><label class="switch"><input type="checkbox" id="autoTopic"><span></span></label></div>
         <div class="head"><b>AIs can call on each other</b><label class="switch"><input type="checkbox" id="callOn"><span></span></label></div>
         <div class="small">When a reply asks another AI a question by name, that AI answers next.</div>
         <div class="range"><span class="small">Max AI replies per message</span><input type="range" id="maxReplies" min="1" max="10" step="1"><b id="maxRepliesVal"></b></div>
@@ -300,9 +308,7 @@
     <div class="sec" id="modSec"><h4>Moderator</h4>
       <div class="card"><div class="fields">
         <label>AI<select id="modId"></select></label>
-        <label>Effort<select id="modEffort"></select></label>
-        <label style="grid-column:1/3">Model (a fast one keeps routing quick)<input id="modModel" list="dl-mod"></label>
-      </div><datalist id="dl-mod"></datalist></div>
+      </div><div class="fields moderator-model"></div><div class="small">A fast moderator model keeps background tasks and AI routing quick.</div></div>
     </div>
     <div class="sec"><h4>AIs</h4><div id="cards" style="display:flex;flex-direction:column;gap:10px"></div></div>
     <div class="sec"><h4>Shared memory</h4>
@@ -354,6 +360,8 @@
 </aside>
 
 <script src="/conversation.js"></script>
+<script src="/usage-panel.js"></script>
+<script src="/model-picker.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const log = $('#log');
@@ -458,6 +466,8 @@ const MODE_ICON = { best: '🎯', panel: '👥', everyone: '🔄', parallel: '�
 // ---------- Sidebar ----------
 async function refreshList() {
   [chats, projects] = await Promise.all([api('/api/chats'), api('/api/projects')]);
+  const activeTitle = chats.find((item) => item.id === chat?.id)?.title;
+  if (activeTitle && chat.title !== activeTitle) { chat.title = activeTitle; $('#title').textContent = (currentProject ? currentProject.name + ' / ' : '') + activeTitle; }
   if (currentProject) currentProject = projects.find((p) => p.id === currentProject.id) || null;
   renderProjArea();
   const el = $('#chatList'); el.innerHTML = '';
@@ -607,7 +617,7 @@ function renderHeader() {
     b.onclick = () => patch({ participants: { [p.id]: { enabled: !on } } });
     bar.append(b);
   });
-  const usesMod = s.mode === 'best' || s.mode === 'panel';
+  const usesMod = (s.mode === 'best' && s.fastReplies === false) || s.mode === 'panel';
   $('#modeLabel').innerHTML = `${MODE_ICON[s.mode]} <b>${MODE_INFO[s.mode][0]}</b>` +
     (usesMod ? ` <span class="sub">· mod ${escapeHtml(P(s.moderator.id)?.name || '')}</span>` : s.mode !== 'best' ? ` <span class="sub">· ${s.seats} seats</span>` : '');
   const menu = $('#modeMenu'); menu.innerHTML = '';
@@ -691,11 +701,10 @@ async function send(text, attachments = []) {
         if (ev.type === 'user') { chat.messages.push(ev.message); renderMsg(ev.message); if (ev.title && chat.title !== ev.title) { chat.title = ev.title; $('#title').textContent = ev.title; refreshList(); } }
         else if (ev.type === 'status') statusNote = note(ev.text);
         else if (ev.type === 'plan') {
-          const names = ev.plan.map((id) => P(id)?.name || id).join(' → ') || 'nobody';
-          const t = `🎯 ${names}${ev.reason ? ' · ' + ev.reason : ''}`;
-          if (statusNote) statusNote.textContent = t; else note(t);
+          statusNote?.remove();
           statusNote = null;
         }
+        else if (ev.type === 'title' && chat?.id === ev.chatId) { chat.title = ev.title; $('#title').textContent = ev.title; refreshList(); }
         else if (ev.type === 'start') rows[ev.message.id] = renderMsg(ev.message);
         else if (ev.type === 'delta') { const r = rows[ev.id]; if (r) { setBody(r, (r._text || '') + ev.text, false, true); scrollDown(); } }
         else if (ev.type === 'end') {
@@ -899,9 +908,11 @@ $('#toggleSide').onclick = () => $('#side').classList.toggle('hidden');
 
 // ---------- Settings ----------
 async function patch(p) {
+  const oldMode = settings().mode;
   if (chat) chat = { ...chat, ...(await api('/api/chats/' + chat.id, { method: 'PATCH', body: { settings: p } })) };
   else store.set('defaults', mergeLocal(settings(), p));
   renderSettings(); renderHeader();
+  if (p.mode && p.mode !== oldMode) note(`${MODE_ICON[p.mode]} ${MODE_INFO[p.mode][0]} · ${MODE_INFO[p.mode][1]}`);
 }
 function mergeLocal(base, p) {
   const s = JSON.parse(JSON.stringify(base));
@@ -912,6 +923,7 @@ function mergeLocal(base, p) {
 const fill = (sel, opts, val) => { sel.innerHTML = opts.map((o) => `<option ${o === val ? 'selected' : ''}>${o}</option>`).join(''); };
 const fillList = (dl, opts) => { dl.innerHTML = opts.map((o) => `<option value="${escapeHtml(o)}">`).join(''); };
 async function models(id) { return (modelLists[id] ||= await api('/api/models/' + id).catch(() => P(id).models)); }
+function catalog(id) { return api('/api/model-catalog/' + id).catch(() => (P(id).models || ['default']).map((model) => ({ id: model, label: model, efforts: P(id).efforts }))); }
 
 function renderSettings() {
   const s = settings();
@@ -924,12 +936,14 @@ function renderSettings() {
   $('#modSec').style.display = s.mode === 'best' || s.mode === 'panel' ? '' : 'none';
   $('#seats').max = meta.participants.length; $('#seats').value = s.seats; $('#seatsVal').textContent = s.seats;
   $('#modId').innerHTML = meta.participants.map((p) => `<option value="${p.id}" ${p.id === s.moderator.id ? 'selected' : ''}>${p.name}</option>`).join('');
-  fill($('#modEffort'), P(s.moderator.id).efforts, s.moderator.effort || 'default');
-  $('#modModel').value = s.moderator.model || 'default';
-  models(s.moderator.id).then((l) => fillList($('#dl-mod'), l));
+  const moderatorHost = $('#modId').closest('.card').querySelector('.moderator-model');
+  RoundtableModels.mount({ host: moderatorHost, catalog: catalog(s.moderator.id), savedModel: s.moderator.model || 'default', savedEffort: s.moderator.effort || 'default',
+    onChange: (value) => patch({ moderator: value }) });
   $('#callOn').checked = s.callOn !== false;
   $('#maxReplies').value = s.maxReplies || 4; $('#maxRepliesVal').textContent = s.maxReplies || 4;
   $('#useMem').checked = s.useMemory !== false;
+  $('#fastReplies').checked = s.fastReplies !== false;
+  $('#autoTopic').checked = s.autoTopic !== false;
   $('#autoMem').checked = s.autoMemory !== false;
   $('#autoSpeak').checked = !!store.get('autoSpeak');
   renderVoiceChoices();
@@ -939,22 +953,21 @@ function renderSettings() {
     const ps = s.participants[p.id];
     const c = document.createElement('div'); c.className = 'card' + (ps.enabled ? '' : ' off');
     c.innerHTML = `<div class="head"></div><div class="str">Good at: ${escapeHtml(p.strengths)}</div>
-      <div class="fields"><label>Model<input list="dl-${p.id}" value="${escapeHtml(ps.model || 'default')}"></label><label>Effort<select></select></label></div><datalist id="dl-${p.id}"></datalist>`;
+      <div class="fields model-picker"></div><div class="small">Choose a model above; reasoning effort controls how much it thinks. Custom IDs must be supported by your CLI/account.</div>`;
     const head = c.querySelector('.head'); head.append(avatar(p.id));
     const nm = document.createElement('b'); nm.textContent = p.name; head.append(nm);
     const sw = document.createElement('label'); sw.className = 'switch'; sw.innerHTML = `<input type="checkbox" ${ps.enabled ? 'checked' : ''}><span></span>`; head.append(sw);
     sw.querySelector('input').onchange = (e) => patch({ participants: { [p.id]: { enabled: e.target.checked } } });
-    const inp = c.querySelector('input[list]'); inp.onchange = () => patch({ participants: { [p.id]: { model: inp.value.trim() || 'default' } } });
-    const ef = c.querySelector('select'); fill(ef, p.efforts, ps.effort || 'default'); ef.onchange = () => patch({ participants: { [p.id]: { effort: ef.value } } });
-    models(p.id).then((l) => fillList(c.querySelector('datalist'), l));
     cards.append(c);
+    RoundtableModels.mount({ host: c.querySelector('.model-picker'), catalog: catalog(p.id), savedModel: ps.model || 'default', savedEffort: ps.effort || 'default',
+      onChange: (value) => patch({ participants: { [p.id]: value } }) });
   }
 }
 $('#seats').oninput = () => ($('#seatsVal').textContent = $('#seats').value);
 $('#seats').onchange = () => patch({ seats: Number($('#seats').value) });
 $('#modId').onchange = () => patch({ moderator: { id: $('#modId').value, model: $('#modId').value === 'claude' ? 'haiku' : 'default', effort: 'low' } });
-$('#modEffort').onchange = () => patch({ moderator: { effort: $('#modEffort').value } });
-$('#modModel').onchange = () => patch({ moderator: { model: $('#modModel').value.trim() || 'default' } });
+$('#fastReplies').onchange = (event) => patch({ fastReplies: event.target.checked });
+$('#autoTopic').onchange = (event) => patch({ autoTopic: event.target.checked });
 const openDrawer = (on) => { $('#drawer').classList.toggle('open', on); $('#scrim').classList.toggle('on', on); if (on) renderSettings(); };
 $('#openSettings').onclick = () => openDrawer(true);
 $('#modeBtn').onclick = (e) => { e.stopPropagation(); $('#modeMenu').classList.toggle('open'); };
@@ -970,6 +983,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openDrawer
 
 (async () => {
   meta = await api('/api/meta');
+  RoundtableUsage.mount({ api, participants: meta.participants, refreshTopics: refreshList });
   await refreshList();
   const pid = store.get('project');
   if (pid) currentProject = projects.find((p) => p.id === pid) || null;
