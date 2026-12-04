@@ -1,5 +1,5 @@
 THONG KHONG TOOLBOX PRIVACY POLICY
-Effective November 24, 2026
+Effective December 3, 2026
 
 1. Scope
 
@@ -49,7 +49,15 @@ Toolbox keeps local preferences and application history until you remove them. T
   * Select Disconnect Sling in Toolbox Settings to remove the saved Sling session from Toolbox. Existing applications remain in Sling.
   * To erase all Toolbox data for your Windows profile, close the app and remove %LOCALAPPDATA%\ThongKhongToolbox. This removes connections, preferences, and application history stored on that device, including any older migrated credential files. It does not remove your data from Google or Sling.
 
-7. Privacy questions
+7. AI Roundtable memory and voice
+
+Roundtable sends chat messages, relevant shared memory, and any selected project context through your signed-in AI command-line tools. Those AI providers' policies and subscription limits apply. With automatic memory enabled, a background call to the selected moderator model extracts useful facts and preferences from your user message and existing automatic memories. You can disable learning for a chat. Automatic facts are saved separately from your manual notes under Roundtable\data\memory-auto.jsonl in your Toolbox app-data folder.
+
+Forget removes an automatic fact from active shared memory and blocks its automatic re-addition. It records a marker in an append-only local journal; it does not securely erase historical records or remove the original chat message. Existing manual notes and prior journal records are preserved.
+
+Conversation mode starts only when you select Start conversation. It uses browser speech recognition for microphone input and the device's available speech voices for playback. Depending on your browser, audio may be processed by that browser's speech service. Roundtable does not save microphone recordings. Recognized text is sent and saved as a normal chat message. Stop conversation, switching chats, or leaving the page stops voice conversation. Browser microphone permissions control access to the microphone.
+
+8. Privacy questions
 
 Use the Toolbox issue tracker for general privacy questions. It is public, so omit calendar details, account identifiers, and credentials.
 

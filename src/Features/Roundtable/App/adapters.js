@@ -1,0 +1,81 @@
+// One entry per AI. Change cmd/args here if a CLI updates its flags.
+// args({ model, effort, system, outFile, files }) -> CLI args. files = attachments copied into the CLI's working folder
+// ({ name, abs, image }); text files are also pasted into the prompt, so every AI can read those.
+// folder = a project's linked folder on this PC, which the AI may read but never change.
+// parseLine(obj) -> { delta } | { final } | { error } | undefined   (for JSON-lines output)
+// models: suggestions shown in the UI ('default' = whatever the CLI picks). You can also type any model name.
+const opt = (flag, v) => (v && v !== 'default' ? [flag, v] : []);
+
+module.exports = {
+  claude: {
+    name: 'Claude',
+    short: 'Cl',
+    color: '#d97757',
+    strengths: 'nuanced reasoning, writing and editing, careful analysis, explaining tradeoffs, code review',
+    cmd: 'claude',
+    models: ['default', 'haiku', 'sonnet', 'opus', 'fable'],
+    efforts: ['default', 'low', 'medium', 'high'],
+    supportsSystem: true, // replaces Claude Code's long coding prompt = faster, more chat-like
+    args: ({ model, effort, system, files = [], folder }) => [
+      '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+      // no tools, unless there are attachments: then only Read (images, PDFs), auto-approved
+      ...(folder ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--add-dir', folder]
+        : files.length ? ['--tools', 'Read', '--allowedTools', 'Read'] : ['--tools', '']),
+      '--strict-mcp-config', '--no-session-persistence',
+      ...opt('--system-prompt', system), ...opt('--model', model), ...opt('--effort', effort),
+    ],
+    parseLine: (o) => {
+      if (o.type === 'stream_event' && o.event?.delta?.type === 'text_delta') return { delta: o.event.delta.text };
+      if (o.type === 'result') return o.is_error ? { error: String(o.result || 'Claude error') } : { final: o.result };
+    },
+  },
+
+  gpt: {
+    name: 'GPT',
+    short: 'GPT',
+    color: '#10a37f',
+    strengths: 'coding, math, step-by-step problem solving, structured answers, brainstorming',
+    cmd: 'codex',
+    models: ['default', 'gpt-5.6', 'gpt-5.6-luna', 'gpt-5.4-mini'],
+    efforts: ['default', 'minimal', 'low', 'medium', 'high'],
+    args: ({ model, effort, outFile, files = [] }) => [ // read-only sandbox: can read the linked folder, cannot write
+      'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '--ephemeral',
+      ...opt('-m', model), ...(effort && effort !== 'default' ? ['-c', `model_reasoning_effort=${effort}`] : []),
+      ...files.filter((f) => f.image).flatMap((f) => ['-i', f.abs]), // images attached natively
+      '-o', outFile, '-',
+    ],
+    usesOutFile: true,
+    parseLine: (o) => {
+      if (typeof o.delta === 'string' && /delta/.test(o.type || '')) return { delta: o.delta };
+      if (o.type === 'item.completed' && o.item?.type === 'agent_message') return { final: o.item.text };
+      if (o.type === 'error' || o.type === 'turn.failed') return { error: o.message || o.error?.message || 'Codex error' };
+    },
+  },
+
+  gemini: {
+    // Gemini CLI no longer accepts Google AI Pro logins (June 2026); Antigravity CLI (agy) replaces it.
+    // agy -p ignores stdin, so send the prompt as one stream-json line.
+    name: 'Gemini',
+    short: 'Ge',
+    color: '#4285f4',
+    strengths: 'broad and recent knowledge, research, long documents, Google products, quick factual answers',
+    cmd: 'agy',
+    models: ['default'], // filled from `agy models` at runtime
+    listModels: ['models'],
+    efforts: ['default', 'low', 'medium', 'high'],
+    args: ({ model, effort }) => [
+      '--input-format', 'stream-json', '--output-format', 'stream-json',
+      ...opt('--model', model), ...opt('--effort', effort),
+    ],
+    formatInput: (prompt) => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
+    parseLine: (o) => {
+      const s = o.step_update;
+      if (o.event === 'step_update' && s?.step_type === 'agent_response' && s.text_delta) return { delta: s.text_delta };
+      if (o.event === 'result') {
+        return o.result?.status && o.result.status !== 'SUCCESS'
+          ? { error: `Gemini: ${o.result.status} ${o.result.error || ''}` }
+          : { final: o.result?.response ?? '' };
+      }
+    },
+  },
+};

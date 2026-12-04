@@ -50,6 +50,7 @@ $versionSource = Join-Path $metadata 'Version.cs'
 if (-not $RoundtableDirectory) {
     $sibling = Join-Path (Split-Path $project -Parent) 'Multi-AI-Ochestra'
     if (Test-Path -LiteralPath (Join-Path $sibling 'server.js')) { $RoundtableDirectory = $sibling }
+    else { $RoundtableDirectory = Join-Path $sourceRoot 'Features\Roundtable\App' }
 }
 if ($RoundtableDirectory) {
     $roundtable = (Get-Item -LiteralPath $RoundtableDirectory).FullName
@@ -57,7 +58,7 @@ if ($RoundtableDirectory) {
     # Copy only the app files (never chats in data\ or tests) into this run's own metadata folder, then zip them.
     $roundtableStage = Join-Path $metadata 'roundtable'
     New-Item -ItemType Directory -Path $roundtableStage | Out-Null
-    foreach ($item in @('server.js', 'adapters.js', 'package.json', 'README.md', 'public')) {
+    foreach ($item in @('server.js', 'adapters.js', 'automatic-memory.js', 'package.json', 'README.md', 'public')) {
         $source = Join-Path $roundtable $item
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $roundtableStage -Recurse }
     }

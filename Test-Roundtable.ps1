@@ -1,10 +1,10 @@
-param([string]$RoundtableDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Multi-AI-Ochestra'))
+param([string]$RoundtableDirectory = (Join-Path $PSScriptRoot 'src\Features\Roundtable\App'))
 $ErrorActionPreference = 'Stop'
 $output = Join-Path $PSScriptRoot ('dist\RoundtableTests\' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $output | Out-Null
 $stage = Join-Path $output 'bundle-source'
 New-Item -ItemType Directory -Path $stage | Out-Null
-foreach ($item in @('server.js', 'adapters.js', 'package.json', 'README.md', 'public')) {
+foreach ($item in @('server.js', 'adapters.js', 'automatic-memory.js', 'package.json', 'README.md', 'public')) {
     Copy-Item -LiteralPath (Join-Path $RoundtableDirectory $item) -Destination $stage -Recurse
 }
 $bundle = Join-Path $output 'Roundtable.App.zip'
