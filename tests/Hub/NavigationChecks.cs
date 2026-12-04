@@ -74,7 +74,8 @@ namespace Toolbox.Tests
             Require(type.GetField("loadedMonday", flags).GetValue(window) == null, "Returning to a failed week's view incorrectly skipped refresh.");
             ((RadioButton)root.FindName("TimesheetsNav")).IsChecked = true;
             Require(((FrameworkElement)root.FindName("TimesheetsPage")).Visibility == Visibility.Visible &&
-                ((FrameworkElement)root.FindName("HeadingActions")).Visibility == Visibility.Collapsed,
+                ((FrameworkElement)root.FindName("HeadingActions")).Visibility == Visibility.Collapsed &&
+                ((TextBlock)root.FindName("SlingHeadingTitle")).Text == "Timesheets",
                 "Timesheets navigation displayed the wrong page or shift application controls.");
             Require(!((Button)root.FindName("SubmitWorkday")).IsEnabled && !((Button)root.FindName("RefreshTimesheetsButton")).IsEnabled,
                 "The disconnected Timesheets screen enabled Workday or Sling actions.");
@@ -84,6 +85,12 @@ namespace Toolbox.Tests
             Click(root, "CurrentTimesheets");
             Require((DateTime)type.GetField("timesheetMonday", flags).GetValue(window) == today,
                 "This week did not restore the current Timesheets week.");
+            type.GetMethod("AdaptLayout", flags).Invoke(window, new object[] { 490d });
+            Require((bool)((ItemsControl)root.FindName("TimesheetRows")).Tag, "Timesheet details do not stack at a narrow width.");
+            type.GetMethod("AdaptLayout", flags).Invoke(window, new object[] { 1160d });
+            Require(!(bool)((ItemsControl)root.FindName("TimesheetRows")).Tag, "Wide timesheets did not switch back to columns.");
+            var login = (Expander)root.FindName("WorkdayLoginSetup");
+            Require(!login.IsExpanded, "Workday login setup expanded by default.");
             window.Close();
             Console.WriteLine("Passed app search, empty/clear states, keyboard navigation, Today, Refresh, and active-task guards.");
         }

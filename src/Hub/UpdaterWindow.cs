@@ -16,12 +16,13 @@ namespace Toolbox
         private readonly ProgressBar bar;
         private readonly Button action;
         private Action onAction;
+        private bool cancelOnClose;
         private bool canClose;
 
         internal UpdaterWindow(string version)
         {
             Title = "Toolbox Update";
-            Width = 480;
+            Width = Math.Min(480, SystemParameters.WorkArea.Width * .94);
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -43,19 +44,23 @@ namespace Toolbox
             phase = new TextBlock { FontSize = 27, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
             body.Children.Add(phase);
             detail = new TextBlock { Foreground = Brush("#B8C9E1"), Margin = new Thickness(0, 5, 0, 18), TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(detail, AutomationLiveSetting.Polite);
             body.Children.Add(detail);
             bar = new ProgressBar { Height = 10, Minimum = 0, Maximum = 100, IsIndeterminate = true,
                 Background = Brush("#2A3A53"), Foreground = Brush("#61DDC0"), BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(bar, "Update progress");
             body.Children.Add(bar);
-            body.Children.Add(new TextBlock { Text = version, Foreground = Brush("#B8C9E1"),
-                Margin = new Thickness(0, 15, 0, 0) });
+            var footer = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
             action = new Button { Padding = new Thickness(14, 6, 14, 6), MinHeight = 34,
-                Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(10, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
                 Foreground = Brush("#F2F6FF"), Background = Brush("#263850"), BorderBrush = Brush("#637F9C"),
-                Visibility = Visibility.Collapsed };
+                Visibility = Visibility.Hidden };
             action.Click += delegate { if (onAction != null) onAction(); };
-            body.Children.Add(action);
+            DockPanel.SetDock(action, Dock.Right);
+            footer.Children.Add(action);
+            footer.Children.Add(new TextBlock { Text = version, Foreground = Brush("#B8C9E1"),
+                TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            body.Children.Add(footer);
             Content = new Border { BorderBrush = Brush("#61DDC0"), BorderThickness = new Thickness(0, 3, 0, 0), Child = body };
             Report("Preparing update", null);
         }
@@ -73,18 +78,27 @@ namespace Toolbox
             bar.Value = percent ?? 0;
         }
 
-        internal void SetAction(string label, Action callback)
+        internal void SetAction(string label, Action callback, bool closeCancels = false)
         {
             action.Content = label;
             onAction = callback;
-            action.Visibility = callback == null ? Visibility.Collapsed : Visibility.Visible;
+            action.Visibility = callback == null ? Visibility.Hidden : Visibility.Visible;
+            cancelOnClose = closeCancels;
         }
 
         internal void AllowClose() { canClose = true; }
 
         protected override void OnClosing(CancelEventArgs e)
         {
-            if (!canClose) e.Cancel = true;
+            if (!canClose)
+            {
+                e.Cancel = true;
+                if (cancelOnClose && onAction != null)
+                {
+                    cancelOnClose = false;
+                    Dispatcher.BeginInvoke(onAction);
+                }
+            }
             base.OnClosing(e);
         }
     }

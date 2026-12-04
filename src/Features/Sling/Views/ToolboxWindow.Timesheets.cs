@@ -47,14 +47,14 @@ namespace Toolbox
         {
             timesheetWeek = null;
             Get<Button>("SubmitWorkday").IsEnabled = false;
-            Get<TextBlock>("WorkdayResult").Visibility = Visibility.Collapsed;
+            Get<Border>("WorkdayResultPanel").Visibility = Visibility.Collapsed;
             Get<TextBlock>("TimesheetWeekLabel").Text = WeekLabel(timesheetMonday);
             Get<ItemsControl>("TimesheetRows").ItemsSource = null;
             Get<Button>("LaterTimesheets").IsEnabled = timesheetMonday < CurrentTimesheetMonday();
             Get<Button>("CurrentTimesheets").IsEnabled = timesheetMonday != CurrentTimesheetMonday();
             Get<Button>("RefreshTimesheetsButton").IsEnabled = !settings.Demo && slingConnected;
-            Get<TextBlock>("TimesheetSummary").Text = settings.Demo ? "Timesheets require a live Sling connection." :
-                slingConnected ? "Ready to load from Sling." : "Connect Sling in Settings to view timesheets.";
+            Get<TextBlock>("TimesheetSummary").Text = settings.Demo ? "Switch to live mode to load timesheets." :
+                slingConnected ? "Ready to refresh." : "Connect Sling in Settings.";
         }
 
         private async Task RefreshTimesheets()
@@ -87,7 +87,7 @@ namespace Toolbox
 
         private void ShowTimesheetError(TextBlock summary, Exception error)
         {
-            summary.Text = "Couldn’t load Sling timesheets. Try Refresh Sling.";
+            summary.Text = "Couldn’t load timesheets. Try refreshing.";
             SetStatus(error.Message);
         }
 
@@ -144,9 +144,8 @@ namespace Toolbox
 
         private void SetWorkdayResult(string message)
         {
-            var result = Get<TextBlock>("WorkdayResult");
-            result.Text = message;
-            result.Visibility = Visibility.Visible;
+            Get<TextBlock>("WorkdayResult").Text = message;
+            Get<Border>("WorkdayResultPanel").Visibility = Visibility.Visible;
         }
     }
 

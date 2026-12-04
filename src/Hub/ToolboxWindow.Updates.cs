@@ -103,8 +103,9 @@ namespace Toolbox
                 updater.SetAction("Cancel", delegate
                 {
                     updater.SetAction(null, null);
+                    updater.Report("Canceling download", null);
                     cancellation.Cancel();
-                });
+                }, closeCancels: true);
                 await Operation("Downloading the Toolbox update…", async delegate
                 {
                     try

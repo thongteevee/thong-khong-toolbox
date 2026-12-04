@@ -135,6 +135,7 @@ namespace Toolbox
             width -= railWidth;
             root.Resources["FieldMaxWidth"] = Math.Max(120, width - 106);
             root.Resources["AppTileSize"] = Math.Min(168, Math.Max(100, width - 78));
+            root.Resources["TimesheetCompact"] = width < 535;
             AdaptSlingLayout(width);
         }
 
@@ -160,6 +161,8 @@ namespace Toolbox
             Get<FrameworkElement>("HomePage").Visibility = active == "Home" ? Visibility.Visible : Visibility.Collapsed;
             Get<FrameworkElement>("SettingsPage").Visibility = active == "Settings" ? Visibility.Visible : Visibility.Collapsed;
             Get<FrameworkElement>("Heading").Visibility = sling ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("SlingHeadingTitle").Text = slingView == "Timesheets" ? "Timesheets" : "Sling Shift Auto Apply";
+            Get<TextBlock>("SlingHeadingCaption").Visibility = slingView == "Timesheets" ? Visibility.Collapsed : Visibility.Visible;
             Get<FrameworkElement>("HeadingActions").Visibility = slingView == "Timesheets" ? Visibility.Collapsed : Visibility.Visible;
             Get<FrameworkElement>("ModeBadge").Visibility = sling ? Visibility.Visible : Visibility.Collapsed;
             foreach (var page in SlingViews)

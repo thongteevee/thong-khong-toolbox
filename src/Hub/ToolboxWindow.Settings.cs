@@ -133,6 +133,7 @@ namespace Toolbox
         {
             var ucid = Get<TextBox>("WorkdayUcid");
             var password = Get<PasswordBox>("WorkdayPassword");
+            Get<Expander>("WorkdayLoginSetup").Collapsed += delegate { password.Clear(); };
             Get<Button>("SaveWorkdayLogin").Click += delegate
             {
                 Guard(delegate
@@ -181,7 +182,7 @@ namespace Toolbox
 
         private void ShowWorkdayLogin(bool saved)
         {
-            Get<TextBlock>("WorkdayLoginStatus").Text = saved ? "Saved on this Windows account." : "Autofill off.";
+            Get<TextBlock>("WorkdayLoginStatus").Text = saved ? "Login encrypted on this PC." : "Autofill off.";
             Get<Button>("ForgetWorkdayLogin").IsEnabled = saved;
         }
 

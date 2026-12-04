@@ -336,8 +336,8 @@
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Grid.Column="0" x:Name="HeadingText">
-      <TextBlock Text="Sling Shift Auto Apply" FontSize="29" FontWeight="SemiBold"/>
-      <TextBlock Text="Google Calendar availability and Sling applications" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+      <TextBlock x:Name="SlingHeadingTitle" Text="Sling Shift Auto Apply" FontSize="29" FontWeight="SemiBold"/>
+      <TextBlock x:Name="SlingHeadingCaption" Text="Google Calendar availability and Sling applications" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
     </StackPanel>
     <Border x:Name="HeadingActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Padding="6" Margin="14,0,0,0">
       <WrapPanel>
@@ -467,23 +467,30 @@
 
     <Border x:Name="TimesheetsPage" Style="{StaticResource Surface}" Visibility="Collapsed">
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="14">
-          <WrapPanel>
-            <Button x:Name="EarlierTimesheets" Content="‹" AutomationProperties.Name="Previous timesheet week" Margin="0,0,5,6"/>
-            <Button x:Name="LaterTimesheets" Content="›" AutomationProperties.Name="Next timesheet week" Margin="0,0,9,6"/>
-            <Button x:Name="CurrentTimesheets" Content="This week" Margin="0,0,5,6"/>
-            <Button x:Name="RefreshTimesheetsButton" Content="Refresh Sling" Margin="0,0,0,6"/>
-          </WrapPanel>
-          <TextBlock x:Name="TimesheetWeekLabel" Style="{StaticResource SectionTitle}" Margin="0,5,0,4"/>
-          <TextBlock x:Name="TimesheetSummary" Style="{StaticResource Caption}" Margin="0,0,0,10"
+        <StackPanel Margin="16">
+          <TextBlock x:Name="TimesheetWeekLabel" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+          <TextBlock x:Name="TimesheetSummary" Style="{StaticResource Caption}" Margin="0,0,0,12"
                      AutomationProperties.LiveSetting="Polite"/>
-          <WrapPanel Margin="0,0,0,12">
-            <Button x:Name="SubmitWorkday" Content="Add hours to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
-                    Margin="0,0,10,4"/>
-            <Button x:Name="CancelWorkday" Content="Cancel" Visibility="Collapsed" Margin="0,0,10,4"/>
+          <WrapPanel>
+            <Button x:Name="EarlierTimesheets" ToolTip="Previous week" AutomationProperties.Name="Previous timesheet week" Padding="11,6" Margin="0,0,5,6">
+              <TextBlock Text="&#xE76B;" FontFamily="Segoe MDL2 Assets"/>
+            </Button>
+            <Button x:Name="LaterTimesheets" ToolTip="Next week" AutomationProperties.Name="Next timesheet week" Padding="11,6" Margin="0,0,7,6">
+              <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets"/>
+            </Button>
+            <Button x:Name="CurrentTimesheets" Content="This week" Padding="10,6" Margin="0,0,5,6"/>
+            <Button x:Name="RefreshTimesheetsButton" ToolTip="Refresh Sling" AutomationProperties.Name="Refresh Sling" Padding="11,6" Margin="0,0,10,6">
+              <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets"/>
+            </Button>
+            <Button x:Name="SubmitWorkday" Content="Add to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
+                    Margin="0,0,6,6"/>
+            <Button x:Name="CancelWorkday" Content="Cancel" Visibility="Collapsed" Margin="0,0,0,6"/>
           </WrapPanel>
-          <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" Margin="0,0,0,8" Visibility="Collapsed"/>
-          <ItemsControl x:Name="TimesheetRows">
+          <Border x:Name="WorkdayResultPanel" Background="{DynamicResource RowHover}" BorderBrush="{DynamicResource Line}"
+                  BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,4" Visibility="Collapsed">
+            <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+          </Border>
+          <ItemsControl x:Name="TimesheetRows" Margin="0,8,0,0" Tag="{DynamicResource TimesheetCompact}">
             <ItemsControl.ItemTemplate>
               <DataTemplate>
                 <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,12">
@@ -491,12 +498,35 @@
                     <TextBlock Text="{Binding Shift}" FontWeight="SemiBold" Margin="0,0,0,8"/>
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                       <StackPanel Margin="0,0,10,0">
+                        <StackPanel.Style>
+                          <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
+                                <Setter Property="Grid.ColumnSpan" Value="2"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </StackPanel.Style>
                         <TextBlock Text="Original punches" Style="{StaticResource Caption}"/>
                         <TextBlock Text="{Binding Original}" Margin="0,3,0,0"/>
                         <TextBlock Text="{Binding Elapsed}" Style="{StaticResource Caption}"/>
                       </StackPanel>
-                      <StackPanel Grid.Column="1">
+                      <StackPanel>
+                        <StackPanel.Style>
+                          <Style TargetType="StackPanel">
+                            <Setter Property="Grid.Column" Value="1"/>
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
+                                <Setter Property="Grid.Column" Value="0"/>
+                                <Setter Property="Grid.ColumnSpan" Value="2"/>
+                                <Setter Property="Grid.Row" Value="1"/>
+                                <Setter Property="Margin" Value="0,8,0,0"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </StackPanel.Style>
                         <TextBlock Text="Approved time" Style="{StaticResource Caption}"/>
                         <TextBlock Text="{Binding Approved}" Margin="0,3,0,0"/>
                         <TextBlock Text="{Binding Paid}" FontWeight="SemiBold"/>
@@ -653,28 +683,31 @@
         <Border Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">
           <StackPanel>
             <TextBlock Text="Workday autofill" Style="{StaticResource SectionTitle}"/>
-            <TextBlock x:Name="WorkdayLoginStatus" Style="{StaticResource Caption}" Margin="0,0,0,10"/>
-            <WrapPanel>
-              <StackPanel Width="212" Margin="0,0,12,10" Style="{StaticResource Field}">
-                <Label Target="{Binding ElementName=WorkdayUcid}">NJIT UCID</Label>
-                <TextBox x:Name="WorkdayUcid"/>
+            <TextBlock x:Name="WorkdayLoginStatus" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+            <Expander x:Name="WorkdayLoginSetup" Header="Manage login">
+              <StackPanel Margin="0,10,0,0">
+                <WrapPanel>
+                  <StackPanel Width="212" Margin="0,0,12,10" Style="{StaticResource Field}">
+                    <Label Target="{Binding ElementName=WorkdayUcid}">NJIT UCID</Label>
+                    <TextBox x:Name="WorkdayUcid"/>
+                  </StackPanel>
+                  <StackPanel Width="212" Margin="0,0,0,10" Style="{StaticResource Field}">
+                    <Label Target="{Binding ElementName=WorkdayPassword}">Password</Label>
+                    <PasswordBox x:Name="WorkdayPassword"/>
+                  </StackPanel>
+                </WrapPanel>
+                <WrapPanel>
+                  <Button x:Name="SaveWorkdayLogin" Content="Save for autofill" Style="{StaticResource PrimaryButton}" Margin="0,0,8,5"/>
+                  <Button x:Name="ForgetWorkdayLogin" Content="Forget login" IsEnabled="False" Margin="0,0,0,5"/>
+                </WrapPanel>
               </StackPanel>
-              <StackPanel Width="212" Margin="0,0,0,10" Style="{StaticResource Field}">
-                <Label Target="{Binding ElementName=WorkdayPassword}">Password</Label>
-                <PasswordBox x:Name="WorkdayPassword"/>
-              </StackPanel>
-            </WrapPanel>
-            <WrapPanel>
-              <Button x:Name="SaveWorkdayLogin" Content="Save for autofill" Style="{StaticResource PrimaryButton}" Margin="0,0,8,5"/>
-              <Button x:Name="ForgetWorkdayLogin" Content="Forget login" IsEnabled="False" Margin="0,0,0,5"/>
-            </WrapPanel>
+            </Expander>
           </StackPanel>
         </Border>
         <Border Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">
           <StackPanel>
             <TextBlock Text="Updates" Style="{StaticResource SectionTitle}"/>
             <TextBlock x:Name="ToolboxVersion" Style="{StaticResource Caption}" Margin="0,0,0,9"/>
-            <TextBlock Text="Toolbox checks for updates when it starts. You choose when to download and restart." Style="{StaticResource Caption}" Margin="0,0,0,9"/>
             <WrapPanel>
               <Button x:Name="CheckForUpdates" Content="Check for updates" Margin="0,0,8,5"/>
               <Button x:Name="InstallUpdate" Content="Update now" Style="{StaticResource PrimaryButton}" Margin="0,0,8,5" Visibility="Collapsed"/>
