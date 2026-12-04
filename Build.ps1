@@ -3,7 +3,7 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version = '0.0.0',
     [string]$PlaywrightCoreDirectory,
-    # AI Roundtable app folder to bundle (the "game" this launcher ships). Defaults to ..\Multi-AI-Ochestra when present.
+    # Override the bundled Roundtable source for an explicit standalone development build.
     [string]$RoundtableDirectory
 )
 
@@ -48,9 +48,7 @@ if (Test-Path -LiteralPath $metadata) { throw 'Refusing to reuse existing build 
 New-Item -ItemType Directory -Path $metadata | Out-Null
 $versionSource = Join-Path $metadata 'Version.cs'
 if (-not $RoundtableDirectory) {
-    $sibling = Join-Path (Split-Path $project -Parent) 'Multi-AI-Ochestra'
-    if (Test-Path -LiteralPath (Join-Path $sibling 'server.js')) { $RoundtableDirectory = $sibling }
-    else { $RoundtableDirectory = Join-Path $sourceRoot 'Features\Roundtable\App' }
+    $RoundtableDirectory = Join-Path $sourceRoot 'Features\Roundtable\App'
 }
 if ($RoundtableDirectory) {
     $roundtable = (Get-Item -LiteralPath $RoundtableDirectory).FullName

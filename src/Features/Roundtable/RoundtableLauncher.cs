@@ -120,7 +120,7 @@ namespace Toolbox.Roundtable
         // ---------- Requirements ----------
         internal static string FindNode()
         {
-            var found = FindOnPath("node");
+            var found = FindOnPath("node", ".exe");
             if (found != null) return found;
             foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
             {
@@ -132,8 +132,9 @@ namespace Toolbox.Roundtable
         }
 
         // Finds a command on PATH the way cmd.exe does (npm installs .cmd shims).
-        internal static string FindOnPath(string command)
+        internal static string FindOnPath(string command, params string[] extensions)
         {
+            if (extensions.Length == 0) extensions = new[] { ".exe", ".cmd", ".bat", "" };
             var path = Environment.GetEnvironmentVariable("PATH") ?? "";
             var extra = new List<string>(path.Split(Path.PathSeparator));
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -144,19 +145,31 @@ namespace Toolbox.Roundtable
             {
                 if (string.IsNullOrWhiteSpace(folder)) continue;
                 // A relative PATH entry would resolve against the current folder, such as Downloads.
-                try { if (!Path.IsPathRooted(folder.Trim().Trim('"'))) continue; }
-                catch (ArgumentException) { continue; }
-                foreach (var extension in new[] { ".exe", ".cmd", ".bat", "" })
+                var directory = folder.Trim().Trim('"');
+                if (!IsAbsoluteDirectory(directory)) continue;
+                foreach (var extension in extensions)
                 {
                     try
                     {
-                        var candidate = Path.Combine(folder.Trim().Trim('"'), command + extension);
+                        var candidate = Path.Combine(directory, command + extension);
                         if (File.Exists(candidate)) return candidate;
                     }
                     catch (ArgumentException) { }
                 }
             }
             return null;
+        }
+
+        private static bool IsAbsoluteDirectory(string directory)
+        {
+            // GetPathRoot distinguishes drive-absolute and UNC paths from C:folder and \folder on .NET Framework.
+            try
+            {
+                var root = Path.GetPathRoot(directory);
+                return !string.IsNullOrEmpty(root) && (root.StartsWith(@"\\", StringComparison.Ordinal) ||
+                    (root.Length == 3 && root[1] == ':' && (root[2] == '\\' || root[2] == '/')));
+            }
+            catch (ArgumentException) { return false; }
         }
 
         internal sealed class Requirement
@@ -217,6 +230,7 @@ namespace Toolbox.Roundtable
                 RedirectStandardOutput = true, RedirectStandardError = true,
             };
             var searchPath = new List<string>((info.EnvironmentVariables["PATH"] ?? "").Split(Path.PathSeparator));
+            searchPath.RemoveAll(entry => !IsAbsoluteDirectory(entry.Trim().Trim('"')));
             foreach (var tool in CheckRequirements())
             {
                 if (!tool.Ok) continue;

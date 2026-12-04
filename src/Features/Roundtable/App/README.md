@@ -38,7 +38,7 @@ The PC does the work; the phone just opens the page. The PC must stay on with th
 **From anywhere (recommended): Tailscale**, free private network between your devices, with HTTPS (needed for the 🎤 mic on phones).
 1. Install Tailscale on the PC and the phone, sign in to the same account on both.
 2. On the PC: `tailscale serve --bg 3737`. It prints an `https://<pc-name>.<tailnet>.ts.net` link.
-3. Start the server with an access code: `$env:ACCESS_CODE="pick-a-code"; node server.js`
+3. Set `$env:ROUNDTABLE_PUBLIC_ORIGIN` to the exact HTTPS origin printed above, set `$env:ACCESS_CODE` to a private code of at least six characters, then run `node server.js` in that PowerShell window.
 4. Open the link on your phone, enter the code. In the browser menu choose **Add to Home Screen** for an app icon.
 
 **Same Wi-Fi only (quick):**
@@ -47,7 +47,7 @@ $env:ACCESS_CODE="pick-a-code"; $env:HOST="0.0.0.0"; node server.js
 ```
 It prints `http://192.168.x.x:3737`; open that on the phone. Allow Node in the Windows Firewall prompt (Private networks only). The mic button needs HTTPS, so use your keyboard's mic here.
 
-The server refuses to listen on the network without an `ACCESS_CODE` (6+ characters). Requests from the PC itself never need the code.
+Direct loopback access from Toolbox works without a login. Phone and reverse proxy connections require an access code.
 
 ## Options (environment variables)
 | Var | Default | Meaning |
@@ -55,6 +55,7 @@ The server refuses to listen on the network without an `ACCESS_CODE` (6+ charact
 | `USER_NAME` | `You` | Your name in the chat |
 | `PORT` | `3737` | Port |
 | `HOST` | `127.0.0.1` | `0.0.0.0` to allow other devices on your Wi-Fi |
+| `ROUNDTABLE_PUBLIC_ORIGIN` | none | Exact public HTTPS origin for a reverse proxy such as Tailscale Serve. Requires an access code. |
 | `ACCESS_CODE` | none | Password for other devices (required when `HOST` is not local) |
 | `TIMEOUT_MS` | `180000` | Kill a CLI call after this long |
 | `CHAR_BUDGET` | `24000` | How much chat history each AI gets |

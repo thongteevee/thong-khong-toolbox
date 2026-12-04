@@ -12,7 +12,7 @@ const data = path.join(fixture, 'data'); fs.mkdirSync(data);
 
 const send = (port, { method = 'GET', p = '/api/projects', headers = {}, body } = {}) => new Promise((resolve, reject) => {
   const req = http.request({ host: '127.0.0.1', port, method, path: p, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
-    let text = ''; res.on('data', (d) => (text += d)); res.on('end', () => resolve({ status: res.statusCode, text }));
+    let text = ''; res.on('data', (d) => (text += d)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
   });
   req.on('error', reject);
   if (body !== undefined) req.write(body);
@@ -24,7 +24,7 @@ let server;
   const listener = net.createServer(); await new Promise((r) => listener.listen(0, '127.0.0.1', r));
   const port = listener.address().port; await new Promise((r) => listener.close(r));
   server = spawn(process.execPath, ['server.js'], { cwd: fixture, windowsHide: true,
-    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), DATA_DIR: data, ACCESS_CODE: '' } });
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), DATA_DIR: data, ACCESS_CODE: '', ROUNDTABLE_PUBLIC_ORIGIN: '' } });
   for (let i = 0; i < 100; i++) { try { await send(port, { p: '/' }); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   const self = `http://127.0.0.1:${port}`;
   const memory = (headers) => send(port, { method: 'POST', p: '/api/memory/append', body: JSON.stringify({ text: 'injected' }), headers });
@@ -45,6 +45,26 @@ let server;
   assert.equal((await send(port, { p: '/api/projects' })).status, 200, 'launcher-style read failed');
   assert.equal((await send(port, { headers: { Host: `localhost:${port}` } })).status, 200, 'localhost Host was refused');
   assert.equal((await send(port, { method: 'POST', p: '/api/shutdown' })).status, 200, 'launcher Stop was refused');
-  console.log('Passed foreign Host, cross-origin and cross-site refusals, and own-page and launcher access.');
+  await new Promise(resolve => server.once('close', resolve));
+  const publicOrigin = 'https://roundtable.example';
+  const code = crypto.randomUUID();
+  server = spawn(process.execPath, ['server.js'], { cwd: fixture, windowsHide: true,
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), DATA_DIR: data, ACCESS_CODE: code, ROUNDTABLE_PUBLIC_ORIGIN: publicOrigin } });
+  for (let i = 0; i < 100; i++) { try { await send(port, { p: '/' }); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
+  const proxy = { Host: new URL(publicOrigin).host, Origin: publicOrigin };
+  assert.equal((await send(port, { headers: proxy })).status, 401, 'phone should be prompted to sign in');
+  const login = await send(port, { method: 'POST', p: '/api/login', headers: proxy, body: JSON.stringify({ code }) });
+  assert.equal(login.status, 200);
+  const cookie = login.headers['set-cookie'][0].split(';')[0];
+  assert(login.headers['set-cookie'][0].includes('; Secure'));
+  for (const headers of [proxy, { Origin: publicOrigin, 'X-Forwarded-For': '192.0.2.1' }]) {
+    assert.equal((await send(port, { headers: { ...headers, Cookie: cookie } })).status, 200);
+    assert.equal((await send(port, { method: 'POST', p: '/api/chats', headers: { ...headers, Cookie: cookie }, body: '{}' })).status, 200);
+    const voice = await send(port, { method: 'POST', p: '/api/calls/guest',
+      headers: { ...headers, Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ callId: 'finished-fixture-call' }) });
+    assert.equal(voice.status, 410, 'authenticated podcast request should reach the call handler');
+  }
+  assert.equal((await send(port, { method: 'POST', p: '/api/shutdown' })).status, 200);
+  console.log('Passed origin controls, local launcher access and phone sign-in, chat and podcast routing through both proxy Host configurations.');
 })().catch((error) => { console.error(error.message); process.exitCode = 1; })
   .finally(() => { if (server && server.exitCode === null) server.kill(); });

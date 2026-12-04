@@ -23,6 +23,7 @@ namespace Toolbox.Tests
                 Require(RoundtableLauncher.Url.StartsWith("http://127.0.0.1:"), "Default URL must match the IPv4 server binding.");
                 Require(!RoundtableLauncher.IsServerUp(launcher.ServerUrl), "Fixture port already in use.");
                 Directory.CreateDirectory(RoundtableLauncher.DataFolder);
+                CheckNodeLookup();
                 var marker = Path.Combine(RoundtableLauncher.DataFolder, "preserve-fixture.txt");
                 File.WriteAllText(marker, "Created by this test run; preserve across install and launch.");
                 var timer = Stopwatch.StartNew();
@@ -48,6 +49,23 @@ namespace Toolbox.Tests
                 if (launcher != null && launcher.OwnsServer) launcher.StopAsync().GetAwaiter().GetResult();
             }
         }
+        private static void CheckNodeLookup()
+        {
+            var fixture = Path.Combine(RoundtableLauncher.DataFolder, Guid.NewGuid().ToString("N"));
+            var shims = Directory.CreateDirectory(Path.Combine(fixture, "shims")).FullName;
+            var runtime = Directory.CreateDirectory(Path.Combine(fixture, "runtime")).FullName;
+            var executable = Path.Combine(runtime, "node.exe");
+            File.WriteAllText(Path.Combine(shims, "node.cmd"), "");
+            File.WriteAllText(executable, "");
+            var previousPath = Environment.GetEnvironmentVariable("PATH");
+            try
+            {
+                Environment.SetEnvironmentVariable("PATH", shims + Path.PathSeparator + runtime);
+                Require(RoundtableLauncher.FindNode() == executable, "Native launch should use node.exe, including when a shim comes first.");
+            }
+            finally { Environment.SetEnvironmentVariable("PATH", previousPath); }
+        }
+
         private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
 }

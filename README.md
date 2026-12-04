@@ -64,7 +64,7 @@ Each computer keeps its own account connections. Copying the EXE is enough to tr
 - **AI usage**, at the bottom of the sidebar, separates reported subscription quota windows and resets from local Roundtable calls, helper calls, token counts and the last call's duration. Limits are refreshed through the Codex and Antigravity CLIs where supported; Claude limit events are shown when its CLI reports them. Missing quotas/tokens are marked unavailable, never estimated. Local usage counts persist across server restarts and do not include other apps.
 - **Model pickers** show Claude model aliases, GPT models and reasoning levels from the local Codex catalog cache, and models listed by Antigravity. Custom model IDs remain supported. Model selection and reasoning effort are separate controls. Routing banners appear only when the selected mode changes.
 - Settings open with **Models** visible; Conversation, Memory, Voice, Moderator and Tools expand when needed. The compact usage rows expand to show quota windows, resets and token details. **Talk** beside the message box starts or stops voice conversation.
-- Builds bundle the app from `..\Multi-AI-Ochestra` automatically, or pass `-RoundtableDirectory` to `Build.ps1` / `Build-Release.ps1`. Without it the page says the app is not included.
+- Builds bundle the Roundtable source tracked in this repository. To test a standalone checkout, pass its path with `-RoundtableDirectory` to `Build.ps1` or `Build-Release.ps1`.
 
 Home remembers your Grid or List choice the next time you open Toolbox. Search by app name or description with **Ctrl+F**. **Ctrl+1/2/3/4** opens Home, Sling, WinOpt or Roundtable, and **Ctrl+,** opens Settings. Enter opens a single search match. Escape clears the search.
 

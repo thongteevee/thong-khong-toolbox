@@ -18,7 +18,11 @@ const PORT = Number(process.env.PORT) || 3737;
 const HOST = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 to allow your phone on the same Wi-Fi
 const ACCESS_CODE = process.env.ACCESS_CODE || '';
 const IS_LOCAL_ONLY = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
-if (!IS_LOCAL_ONLY && ACCESS_CODE.length < 6) {
+const PUBLIC_ORIGIN = process.env.ROUNDTABLE_PUBLIC_ORIGIN?.replace(/\/$/, '') || '';
+if (PUBLIC_ORIGIN && (!PUBLIC_ORIGIN.startsWith('https://') || new URL(PUBLIC_ORIGIN).origin !== PUBLIC_ORIGIN)) {
+  throw new Error('ROUNDTABLE_PUBLIC_ORIGIN must be the complete HTTPS origin printed by your proxy, without a path.');
+}
+if ((!IS_LOCAL_ONLY || PUBLIC_ORIGIN) && ACCESS_CODE.length < 6) {
   console.error('Refusing to listen on the network without a password. Set ACCESS_CODE (6+ characters), e.g.\n  $env:ACCESS_CODE="pick-something"; $env:HOST="0.0.0.0"; node server.js');
   process.exit(1);
 }
@@ -781,25 +785,29 @@ const running = new Map(); // chatId -> AbortController
 const calls = new Map();
 
 // ---------- Access code (only when reached from another device) ----------
-const isLocalReq = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
-// A web page in your browser also connects from this PC. Two checks keep other sites out:
-// the Host must be this server's own loopback name (a hostile domain re-pointed at 127.0.0.1
-// keeps its own name), and browser requests must come from a Roundtable page, not another origin.
+const forwarded = req => ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'].some(name => name in req.headers);
+const isLocalReq = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !forwarded(req);
+// The proxy can preserve its public Host or forward to the loopback Host. Its configured origin
+// is the authority for either form; forwarded header values never grant local privileges.
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-const hostNameOf = (value) => { try { return new URL('http://' + value).hostname; } catch { return null; } };
-const fromThisPc = (req) => isLocalReq(req) && LOOPBACK_HOSTS.includes(hostNameOf(req.headers.host || ''));
-const requestAllowed = (req, p) => {
-  const host = hostNameOf(req.headers.host || '');
-  if (!host || (IS_LOCAL_ONLY && !LOOPBACK_HOSTS.includes(host))) return false;
+function requestOrigin(req) {
+  const authority = req.headers.host;
+  if (!authority || /[\s@/\\?#]/.test(authority)) return null;
+  let url;
+  try { url = new URL('http://' + authority); } catch { return null; }
+  const local = LOOPBACK_HOSTS.includes(url.hostname);
+  if (PUBLIC_ORIGIN && (PUBLIC_ORIGIN === 'https://' + authority || (local && forwarded(req)))) return PUBLIC_ORIGIN;
+  if (IS_LOCAL_ONLY && (!local || forwarded(req))) return null;
+  return url.origin;
+}
+const requestAllowed = (req, p, expected) => {
+  if (!expected) return false;
   if (p.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') return false;
   const origin = req.headers.origin;
-  if (origin !== undefined && req.method !== 'GET' && req.method !== 'HEAD') {
-    try { if (new URL(origin).host !== req.headers.host) return false; } catch { return false; }
-  }
-  return true;
+  return origin === undefined || origin === expected;
 };
 const hasToken = (req) => {
-  if (!ACCESS_CODE) return true;
+  if (!ACCESS_CODE) return false;
   const m = String(req.headers.cookie || '').match(/(?:^|;\s*)rt=([a-f0-9]{64})/);
   return !!m && crypto.timingSafeEqual(Buffer.from(m[1]), Buffer.from(TOKEN));
 };
@@ -812,18 +820,20 @@ button{background:#7c8cff;border:none;color:#fff;font-weight:600}p{margin:0;colo
 <script>async function go(e){e.preventDefault();const r=await fetch('/api/login',{method:'POST',body:JSON.stringify({code:c.value})});if(r.ok)location.reload();else document.getElementById('e').textContent='Wrong code';}</script></body></html>`;
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
-  const p = url.pathname;
-  if (!requestAllowed(req, p)) return json(res, { error: 'Open Roundtable from its own window.' }, 403);
+  let p;
+  try { p = new URL(req.url, 'http://x').pathname; } catch { return json(res, { error: 'Invalid request URL.' }, 400); }
+  const origin = requestOrigin(req);
+  if (!requestAllowed(req, p, origin)) return json(res, { error: 'Open Roundtable from its own window.' }, 403);
+  const local = isLocalReq(req) && origin !== PUBLIC_ORIGIN && LOOPBACK_HOSTS.includes(new URL(origin).hostname);
   if (p === '/api/login' && req.method === 'POST') {
     const b = await readBody(req).catch(() => ({}));
     const ok = ACCESS_CODE && crypto.createHash('sha256').update('roundtable:' + String(b.code || '')).digest('hex') === TOKEN;
     if (!ok) { await new Promise((r) => setTimeout(r, 800)); return json(res, { error: 'wrong code' }, 401); }
-    res.setHeader('Set-Cookie', `rt=${TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${60 * 60 * 24 * 30}`);
+    res.setHeader('Set-Cookie', `rt=${TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${60 * 60 * 24 * 30}${origin === PUBLIC_ORIGIN ? '; Secure' : ''}`);
     return json(res, { ok: true });
   }
   if (p === '/api/shutdown' && req.method === 'POST') { // used by the Toolbox launcher's Stop button; this PC only
-    if (!fromThisPc(req)) return json(res, { error: 'forbidden' }, 403);
+    if (!local) return json(res, { error: 'forbidden' }, 403);
     backgroundQueue.length = 0; clearTimeout(backgroundTimer);
     for (const job of memoryJobs) job.abort();
     for (const ac of running.values()) ac.abort(); // kills running AI CLIs
@@ -833,7 +843,7 @@ const server = http.createServer(async (req, res) => {
     server.close(); setTimeout(() => process.exit(0), 300);
     return;
   }
-  if (!fromThisPc(req) && !hasToken(req)) {
+  if (!local && !hasToken(req)) {
     if (p.startsWith('/api/')) return json(res, { error: 'login required' }, 401);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(LOGIN_PAGE);
@@ -841,9 +851,7 @@ const server = http.createServer(async (req, res) => {
   const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend)?$/i);
   try {
     if (p.startsWith('/api/calls/') && req.method === 'POST') {
-      const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(new URL('http://' + req.headers.host).hostname);
-      if (!req.headers.origin || new URL(req.headers.origin).host !== req.headers.host ||
-          !(localHost && isLocalReq(req) || ACCESS_CODE && hasToken(req)) ||
+      if (!req.headers.origin ||
           req.headers['content-type'] !== 'application/json') return json(res, { error: 'Open Talk in your Roundtable window.' }, 403);
       const body = await readBody(req);
       if (p === '/api/calls/start') {
