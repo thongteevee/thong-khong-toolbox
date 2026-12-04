@@ -1,14 +1,17 @@
 (function (root) {
   function formatQuota(quota) {
     if (!quota?.windows?.length) return quota?.status || 'Quota not checked yet.';
+    const now = Date.now();
     return quota.windows.map((window) => {
-      const reset = typeof window.resetsAt === 'number' ? ' · resets ' + new Date(window.resetsAt * 1000).toLocaleString() : '';
-      return window.label + ': ' + Math.round(window.usedPercent) + '% used' + reset;
+      const hasReset = typeof window.resetsAt === 'number' && window.resetsAt > 0;
+      const passed = hasReset && window.resetsAt * 1000 <= now;
+      const reset = hasReset ? ' · ' + (passed ? 'reset' : 'resets ' + new Date(window.resetsAt * 1000).toLocaleString()) : '';
+      return window.label + ': ' + (passed ? 0 : Math.round(window.usedPercent)) + '% used' + reset;
     }).join('\n') + (quota.credits ? '\n' + quota.credits : '') + (quota.stale ? '\nLast known limits; refresh unavailable.' : '');
   }
   // "Resets at 7:50 AM" today, "Resets Wednesday 2:00 PM" this week, otherwise a date.
   function resetText(seconds, now = Date.now()) {
-    if (typeof seconds !== 'number') return '';
+    if (typeof seconds !== 'number' || seconds <= 0) return '';
     const when = new Date(seconds * 1000), time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     if (when.getTime() <= now) return 'Has reset since this reading';
     if (when.toDateString() === new Date(now).toDateString()) return 'Resets at ' + time;
@@ -24,7 +27,7 @@
     const now = Date.now();
     if (!quota?.windows?.length) { target.append(el('div', 'usage-note', quota?.status || 'Limits not checked yet.')); return; }
     for (const window of quota.windows) {
-      const passed = typeof window.resetsAt === 'number' && window.resetsAt * 1000 <= now;
+      const passed = typeof window.resetsAt === 'number' && window.resetsAt > 0 && window.resetsAt * 1000 <= now;
       const used = passed ? 0 : Math.max(0, Math.min(100, Math.round(window.usedPercent)));
       const block = el('div', 'usage-limit');
       const head = el('div', 'usage-limit-head');
@@ -71,7 +74,7 @@
           const totals = usage.totals[participant.id] || {};
           const { summary, balance, details } = rowFor(participant);
           const quota = usage.quotas[participant.id];
-          const first = quota?.windows?.[0], firstPassed = typeof first?.resetsAt === 'number' && first.resetsAt * 1000 <= Date.now();
+          const first = quota?.windows?.[0], firstPassed = typeof first?.resetsAt === 'number' && first.resetsAt > 0 && first.resetsAt * 1000 <= Date.now();
           balance.textContent = first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : (totals.calls || 0) + ' calls';
           summary.title = formatQuota(quota);
           const tokens = totals.input == null && totals.output == null ? 'Tokens not reported'

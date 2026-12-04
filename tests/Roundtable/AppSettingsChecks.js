@@ -49,7 +49,7 @@ let server;
   const log = path.join(fixture, 'prompts.log');
   const prompts = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
 
-  assert.deepEqual(await api('/api/app-settings'), { instructions: '', autoMemory: true }, 'Defaults changed');
+  assert.deepEqual(await api('/api/app-settings'), { instructions: '', autoMemory: true, autoSideChats: true }, 'Defaults changed');
   assert(!fs.existsSync(settingsFile), 'Reading settings must not create a file');
 
   // 1) Instructions reach the reply prompt.
@@ -75,7 +75,7 @@ let server;
 
   // 3) A damaged settings file falls back to defaults and is left untouched by reads.
   fs.writeFileSync(settingsFile, '{ not json');
-  assert.deepEqual(await api('/api/app-settings'), { instructions: '', autoMemory: true });
+  assert.deepEqual(await api('/api/app-settings'), { instructions: '', autoMemory: true, autoSideChats: true });
   assert.equal(fs.readFileSync(settingsFile, 'utf8'), '{ not json', 'A read overwrote the damaged file');
   await api('/api/app-settings', 'PUT', { instructions: 'Recovered.' });
   const kept = fs.readdirSync(data).filter((name) => /^app-settings\.damaged-\d+\.json$/.test(name));

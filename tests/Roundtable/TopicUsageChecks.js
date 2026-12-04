@@ -45,13 +45,17 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
     [['Current session', 51, 1796388600], ['This week', 27, 1796842800]]);
   assert.equal(claude.credits, 'Extra usage off');
   assert.equal(claudeQuota({ utilization: 0.4, rateLimitType: 'five_hour', resetsAt: 5 }).windows[0].label, 'Current session');
+  assert.equal(claudeQuota({ utilization: 0.4, rateLimitType: 'seven_day_sonnet', resetsAt: 1796388600000 }).windows[0].resetsAt, 1796388600);
   assert.equal(claudeQuota({ status: 'allowed' }), null);
   const codexFull = { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300 }, secondary: { usedPercent: 47, windowDurationMins: 10080 },
     credits: { hasCredits: true, unlimited: false, balance: '2241.05' } }, rateLimitResetCredits: { credits: [{ status: 'available' }, { status: 'used' }] } };
   assert.deepEqual(codexWindows(codexFull).map((w) => w.label), ['Current session', 'This week']);
   assert.equal(codexCredits(codexFull), '2,241 credits left · 1 free limit reset');
+  assert.equal(codexCredits({ rateLimitsByLimitId: { first: {}, codex: { credits: { balance: '42' } } } }), '42 credits left');
   assert.equal(codexCredits({ rateLimits: {} }), null);
   assert(formatQuota({ windows: claude.windows, credits: 'Extra usage off' }).endsWith('Extra usage off'));
+  assert(formatQuota({ windows: [{ label: 'Current session', usedPercent: 50, resetsAt: 1 }] }).includes('0% used'));
+  assert(formatQuota({ windows: [{ label: 'Current session', usedPercent: 50, resetsAt: 0 }] }).includes('50% used'));
   const fixture = path.resolve(__dirname, '../../dist/TopicUsageTests', crypto.randomUUID()); fs.mkdirSync(fixture, { recursive: true });
   const file = path.join(fixture, 'usage.jsonl');
   const modelFile = path.join(fixture, 'models-cache.json');

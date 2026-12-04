@@ -206,7 +206,7 @@ function folderTree(root, max = 300) {
   return out.join('\n') + (out.length >= max ? '\n  …(more files not listed)' : '');
 }
 const folderOk = (f) => { try { return !!f && path.isAbsolute(f) && fs.statSync(f).isDirectory(); } catch { return false; } };
-function speakerPrompt(messages, id, { memory, files = [], project, instructions } = {}) {
+function speakerPrompt(messages, id, { memory, files = [], project, instructions, sideChats = false } = {}) {
   let p = '';
   if (instructions?.trim()) p += `Instructions from ${USER_NAME} for every chat (follow them):\n${instructions.trim()}\n`;
   if (project) {
@@ -238,7 +238,51 @@ function speakerPrompt(messages, id, { memory, files = [], project, instructions
     }
     p += '\n';
   }
+  if (sideChats) p += SIDE_CHAT_RULE() + '\n\n';
   return p + `Chat so far:\n\n${transcript(messages)}\n\nNow write ${nameOf(id)}'s next message.`;
+}
+// ---------- Automatic side chats ----------
+// Like a Claude Code sub-agent: an AI can hand one self-contained sub-question to a side chat. It runs in the
+// background with the same AIs, then its answer is reported back into the main chat.
+const SIDE_CHAT_RULE = () => `Side chats: if one self-contained sub-question needs a deep dive that would derail this chat (for example comparing many options, a long calculation, or researching one detail), you may end your message with exactly one line in this form: [[side chat: short title | the full question to work on]]. ${USER_NAME} sees it open as a side chat; the AIs answer it there and the result is reported back here. Use this rarely, at most once, never for the main question, and still answer what you can now.`;
+const SIDE_MARKER = /\n?[ \t]*\[\[\s*side[ -]?chat\s*:\s*([^|\]\n]{1,100})\|([^\]]{1,1500})\]\][ \t]*$/i;
+function extractSideRequest(text) {
+  const match = String(text || '').match(SIDE_MARKER);
+  if (!match) return { text, request: null };
+  const title = match[1].trim().slice(0, 70), question = match[2].trim().slice(0, 1500);
+  return { text: String(text).slice(0, match.index).trimEnd(), request: title && question ? { title, question } : null };
+}
+const pendingSide = new Map(); // main chat id -> [{ title, question, by, afterId }]
+const autoSide = new Map();    // running side chat id -> main chat id
+const MAX_AUTO_SIDE = 2;
+const sideChatsAllowed = (chat) => readAppSettings().autoSideChats !== false && !chat.parentId && !sessions.has(chat.id);
+function startQueuedSideChats(chatId, send) {
+  const queue = pendingSide.get(chatId) || []; pendingSide.delete(chatId);
+  for (const request of queue.slice(0, 1)) { // one per turn
+    if (autoSide.size >= MAX_AUTO_SIDE) { send({ type: 'note', text: `${nameOf(request.by)} suggested a side chat ("${request.title}"), but two are already running.` }); continue; }
+    const main = loadChat(chatId); if (!main) return;
+    const at = main.messages.findIndex((x) => x.id === request.afterId);
+    const side = branchChat(main, at < 0 ? main.messages.length - 1 : at, true, request.title);
+    side.openedBy = request.by;
+    side.settings = mergeSettings(side.settings, { autoMemory: false }); // the question is from an AI, not something to learn about the user
+    saveChat(side);
+    autoSide.set(side.id, chatId);
+    send({ type: 'side', chatId: side.id, title: side.title, by: request.by, question: request.question });
+    runSideChat(side, request).catch(() => {}).finally(() => autoSide.delete(side.id));
+  }
+}
+async function runSideChat(side, request) {
+  const controller = new AbortController();
+  running.set(side.id, controller);
+  try { await runTurn(side, `(Side question from ${nameOf(request.by)}) ${request.question}`, [], () => {}, controller.signal); }
+  finally { running.delete(side.id); }
+  // Report back once the main chat is free (it may be busy with the user's next question).
+  for (let tries = 0; tries < 450; tries++) {
+    const current = loadChat(side.id); if (!current) return;
+    const result = reportSideChat(current);
+    if (result.status !== 409) return result;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }
 const automaticMemory = createMemoryStore(path.join(DATA_ROOT, 'memory-auto.jsonl'));
 const usageLedger = createUsageLedger(path.join(DATA_ROOT, 'usage-roundtable.jsonl'));
@@ -295,7 +339,7 @@ function refreshTopic(chatId, send) {
   });
 }
 // App-wide settings apply to every chat, unlike chat.settings. A damaged file falls back to defaults and is never overwritten on read.
-const APP_DEFAULTS = { instructions: '', autoMemory: true };
+const APP_DEFAULTS = { instructions: '', autoMemory: true, autoSideChats: true };
 const readAppSettings = () => {
   try { const v = JSON.parse(fs.readFileSync(APP_SETTINGS_FILE, 'utf8')); return { ...APP_DEFAULTS, ...(v && typeof v === 'object' ? v : {}) }; }
   catch { return { ...APP_DEFAULTS }; }
@@ -307,6 +351,7 @@ function writeAppSettings(patch) {
   const next = readAppSettings();
   if (typeof patch.instructions === 'string') next.instructions = patch.instructions.slice(0, 20000);
   if (typeof patch.autoMemory === 'boolean') next.autoMemory = patch.autoMemory;
+  if (typeof patch.autoSideChats === 'boolean') next.autoSideChats = patch.autoSideChats;
   fs.writeFileSync(APP_SETTINGS_FILE, JSON.stringify(next, null, 1));
   return next;
 }
@@ -500,6 +545,54 @@ const saveChat = (c, touch = true) => {
   if (touch || !c.updated) c.updated = Date.now();
   fs.writeFileSync(chatFile(c.id), JSON.stringify(c, null, 1));
 };
+// Copy a chat up to message idx into a new chat. A side chat (like a Claude Code sub-agent) keeps a link to its
+// main chat and can report its latest answers back.
+function branchChat(chat, idx, side = false, title = '') {
+  const branchId = newId();
+  const srcDir = chatUploads(chat.id), dstDir = chatUploads(branchId);
+  const messages = chat.messages.slice(0, idx + 1).map((msg) => {
+    const copy = { ...msg };
+    if (Array.isArray(msg.attachments) && msg.attachments.length) {
+      fs.mkdirSync(dstDir, { recursive: true });
+      copy.attachments = msg.attachments.map((att) => {
+        const file = path.basename(String(att.file || ''));
+        if (file && fs.existsSync(path.join(srcDir, file))) {
+          try { fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file)); } catch {}
+        }
+        return { ...att, url: `/api/files/${branchId}/${encodeURIComponent(file)}` };
+      });
+    }
+    return copy;
+  });
+  const baseTitle = (chat.title || 'New chat').replace(/\s*\((branch|side chat)\)$/i, '').slice(0, 66);
+  const branched = {
+    id: branchId, title: side && title ? String(title).slice(0, 80) : `${baseTitle} (${side ? 'side chat' : 'branch'})`.slice(0, 80), created: Date.now(), messages,
+    settings: mergeSettings(DEFAULT_SETTINGS(), chat.settings),
+    ...(chat.projectId && loadProject(chat.projectId) ? { projectId: chat.projectId } : {}),
+    ...(side ? { parentId: chat.id, splitAt: messages.length } : {}),
+  };
+  return branched;
+}
+// The report is the side chat's latest round: every AI reply after its last message from the user.
+function reportSideChat(side) {
+  const parent = side.parentId && loadChat(side.parentId);
+  if (!parent) return { status: 404, body: { error: 'The main chat for this side chat no longer exists.' } };
+  if (running.has(parent.id) || sessions.has(parent.id)) return { status: 409, body: { error: 'The main chat is busy. Report back when it finishes.' } };
+  const own = side.messages.slice(side.splitAt || 0);
+  const lastUser = own.map((x) => x.who).lastIndexOf('user');
+  const replies = own.slice(lastUser + 1).filter((x) => x.who !== 'user' && x.who !== 'system' && x.who !== 'report' && !x.error && String(x.text || '').trim());
+  if (lastUser < 0 || !replies.length) return { status: 400, body: { error: 'Nothing to report yet. Ask something in the side chat first.' } };
+  const question = String(own[lastUser].text || '').trim();
+  const body = replies.map((x) => (replies.length > 1 ? `**${nameOf(x.who)}:**\n` : '') + String(x.text).trim()).join('\n\n');
+  const MAX = 12000;
+  const text = (question ? `Asked: ${question.slice(0, 400)}\n\n` : '') + (body.length > MAX ? body.slice(0, MAX) + '\n\n[...trimmed; open the side chat for the rest]' : body);
+  const report = { id: newId(), who: 'report', t: Date.now(), text, from: side.id, fromTitle: side.title || 'Side chat' };
+  parent.messages.push(report);
+  saveChat(parent);
+  side.reportedAt = Date.now();
+  saveChat(side, false);
+  return { status: 200, body: { ok: true, parentId: parent.id, message: report } };
+}
 function listChats() {
   return fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json'))
     .map((f) => { try { const c = JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); return { id: c.id, title: c.title, updated: c.updated, projectId: c.projectId || null, pinned: !!c.pinned, parentId: c.parentId || null }; } catch { return null; } })
@@ -549,7 +642,8 @@ function makeSpeaker(chat, send, signal) {
     const made = [];
     send({ type: 'start', message: msg });
     try {
-      const raw = await runCLI(id, speakerPrompt(history, id, { memory, files, project, instructions: readAppSettings().instructions }), {
+      const offerSide = sideChatsAllowed(chat) && !(pendingSide.get(chat.id) || []).length;
+      const raw = await runCLI(id, speakerPrompt(history, id, { memory, files, project, instructions: readAppSettings().instructions, sideChats: offerSide }), {
         model: p.model, effort: p.effort, signal, files: [...files, ...pfiles], system,
         folder: id !== 'gemini' && project && folderOk(project.folder) ? project.folder : undefined,
         onImages: (list) => {
@@ -562,7 +656,12 @@ function makeSpeaker(chat, send, signal) {
         },
         onDelta: (d) => send({ type: 'delta', id: msg.id, text: d }),
       });
-      msg.text = cleanReply(id, raw) || (made.length ? '' : '(no reply)');
+      const side = extractSideRequest(cleanReply(id, raw));
+      msg.text = side.text || (made.length ? '' : '(no reply)');
+      if (side.request && sideChatsAllowed(chat) && !(pendingSide.get(chat.id) || []).length) {
+        pendingSide.set(chat.id, [{ ...side.request, by: id, afterId: msg.id }]);
+        msg.sideChat = side.request.title;
+      }
       if (made.length) msg.attachments = made;
     } catch (e) {
       if (signal.aborted) throw e;
@@ -1022,7 +1121,8 @@ const server = http.createServer(async (req, res) => {
     if (m && !m[2]) {
       const chat = loadChat(m[1]);
       if (!chat) return json(res, { error: 'not found' }, 404);
-      if (req.method === 'GET') return json(res, chat);
+      if (req.method === 'GET') return json(res, { ...chat, running: running.has(chat.id),
+        sideRunning: [...autoSide.values()].filter((mainId) => mainId === chat.id).length });
       if (req.method === 'PATCH') {
         const body = await readBody(req);
         if (typeof body.title === 'string' && body.title.trim()) {
@@ -1045,55 +1145,16 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       const idx = b.messageId ? chat.messages.findIndex((msg) => msg.id === b.messageId) : chat.messages.length - 1;
       if (idx < 0) return json(res, { error: 'message not found' }, 404);
-      const branchId = newId();
-      const srcDir = chatUploads(chat.id), dstDir = chatUploads(branchId);
-      const messages = chat.messages.slice(0, idx + 1).map((msg) => {
-        const copy = { ...msg };
-        if (Array.isArray(msg.attachments) && msg.attachments.length) {
-          fs.mkdirSync(dstDir, { recursive: true });
-          copy.attachments = msg.attachments.map((att) => {
-            const file = path.basename(String(att.file || ''));
-            if (file && fs.existsSync(path.join(srcDir, file))) {
-              try { fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file)); } catch {}
-            }
-            return { ...att, url: `/api/files/${branchId}/${encodeURIComponent(file)}` };
-          });
-        }
-        return copy;
-      });
-      const baseTitle = (chat.title || 'New chat').replace(/\s*\((branch|side chat)\)$/i, '').slice(0, 66);
-      // A side chat (like a Claude Code sub-agent) keeps a link to its main chat and can report its result back.
-      const side = b.side === true;
-      const branched = {
-        id: branchId, title: `${baseTitle} (${side ? 'side chat' : 'branch'})`.slice(0, 80), created: Date.now(), messages,
-        settings: mergeSettings(DEFAULT_SETTINGS(), chat.settings),
-        ...(chat.projectId && loadProject(chat.projectId) ? { projectId: chat.projectId } : {}),
-        ...(side ? { parentId: chat.id, splitAt: messages.length } : {}),
-      };
+      const branched = branchChat(chat, idx, b.side === true);
       saveChat(branched);
       return json(res, branched);
     }
     if (m && m[2] === '/report' && req.method === 'POST') {
       const side = loadChat(m[1]);
       if (!side) return json(res, { error: 'not found' }, 404);
-      const parent = side.parentId && loadChat(side.parentId);
-      if (!parent) return json(res, { error: 'The main chat for this side chat no longer exists.' }, 404);
-      if (running.has(parent.id) || sessions.has(parent.id)) return json(res, { error: 'The main chat is busy. Report back when it finishes.' }, 409);
-      // The report is the side chat's latest round: every AI reply after its last message from the user.
-      const own = side.messages.slice(side.splitAt || 0);
-      const lastUser = own.map((x) => x.who).lastIndexOf('user');
-      const replies = own.slice(lastUser + 1).filter((x) => x.who !== 'user' && x.who !== 'system' && x.who !== 'report' && !x.error && String(x.text || '').trim());
-      if (lastUser < 0 || !replies.length) return json(res, { error: 'Nothing to report yet. Ask something in the side chat first.' }, 400);
-      const question = String(own[lastUser].text || '').trim();
-      const body = replies.map((x) => (replies.length > 1 ? `**${nameOf(x.who)}:**\n` : '') + String(x.text).trim()).join('\n\n');
-      const MAX = 12000;
-      const text = (question ? `Asked: ${question.slice(0, 400)}\n\n` : '') + (body.length > MAX ? body.slice(0, MAX) + '\n\n[...trimmed; open the side chat for the rest]' : body);
-      const report = { id: newId(), who: 'report', t: Date.now(), text, from: side.id, fromTitle: side.title || 'Side chat' };
-      parent.messages.push(report);
-      saveChat(parent);
-      side.reportedAt = Date.now();
-      saveChat(side, false);
-      return json(res, { ok: true, parentId: parent.id, message: report });
+      if (running.has(side.id)) return json(res, { error: 'The side chat is still answering.' }, 409);
+      const result = reportSideChat(side);
+      return json(res, result.body, result.status);
     }
     if (m && m[2] === '/upload' && req.method === 'POST') {
       if (!loadChat(m[1])) return json(res, { error: 'not found' }, 404);
@@ -1144,6 +1205,7 @@ const server = http.createServer(async (req, res) => {
       try { await runTurn(chat, String(body.text || '').trim(), attachments, send, ac.signal); }
       catch (e) { if (!ac.signal.aborted) send({ type: 'error', text: e.message }); }
       finally { running.delete(chat.id); }
+      if (!ac.signal.aborted) startQueuedSideChats(chat.id, send); else pendingSide.delete(chat.id);
       send({ type: 'done' });
       return res.end();
     }

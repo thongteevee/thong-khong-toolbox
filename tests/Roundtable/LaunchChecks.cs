@@ -24,6 +24,7 @@ namespace Toolbox.Tests
                 Require(!RoundtableLauncher.IsServerUp(launcher.ServerUrl), "Fixture port already in use.");
                 Directory.CreateDirectory(RoundtableLauncher.DataFolder);
                 CheckNodeLookup();
+                CheckMicrophoneUnblock();
                 var marker = Path.Combine(RoundtableLauncher.DataFolder, "preserve-fixture.txt");
                 File.WriteAllText(marker, "Created by this test run; preserve across install and launch.");
                 var timer = Stopwatch.StartNew();
@@ -64,6 +65,31 @@ namespace Toolbox.Tests
                 Require(RoundtableLauncher.FindNode() == executable, "Native launch should use node.exe, including when a shim comes first.");
             }
             finally { Environment.SetEnvironmentVariable("PATH", previousPath); }
+        }
+
+        private static void CheckMicrophoneUnblock()
+        {
+            var profile = Path.Combine(RoundtableLauncher.DataFolder, Guid.NewGuid().ToString("N"));
+            var defaultDir = Directory.CreateDirectory(Path.Combine(profile, "Default")).FullName;
+            var prefs = Path.Combine(defaultDir, "Preferences");
+            var content = "{\"profile\":{\"content_settings\":{\"exceptions\":{\"media_stream_mic\":{"
+                + "\"http://127.0.0.1:" + RoundtableLauncher.Port + ",*\":{\"setting\":2},"
+                + "\"http://localhost:" + RoundtableLauncher.Port + ",*\":{\"setting\":2},"
+                + "\"https://example.com,*\":{\"setting\":2},"
+                + "\"http://127.0.0.1:" + RoundtableLauncher.Port + ",bad\":{\"setting\":{\"nested\":true}}"
+                + "}}}}}";
+            File.WriteAllText(prefs, content);
+            var lockPath = Path.Combine(profile, "lockfile");
+            using (new FileStream(lockPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                Require(!RoundtableLauncher.ClearMicrophoneBlock(profile), "Must not modify Preferences while Edge lockfile is held.");
+            }
+            Require(RoundtableLauncher.ClearMicrophoneBlock(profile), "Should clear blocked loopback mic entries when profile is unlocked.");
+            var updated = File.ReadAllText(prefs);
+            Require(!updated.Contains("\"http://127.0.0.1:" + RoundtableLauncher.Port + ",*\""), "Loopback IPv4 mic block was not removed.");
+            Require(!updated.Contains("\"http://localhost:" + RoundtableLauncher.Port + ",*\""), "Localhost mic block was not removed.");
+            Require(updated.Contains("\"https://example.com,*\""), "Unrelated origin setting must be preserved.");
+            Require(Directory.GetFiles(defaultDir, "Preferences.before-mic-reset-*").Length == 1, "Backup must be created before modifying Preferences.");
         }
 
         private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }

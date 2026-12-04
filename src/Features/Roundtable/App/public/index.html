@@ -461,6 +461,11 @@
           <div class="small">Every AI follows these in every chat. Project instructions are added on top.</div>
           <textarea id="appInstr" aria-label="Instructions for every chat" placeholder="e.g. Call me Thong. Keep answers short. Explain math step by step and check my work."></textarea>
           <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="appInstrSave">Save instructions</button><span class="small" id="appInstrMsg" role="status"></span></div>
+          <h3>Side chats</h3>
+          <div class="card">
+            <div class="head"><b>Let AIs open side chats</b><label class="switch"><input type="checkbox" id="appAutoSide"><span></span></label></div>
+            <div class="small">An AI can hand a self-contained sub-question to a side chat. It runs in the background with the same AIs and reports its answer back into the main chat. You can always split one off yourself from any message.</div>
+          </div>
           <h3>Memory</h3>
           <div class="card">
             <div class="head"><b>Learn from chats automatically</b><label class="switch"><input type="checkbox" id="appAutoMem"><span></span></label></div>
@@ -887,9 +892,38 @@ async function openChat(id) {
   $('#title').textContent = (currentProject ? currentProject.name + ' / ' : '') + (chat?.title || 'New chat');
   if (!chat || !chat.messages.length) renderEmpty();
   else { renderSideBanner(); chat.messages.forEach((m) => renderMsg(m)); }
+  if (chat && (chat.running || chat.sideRunning)) watchChat(chat.id);
   restoreDraft();
   renderHeader(); refreshList(); scrollDown(true);
   if (isMobile()) $('#side').classList.add('hidden'); else $('#input').focus();
+}
+// A chat can change without this page sending anything: an AI's side chat answers in the background, then its
+// report lands in the main chat. Poll such a chat and append new messages until nothing is running for it.
+const watched = new Set();
+let watchTimer = 0;
+function watchChat(id) {
+  if (!id) return;
+  watched.add(id);
+  if (!watchTimer) watchTimer = setInterval(pollWatched, 3000);
+}
+async function pollWatched() {
+  if (!chat || !watched.has(chat.id) || controller || document.visibilityState !== 'visible') {
+    if (!watched.size) { clearInterval(watchTimer); watchTimer = 0; }
+    return;
+  }
+  const id = chat.id;
+  let fresh;
+  try { fresh = await api('/api/chats/' + id); } catch { return; }
+  if (chat?.id !== id || controller) return;
+  const known = new Set(chat.messages.map((m) => m.id));
+  const added = fresh.messages.filter((m) => !known.has(m.id));
+  const wasRunning = chat.running;
+  Object.assign(chat, { running: fresh.running, sideRunning: fresh.sideRunning, reportedAt: fresh.reportedAt, title: fresh.title });
+  for (const m of added) { chat.messages.push(m); renderMsg(m); }
+  const report = $('#reportBack');
+  if (report && wasRunning !== fresh.running) { report.disabled = !!fresh.running; report.textContent = fresh.running ? 'Answering…' : fresh.reportedAt ? 'Report back again' : 'Report back'; }
+  if (added.length) refreshList();
+  if (!fresh.running && !fresh.sideRunning) watched.delete(id);
 }
 async function ensureChat() {
   if (chat) return chat;
@@ -967,7 +1001,7 @@ function renderSideBanner() {
   const parent = chats.find((c) => c.id === chat.parentId);
   const bar = document.createElement('div'); bar.className = 'side-banner'; bar.setAttribute('role', 'note');
   const lbl = document.createElement('span'); lbl.className = 'lbl';
-  lbl.append('Side chat of ');
+  lbl.append(chat.openedBy ? `Opened by ${P(chat.openedBy)?.name || chat.openedBy} from ` : 'Side chat of ');
   const b = document.createElement('b'); b.textContent = parent?.title || 'a chat that was deleted'; lbl.append(b);
   const gap = document.createElement('span'); gap.className = 'sp';
   bar.append(lbl, gap);
@@ -975,7 +1009,8 @@ function renderSideBanner() {
     const back = document.createElement('button'); back.type = 'button'; back.className = 'btn'; back.textContent = 'Open main chat';
     back.onclick = () => openChat(parent.id);
     const report = document.createElement('button'); report.type = 'button'; report.className = 'btn primary'; report.id = 'reportBack';
-    report.textContent = chat.reportedAt ? 'Report back again' : 'Report back';
+    report.textContent = chat.running ? 'Answering…' : chat.reportedAt ? 'Report back again' : 'Report back';
+    report.disabled = !!chat.running;
     report.title = 'Post this side chat\'s latest answers into the main chat';
     report.onclick = async () => {
       if (controller) return note('Wait for the replies to finish, then report back.');
@@ -1025,7 +1060,8 @@ function renderMsg(m) {
     const p = P(m.who);
     row.className = 'row ai' + (m.error ? ' err' : '');
     const model = (m.model && m.model !== 'default' ? `<span class="tag">${escapeHtml(m.model)}</span>` : '') +
-      (m.reviewOf ? '<span class="tag">Cross-check</span>' : '');
+      (m.reviewOf ? '<span class="tag">Cross-check</span>' : '') +
+      (m.sideChat ? `<span class="tag" title="Opened a side chat">↪ ${escapeHtml(m.sideChat)}</span>` : '');
     const secs = m.ms ? `<span class="tag">${(m.ms / 1000).toFixed(1)}s</span>` : '';
     row.append(avatar(m.who));
     const b = document.createElement('div'); b.className = 'bubble';
@@ -1125,6 +1161,13 @@ async function send(text, attachments = []) {
         }
         else if (ev.type === 'error') note('⚠️ ' + ev.text);
         else if (ev.type === 'note') note(ev.text);
+        else if (ev.type === 'side') {
+          const who = P(ev.by)?.name || ev.by;
+          const n = note(`↪ ${who} opened a side chat: "${ev.title}". The AIs are working on it there; the answer will be reported back here.`);
+          const open = document.createElement('button'); open.type = 'button'; open.className = 'linkish'; open.textContent = 'Open it';
+          open.onclick = () => openChat(ev.chatId); n.append(' ', open);
+          watchChat(chat.id); refreshList();
+        }
         else if (ev.type === 'memory') { note('🧠 Remembered ' + ev.facts.length + ' useful detail(s)'); refreshMemory(); }
         else if (ev.type === 'session') onSession(ev);
       }
@@ -1458,6 +1501,7 @@ async function renderAppSettings() {
     const app = await api('/api/app-settings');
     if (document.activeElement !== $('#appInstr')) $('#appInstr').value = app.instructions || '';
     $('#appAutoMem').checked = app.autoMemory !== false;
+    $('#appAutoSide').checked = app.autoSideChats !== false;
   } catch { $('#appInstrMsg').textContent = 'Settings could not be loaded.'; }
 }
 function showAppPane(name) {
@@ -1475,6 +1519,7 @@ $('#appInstrSave').onclick = async () => {
   catch (e) { $('#appInstrMsg').textContent = 'Not saved: ' + e.message; }
   setTimeout(() => ($('#appInstrMsg').textContent = ''), 2000);
 };
+$('#appAutoSide').onchange = (e) => api('/api/app-settings', { method: 'PUT', body: { autoSideChats: e.target.checked } }).catch(() => { e.target.checked = !e.target.checked; });
 $('#appAutoMem').onchange = (e) => api('/api/app-settings', { method: 'PUT', body: { autoMemory: e.target.checked } }).catch(() => { e.target.checked = !e.target.checked; });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === ',' && !e.altKey) { e.preventDefault(); if (activeDrawer?.id === 'appSettings') hideDrawer(); else openAppSettings(); }

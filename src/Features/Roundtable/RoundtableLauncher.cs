@@ -315,21 +315,25 @@ namespace Toolbox.Roundtable
                 var root = json.DeserializeObject(File.ReadAllText(preferences, Encoding.UTF8)) as Dictionary<string, object>;
                 var entries = Child(Child(Child(Child(root, "profile"), "content_settings"), "exceptions"), "media_stream_mic");
                 if (entries == null) return false;
-                var prefix = Url.TrimEnd('/') + ",";
+                var prefixes = new[] { Url.TrimEnd('/') + ",", "http://localhost:" + Port + "," };
                 var changed = false;
                 foreach (var key in new List<string>(entries.Keys))
                 {
                     var entry = entries[key] as Dictionary<string, object>;
                     object setting;
-                    if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && entry != null
-                        && entry.TryGetValue("setting", out setting) && Convert.ToInt32(setting) == 2)
+                    int value;
+                    if (Array.Exists(prefixes, p => key.StartsWith(p, StringComparison.OrdinalIgnoreCase)) && entry != null
+                        && entry.TryGetValue("setting", out setting) && setting != null
+                        && int.TryParse(Convert.ToString(setting, System.Globalization.CultureInfo.InvariantCulture), out value) && value == 2)
                     {
                         entries.Remove(key);
                         changed = true;
                     }
                 }
                 if (!changed) return false;
-                File.Copy(preferences, preferences + ".before-mic-reset-" + DateTime.Now.ToString("yyyyMMddHHmmss"), false);
+                var backup = preferences + ".before-mic-reset-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
+                if (File.Exists(backup)) backup += "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+                File.Copy(preferences, backup, false);
                 File.WriteAllText(preferences, json.Serialize(root), new UTF8Encoding(false));
                 return true;
             }

@@ -1,5 +1,11 @@
 const fs = require('fs');
 const number = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+const epochSeconds = (value) => {
+  const n = number(value);
+  if (n !== null) return n > 1e12 ? n / 1000 : n;
+  if (typeof value === 'string') { const parsed = Date.parse(value) / 1000; return Number.isFinite(parsed) && parsed >= 0 ? parsed : null; }
+  return null;
+};
 function usageFromEvent(id, event) {
   let usage;
   if (id === 'claude' && event.type === 'result') usage = event.usage;
@@ -19,13 +25,14 @@ function codexWindows(result) {
     const name = minutes === 300 ? 'Current session' : minutes === 10080 ? 'This week'
       : (bucket.limitName || (id === 'codex' ? '' : id) || (kind === 'primary' ? 'Short window' : 'Long window'))
         + (minutes ? ' (' + (minutes % 1440 === 0 ? minutes / 1440 + ' days' : minutes % 60 === 0 ? minutes / 60 + ' hours' : minutes + ' min') + ')' : '');
-    return [{ label: name.trim(), usedPercent: Math.min(100, window.usedPercent), resetsAt: number(window.resetsAt) }];
+    return [{ label: name.trim(), usedPercent: Math.min(100, window.usedPercent), resetsAt: epochSeconds(window.resetsAt) }];
   }));
 }
 // Credits left on a ChatGPT/Codex plan, plus any free limit resets the account was granted.
 function codexCredits(result) {
-  const limits = result.rateLimits || Object.values(result.rateLimitsByLimitId || {})[0] || {};
-  const credits = limits.credits, parts = [];
+  const credits = result.rateLimits?.credits || result.rateLimitsByLimitId?.codex?.credits
+    || Object.values(result.rateLimitsByLimitId || {}).find((b) => b?.credits)?.credits;
+  const parts = [];
   if (credits?.unlimited) parts.push('Unlimited credits');
   else if (credits && credits.balance != null && Number.isFinite(Number(credits.balance)))
     parts.push(Math.floor(Number(credits.balance)).toLocaleString('en-US') + ' credits left');
@@ -38,16 +45,17 @@ function codexCredits(result) {
 function claudeQuota(info) {
   if (!info || typeof info !== 'object') return null;
   const pct = (value) => number(value) === null ? null : Math.max(0, Math.min(100, value * 100));
-  const reset = (w) => number(w.resetsAt ?? w.resets_at);
+  const reset = (w) => epochSeconds(w.resetsAt ?? w.resets_at);
   const named = { five_hour: 'Current session', seven_day: 'This week' };
+  const labelFor = (key) => named[key] || String(key).replace(/^seven_day_/, 'This week, ').replace(/_/g, ' ');
   const windows = [];
   for (const [key, w] of Object.entries(info.unifiedWindows || info.unified_windows || {})) {
     if (!w || pct(w.utilization) === null) continue;
-    windows.push({ label: named[key] || key.replace(/^seven_day_/, 'This week, ').replace(/_/g, ' '), usedPercent: pct(w.utilization), resetsAt: reset(w) });
+    windows.push({ label: labelFor(key), usedPercent: pct(w.utilization), resetsAt: reset(w) });
   }
   if (!windows.length && pct(info.utilization) !== null) {
     const type = info.rateLimitType || info.rate_limit_type;
-    windows.push({ label: named[type] || type || 'Reported window', usedPercent: pct(info.utilization), resetsAt: reset(info) });
+    windows.push({ label: type ? labelFor(type) : 'Reported window', usedPercent: pct(info.utilization), resetsAt: reset(info) });
   }
   if (!windows.length) return null;
   const order = (w) => w.label === 'Current session' ? 0 : w.label === 'This week' ? 1 : 2;
@@ -66,10 +74,9 @@ function geminiWindows(result) {
     const used = number(item.usedPercent ?? item.used_percent ?? item.used_percentage);
     const usedPercent = used ?? (remainingPercent !== null ? 100 - remainingPercent : fraction !== null && fraction <= 1 ? 100 * (1 - fraction) : null);
     if (usedPercent !== null) {
-      const reset = item.resetsAt ?? item.resetTime ?? item.reset_time ?? item.reset_at;
-      const time = typeof reset === 'number' ? reset > 1e12 ? reset / 1000 : reset : typeof reset === 'string' ? Date.parse(reset) / 1000 : null;
+      const time = epochSeconds(item.resetsAt ?? item.resetTime ?? item.reset_time ?? item.reset_at);
       found.push({ label: String(item.displayName || item.modelName || item.model || item.name || label).slice(0, 70),
-        usedPercent: Math.max(0, Math.min(100, usedPercent)), resetsAt: Number.isFinite(time) ? time : null });
+        usedPercent: Math.max(0, Math.min(100, usedPercent)), resetsAt: time });
       return;
     }
     for (const [key, value] of Object.entries(item)) if (value && typeof value === 'object') walk(value, /^\d+$/.test(key) ? label : key, depth + 1);
