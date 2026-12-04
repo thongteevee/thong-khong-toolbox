@@ -782,6 +782,22 @@ const calls = new Map();
 
 // ---------- Access code (only when reached from another device) ----------
 const isLocalReq = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
+// A web page in your browser also connects from this PC. Two checks keep other sites out:
+// the Host must be this server's own loopback name (a hostile domain re-pointed at 127.0.0.1
+// keeps its own name), and browser requests must come from a Roundtable page, not another origin.
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const hostNameOf = (value) => { try { return new URL('http://' + value).hostname; } catch { return null; } };
+const fromThisPc = (req) => isLocalReq(req) && LOOPBACK_HOSTS.includes(hostNameOf(req.headers.host || ''));
+const requestAllowed = (req, p) => {
+  const host = hostNameOf(req.headers.host || '');
+  if (!host || (IS_LOCAL_ONLY && !LOOPBACK_HOSTS.includes(host))) return false;
+  if (p.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const origin = req.headers.origin;
+  if (origin !== undefined && req.method !== 'GET' && req.method !== 'HEAD') {
+    try { if (new URL(origin).host !== req.headers.host) return false; } catch { return false; }
+  }
+  return true;
+};
 const hasToken = (req) => {
   if (!ACCESS_CODE) return true;
   const m = String(req.headers.cookie || '').match(/(?:^|;\s*)rt=([a-f0-9]{64})/);
@@ -798,6 +814,7 @@ button{background:#7c8cff;border:none;color:#fff;font-weight:600}p{margin:0;colo
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+  if (!requestAllowed(req, p)) return json(res, { error: 'Open Roundtable from its own window.' }, 403);
   if (p === '/api/login' && req.method === 'POST') {
     const b = await readBody(req).catch(() => ({}));
     const ok = ACCESS_CODE && crypto.createHash('sha256').update('roundtable:' + String(b.code || '')).digest('hex') === TOKEN;
@@ -806,7 +823,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, { ok: true });
   }
   if (p === '/api/shutdown' && req.method === 'POST') { // used by the Toolbox launcher's Stop button; this PC only
-    if (!isLocalReq(req)) return json(res, { error: 'forbidden' }, 403);
+    if (!fromThisPc(req)) return json(res, { error: 'forbidden' }, 403);
     backgroundQueue.length = 0; clearTimeout(backgroundTimer);
     for (const job of memoryJobs) job.abort();
     for (const ac of running.values()) ac.abort(); // kills running AI CLIs
@@ -816,7 +833,7 @@ const server = http.createServer(async (req, res) => {
     server.close(); setTimeout(() => process.exit(0), 300);
     return;
   }
-  if (!isLocalReq(req) && !hasToken(req)) {
+  if (!fromThisPc(req) && !hasToken(req)) {
     if (p.startsWith('/api/')) return json(res, { error: 'login required' }, 401);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(LOGIN_PAGE);

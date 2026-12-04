@@ -65,6 +65,9 @@ module.exports = {
     efforts: ['default', 'low', 'medium', 'high'],
     args: ({ model, effort }) => [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
+      // agy has no read-only flag: plan mode makes no edits, the sandbox restricts its terminal,
+      // and slash commands in a prompt are not expanded into skills.
+      '--mode', 'plan', '--sandbox', '--disable-slash-commands',
       ...opt('--model', model), ...opt('--effort', effort),
     ],
     formatInput: (prompt) => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',

@@ -143,6 +143,9 @@ namespace Toolbox.Roundtable
             foreach (var folder in extra)
             {
                 if (string.IsNullOrWhiteSpace(folder)) continue;
+                // A relative PATH entry would resolve against the current folder, such as Downloads.
+                try { if (!Path.IsPathRooted(folder.Trim().Trim('"'))) continue; }
+                catch (ArgumentException) { continue; }
                 foreach (var extension in new[] { ".exe", ".cmd", ".bat", "" })
                 {
                     try

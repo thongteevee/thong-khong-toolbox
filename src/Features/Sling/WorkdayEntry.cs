@@ -80,7 +80,11 @@ namespace Toolbox
                 }
             }
             token.ThrowIfCancellationRequested();
-            var info = new ProcessStartInfo("node.exe", "\"" + script + "\"")
+            // Use Node's full path. A bare "node.exe" is looked up in Toolbox's own folder first, so a
+            // node.exe saved next to the portable app (for example in Downloads) would receive the login.
+            var node = Roundtable.RoundtableLauncher.FindNode();
+            if (node == null) throw new InvalidOperationException("Install Node.js to use Workday in Edge.");
+            var info = new ProcessStartInfo(node, "\"" + script + "\"")
             {
                 WorkingDirectory = bundle, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
