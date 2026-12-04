@@ -27,6 +27,7 @@ namespace Toolbox.WinOpt
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("WinOpt.xaml")) root = (Grid)XamlReader.Load(stream);
             Content = root; Background = root.Background;
             Get<ListBox>("Folders").ItemsSource = folders;
+            Get<ListBox>("Folders").SelectionChanged += delegate { UpdateControls(); };
             Get<Button>("AddFolder").Click += delegate { ChooseFolder(); };
             Get<Button>("UnselectFolder").Click += delegate
             {
@@ -81,7 +82,10 @@ namespace Toolbox.WinOpt
                 try
                 {
                     var path = PathPolicy.Canonical(picker.SelectedPath);
-                    if (!folders.Contains(path, StringComparer.OrdinalIgnoreCase)) folders.Add(path);
+                    var existing = folders.FirstOrDefault(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
+                    if (existing != null) { Get<ListBox>("Folders").SelectedItem = existing; return; }
+                    folders.Add(path);
+                    Get<ListBox>("Folders").SelectedItem = path;
                     ClearResults();
                 }
                 catch (Exception e) { Status("Folder could not be selected: " + e.GetBaseException().Message); }
@@ -92,13 +96,16 @@ namespace Toolbox.WinOpt
             Get<ListBox>("Groups").ItemsSource = null; Get<DataGrid>("Matches").ItemsSource = null;
             Get<TextBox>("SelectedPath").Text = "";
             Get<TextBlock>("GroupDescription").Text = "Choose a matching group to review its files.";
-            Get<TextBlock>("Summary").Text = "Choose folders, then find duplicate contents. No file is selected for removal.";
+            Get<TextBlock>("Summary").Text = folders.Count == 0 ? "Choose a folder to get started." :
+                Get<CheckBox>("Subfolders").IsChecked == true ? "Ready to scan the selected folders and their subfolders." : "Ready to scan the top level of each selected folder.";
+            Status("Ready.");
             Get<TextBlock>("Outcome").Text = "No duplicate scan yet.";
             UpdateControls();
         }
         private void UpdateControls()
         {
             Get<FrameworkElement>("Scope").IsEnabled = !busy;
+            Get<Button>("UnselectFolder").IsEnabled = !busy && Get<ListBox>("Folders").SelectedItem != null;
             Get<Button>("Scan").IsEnabled = !busy && folders.Count > 0;
             Get<Button>("RefreshDrives").IsEnabled = !busy;
             Get<Button>("Cancel").IsEnabled = busy;
@@ -124,17 +131,21 @@ namespace Toolbox.WinOpt
             {
                 var exclusions = Get<TextBox>("Exclusions").Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 var options = new DuplicateOptions(folders, exclusions, Get<CheckBox>("Subfolders").IsChecked == true);
+                Get<TextBlock>("Summary").Text = options.Recursive ? "Scanning selected folders and subfolders…" : "Scanning the top level of selected folders…";
                 var progress = new Progress<DuplicateProgress>(p => Status(p.Phase + " · " + p.Entries.ToString("N0") + " entries · " + p.Hashed.ToString("N0") + " files hashed"));
                 var result = await Task.Run(() => new DuplicateScanner().Scan(options, token, progress));
                 Get<ListBox>("Groups").ItemsSource = result.Groups;
                 if (result.Groups.Count > 0) Get<ListBox>("Groups").SelectedIndex = 0;
-                var partial = result.Cancelled ? "Cancelled · partial results. " : result.Limited ? "Entry limit reached · partial results. " : "Scan complete. ";
-                var summary = partial + result.Groups.Count.ToString("N0") + " duplicate-content groups · " + result.Groups.Sum(g => g.Count).ToString("N0") + " matching files. No files changed.";
+                var partial = result.Cancelled ? "Scan cancelled. Results are partial." : result.Limited ? "Entry limit reached. Results are partial." :
+                    result.Entries == 0 && result.Reasons.Count > 0 ? "No entries inspected. See Scan details." :
+                    result.Reasons.Count > 0 ? "Finished with skips. See Scan details." : "Scan complete.";
+                var coverage = string.Format("{0:N0} entries inspected · {1}", result.Entries, options.Recursive ? "Subfolders included" : "Top level only");
+                var summary = string.Format("{0:N0} matching files in {1:N0} groups. {2}.", result.Groups.Sum(g => g.Count), result.Groups.Count, coverage);
                 Get<TextBlock>("Summary").Text = summary;
-                Get<TextBlock>("Outcome").Text = summary + Environment.NewLine + result.Entries.ToString("N0") + " entries inspected; " + result.Hashed.ToString("N0") + " files hashed." +
+                Get<TextBlock>("Outcome").Text = partial + Environment.NewLine + summary + Environment.NewLine + result.Hashed.ToString("N0") + " files hashed." +
                     Environment.NewLine + "Skipped: " + (result.Reasons.Count == 0 ? "none" : string.Join(" · ", result.Reasons.OrderBy(p => p.Key).Select(p => p.Key + ": " + p.Value))) +
                     Environment.NewLine + "Content equality was verified while scanning. Files can change afterward. Matching content is not permission to remove a file.";
-                Status(summary);
+                Status(partial);
             });
         }
     }

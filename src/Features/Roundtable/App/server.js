@@ -468,18 +468,39 @@ function listProjects() {
 // ---------- Chat storage (one JSON file per chat) ----------
 const chatFile = (id) => path.join(DATA_DIR, `${id.replace(/[^a-z0-9]/gi, '')}.json`);
 const loadChat = (id) => { try { return JSON.parse(fs.readFileSync(chatFile(id), 'utf8')); } catch { return null; } };
-const saveChat = (c) => {
+const saveChat = (c, touch = true) => {
   const current = loadChat(c.id);
   if (current && (current.titleVersion || 0) > (c.titleVersion || 0)) {
     c.title = current.title; c.titleVersion = current.titleVersion; c.titleManual = current.titleManual;
     c.settings.autoTopic = current.settings.autoTopic;
   }
-  c.updated = Date.now(); fs.writeFileSync(chatFile(c.id), JSON.stringify(c, null, 1));
+  if (touch || !c.updated) c.updated = Date.now();
+  fs.writeFileSync(chatFile(c.id), JSON.stringify(c, null, 1));
 };
 function listChats() {
   return fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json'))
-    .map((f) => { try { const c = JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); return { id: c.id, title: c.title, updated: c.updated, projectId: c.projectId || null }; } catch { return null; } })
-    .filter(Boolean).sort((a, b) => b.updated - a.updated);
+    .map((f) => { try { const c = JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); return { id: c.id, title: c.title, updated: c.updated, projectId: c.projectId || null, pinned: !!c.pinned }; } catch { return null; } })
+    .filter(Boolean).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
+}
+// Full-text search over every chat's messages, newest chats first. One hit per message, capped.
+function searchMessages(query, limit = 40) {
+  const words = String(query || '').toLocaleLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+  if (!words.length || words.join('').length < 2) return [];
+  const hits = [];
+  const chats = fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json'))
+    .map((f) => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); } catch { return null; } })
+    .filter((c) => c && Array.isArray(c.messages)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  for (const c of chats) {
+    for (const m of c.messages) {
+      const text = String(m.text || ''), lower = text.toLocaleLowerCase();
+      if (m.error || !words.every((w) => lower.includes(w))) continue;
+      const at = lower.indexOf(words[0]), start = at > 50 ? text.lastIndexOf(' ', at - 40) + 1 : 0;
+      const snippet = (start ? '…' : '') + text.slice(start, at + 110).replace(/\s+/g, ' ').trim() + (at + 110 < text.length ? '…' : '');
+      hits.push({ chatId: c.id, title: c.title || 'New chat', projectId: c.projectId || null, messageId: m.id, who: m.who, snippet, t: m.t || c.updated });
+      if (hits.length >= limit) return hits;
+    }
+  }
+  return hits;
 }
 function mergeSettings(base, patch = {}) {
   const s = { ...base, ...patch };
@@ -796,7 +817,9 @@ function requestOrigin(req) {
   let url;
   try { url = new URL('http://' + authority); } catch { return null; }
   const local = LOOPBACK_HOSTS.includes(url.hostname);
-  if (PUBLIC_ORIGIN && (PUBLIC_ORIGIN === 'https://' + authority || (local && forwarded(req)))) return PUBLIC_ORIGIN;
+  let httpsOrigin = null;
+  try { httpsOrigin = new URL('https://' + authority).origin; } catch {}
+  if (PUBLIC_ORIGIN && (httpsOrigin === PUBLIC_ORIGIN || (local && forwarded(req)))) return PUBLIC_ORIGIN;
   if (IS_LOCAL_ONLY && (!local || forwarded(req))) return null;
   return url.origin;
 }
@@ -848,7 +871,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(LOGIN_PAGE);
   }
-  const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend)?$/i);
+  const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend|\/branch)?$/i);
   try {
     if (p.startsWith('/api/calls/') && req.method === 'POST') {
       if (!req.headers.origin ||
@@ -907,6 +930,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/models/') && req.method === 'GET') return json(res, await listModels(p.split('/').pop()));
     if (p === '/api/health' && req.method === 'GET') return json(res, await health());
     if (p === '/api/chats' && req.method === 'GET') return json(res, listChats());
+    if (p === '/api/search' && req.method === 'GET') return json(res, searchMessages(new URL(req.url, 'http://x').searchParams.get('q')));
     if (p === '/api/projects' && req.method === 'GET') return json(res, listProjects());
     if (p === '/api/projects' && req.method === 'POST') {
       const b = await readBody(req);
@@ -981,12 +1005,45 @@ const server = http.createServer(async (req, res) => {
           chat.titleVersion = (chat.titleVersion || 0) + 1; chat.settings.autoTopic = false;
         }
         if ('projectId' in body) { if (body.projectId && loadProject(body.projectId)) chat.projectId = body.projectId; else delete chat.projectId; }
+        if (typeof body.pinned === 'boolean') chat.pinned = body.pinned;
         if (body.settings) chat.settings = mergeSettings(chat.settings, body.settings);
         if (body.settings?.autoTopic === true) chat.titleManual = false;
-        saveChat(chat);
+        const pinOnly = typeof body.pinned === 'boolean' && Object.keys(body).length === 1;
+        saveChat(chat, !pinOnly);
         return json(res, chat);
       }
       if (req.method === 'DELETE') { fs.rmSync(chatFile(chat.id), { force: true }); fs.rmSync(chatUploads(chat.id), { recursive: true, force: true }); return json(res, { ok: true }); }
+    }
+    if (m && m[2] === '/branch' && req.method === 'POST') {
+      const chat = loadChat(m[1]);
+      if (!chat) return json(res, { error: 'not found' }, 404);
+      const b = await readBody(req);
+      const idx = b.messageId ? chat.messages.findIndex((msg) => msg.id === b.messageId) : chat.messages.length - 1;
+      if (idx < 0) return json(res, { error: 'message not found' }, 404);
+      const branchId = newId();
+      const srcDir = chatUploads(chat.id), dstDir = chatUploads(branchId);
+      const messages = chat.messages.slice(0, idx + 1).map((msg) => {
+        const copy = { ...msg };
+        if (Array.isArray(msg.attachments) && msg.attachments.length) {
+          fs.mkdirSync(dstDir, { recursive: true });
+          copy.attachments = msg.attachments.map((att) => {
+            const file = path.basename(String(att.file || ''));
+            if (file && fs.existsSync(path.join(srcDir, file))) {
+              try { fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file)); } catch {}
+            }
+            return { ...att, url: `/api/files/${branchId}/${encodeURIComponent(file)}` };
+          });
+        }
+        return copy;
+      });
+      const baseTitle = (chat.title || 'New chat').replace(/\s*\(branch\)$/i, '').slice(0, 70);
+      const branched = {
+        id: branchId, title: `${baseTitle} (branch)`.slice(0, 80), created: Date.now(), messages,
+        settings: mergeSettings(DEFAULT_SETTINGS(), chat.settings),
+        ...(chat.projectId && loadProject(chat.projectId) ? { projectId: chat.projectId } : {}),
+      };
+      saveChat(branched);
+      return json(res, branched);
     }
     if (m && m[2] === '/upload' && req.method === 'POST') {
       if (!loadChat(m[1])) return json(res, { error: 'not found' }, 404);
@@ -1044,8 +1101,11 @@ const server = http.createServer(async (req, res) => {
     return json(res, { error: e.message }, 500);
   }
   // static files
-  const file = path.join(__dirname, 'public', p === '/' ? 'index.html' : path.normalize(p));
-  if (!file.startsWith(path.join(__dirname, 'public')) || !fs.existsSync(file)) { res.statusCode = 404; return res.end('not found'); }
+  const publicDir = path.join(__dirname, 'public');
+  const file = path.join(publicDir, p === '/' ? 'index.html' : path.normalize(p));
+  let isFile = false;
+  try { isFile = file.startsWith(publicDir + path.sep) && fs.statSync(file).isFile(); } catch {}
+  if (!isFile) { res.statusCode = 404; return res.end('not found'); }
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
   res.setHeader('Content-Type', (types[path.extname(file)] || 'text/plain') + '; charset=utf-8');
   fs.createReadStream(file).pipe(res);

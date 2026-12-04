@@ -44,10 +44,10 @@ namespace Toolbox.WinOpt
                         if (options.Excluded(directory)) { Count(reasons, "Excluded path"); continue; }
                         try
                         {
-                            if (Unavailable(File.GetAttributes(directory))) { Count(reasons, "Link, system file or cloud placeholder"); continue; }
+                            if (DirectoryUnavailable(directory, File.GetAttributes(directory))) { Count(reasons, "Link, system file or cloud placeholder"); continue; }
                             using (NativeFiles.PinDirectory(directory))
                             {
-                                if (Unavailable(File.GetAttributes(directory))) { Count(reasons, "Link, system file or cloud placeholder"); continue; }
+                                if (DirectoryUnavailable(directory, File.GetAttributes(directory))) { Count(reasons, "Link, system file or cloud placeholder"); continue; }
                                 foreach (var path in Directory.EnumerateFileSystemEntries(directory))
                                 {
                                     token.ThrowIfCancellationRequested();
@@ -133,6 +133,13 @@ namespace Toolbox.WinOpt
         private static string Failure(Exception e) { return e is ChangedFileException ? "Changed during scan" : PathPolicy.Failure(e); }
         private static bool Unavailable(FileAttributes attributes)
         { return (attributes & SkippedAttributes) != 0 || ((uint)attributes & (0x40000u | 0x400000u)) != 0; }
+        internal static bool DirectoryUnavailable(string path, FileAttributes attributes)
+        {
+            // Windows can mark an entire local volume as System. Preserve every other skip rule.
+            if (string.Equals(path, Path.GetPathRoot(path), StringComparison.OrdinalIgnoreCase))
+                attributes &= ~FileAttributes.System;
+            return Unavailable(attributes);
+        }
         private static void Validate(DuplicateFile expected, Microsoft.Win32.SafeHandles.SafeFileHandle handle)
         {
             NativeFiles.RequireFinalPath(handle, expected.Path);

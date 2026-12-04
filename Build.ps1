@@ -8,6 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = $PSScriptRoot
 $sourceRoot = Join-Path $project 'src'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -61,7 +62,7 @@ if ($RoundtableDirectory) {
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $roundtableStage -Recurse }
     }
     $roundtableBundle = Join-Path $metadata 'Roundtable.App.zip'
-    Compress-Archive -Path (Join-Path $roundtableStage '*') -DestinationPath $roundtableBundle
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($roundtableStage, $roundtableBundle, [System.IO.Compression.CompressionLevel]::Optimal, $false)
     $resources += "/resource:$roundtableBundle,Roundtable.App.zip"
     Write-Host "Bundled AI Roundtable from $roundtable"
 } else {
@@ -73,7 +74,7 @@ if ($PlaywrightCoreDirectory) {
         throw 'Pass the installed playwright-core package directory.'
     }
     $workdayBundle = Join-Path $metadata 'Workday.Playwright.zip'
-    Compress-Archive -LiteralPath $playwright.FullName -DestinationPath $workdayBundle
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($playwright.FullName, $workdayBundle, [System.IO.Compression.CompressionLevel]::Optimal, $true)
     $workdayEntry = Join-Path $sourceRoot 'Features\Sling\workday-entry.cjs'
     $resources += "/resource:$workdayBundle,Workday.Playwright.zip", "/resource:$workdayEntry,Workday.Entry.cjs"
 }

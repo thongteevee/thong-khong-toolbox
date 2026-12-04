@@ -101,6 +101,15 @@ internal static class DuplicateTests
         { var f = new Fixture(); f.Add("a", "a"); f.Add("b", "bb"); Assert(f.Scan().Hashed == 0, "Unique lengths should not be hashed."); });
         Test("recursive scan and flat scan honor scope", () =>
         { var f = new Fixture(); f.Add("a", "same"); f.Add("nested\\b", "same"); Assert(f.Scan().Groups.Count == 1 && f.Scan(false).Groups.Count == 0, "Subfolder option."); });
+        Test("system-marked volume roots permit traversal with other protections intact", () =>
+        {
+            const string root = @"M:\";
+            var flags = FileAttributes.System | FileAttributes.Hidden | FileAttributes.Directory;
+            Assert(!DuplicateScanner.DirectoryUnavailable(root, flags), "Volume root should be eligible.");
+            Assert(DuplicateScanner.DirectoryUnavailable(root + "protected", flags), "System child should be skipped.");
+            foreach (var extra in new[] { FileAttributes.ReparsePoint, FileAttributes.Offline, (FileAttributes)0x40000, (FileAttributes)0x400000 })
+                Assert(DuplicateScanner.DirectoryUnavailable(root, flags | extra), "Link and placeholder protections apply at the root.");
+        });
         Test("overlapping selected roots do not invent extra copies", () =>
         {
             var f = new Fixture(); f.Add("a", "same"); f.Add("nested\\b", "same");

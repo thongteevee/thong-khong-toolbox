@@ -15,7 +15,12 @@ function openLiveCall({ offer, context, send, end, launch = spawn }) {
     if (threadId && child.stdin.writable) write({ id: 5, method: 'thread/realtime/stop', params: { threadId } });
     child.stdin.end();
     lines.close();
-    const reap = setTimeout(() => child.kill(), 1500);
+    const reap = setTimeout(() => {
+      if (process.platform === 'win32' && child.pid) {
+        try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch {}
+      }
+      try { child.kill(); } catch {}
+    }, 1500);
     reap.unref();
     child.once('close', () => clearTimeout(reap));
     end(error);

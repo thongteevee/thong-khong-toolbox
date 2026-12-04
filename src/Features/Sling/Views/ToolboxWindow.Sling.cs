@@ -179,7 +179,6 @@ namespace Toolbox
             if (busy || visibleMonday == monday) return;
             visibleMonday = monday;
             loadedMonday = null;
-            loadedMonday = null;
             weekReport = settings.Demo ? ShiftRunner.Sample(monday) : null;
             UpdateWeek();
             await RefreshWeek();

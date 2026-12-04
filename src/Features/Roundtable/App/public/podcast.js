@@ -41,6 +41,7 @@ function createPodcast({ status, ensureChat, voiceFor, participants, host, onFlo
     if (c.history.at(-1) !== line) c.history.push(line);
     if (c.history.length > 30) c.history.shift();
   }
+  const labelOf = who => who === 'claude' ? 'Claude' : who === 'gemini' ? 'Gemini' : who === 'gpt' ? 'GPT' : who;
   function say(c, who, text, signal) {
     return new Promise((resolve, reject) => {
       const u = new SpeechSynthesisUtterance(text);
@@ -51,8 +52,9 @@ function createPodcast({ status, ensureChat, voiceFor, participants, host, onFlo
       signal.addEventListener('abort', abort, { once: true });
       u.onend = () => finish(true);
       u.onerror = () => { signal.removeEventListener('abort', abort); if (signal.aborted) resolve(false); else reject(new Error('Guest voice playback failed. Check your output device and Voice settings.')); };
-      status(who + ' is speaking · You can interrupt', true);
-      speechSynthesis.speak(u);
+      status(labelOf(who) + ' is speaking · You can interrupt', true);
+      try { speechSynthesis.speak(u); }
+      catch { signal.removeEventListener('abort', abort); reject(new Error('Guest voice playback is unavailable.')); }
     });
   }
   async function takeTurns(c, order) {
@@ -73,7 +75,7 @@ function createPodcast({ status, ensureChat, voiceFor, participants, host, onFlo
           if (!finished) return;
           continue;
         }
-        status(who + ' is thinking · You can interrupt', true);
+        status(labelOf(who) + ' is thinking · You can interrupt', true);
         const res = await fetch('/api/calls/guest', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ callId: c.id, who, context: c.history.join('\n').slice(-8000) }), signal: guest.signal });
         const data = await res.json();
@@ -124,6 +126,9 @@ function createPodcast({ status, ensureChat, voiceFor, participants, host, onFlo
       case 'response.done':
         c.responseId = null;
         if (e.response?.status === 'failed') stop(e.response.status_details?.error?.message || 'GPT audio failed.');
+        else if (!c.playingId || (e.response?.status && e.response.status !== 'completed')) {
+          c.expectedId = null; c.gptDone?.(e.response?.status === 'completed');
+        }
         break;
       case 'output_audio_buffer.stopped':
         if (e.response_id === c.expectedId) { c.playingId = null; c.gptDone?.(true); }
@@ -186,6 +191,7 @@ function createPodcast({ status, ensureChat, voiceFor, participants, host, onFlo
         buffer += value;
         const lines = buffer.split('\n'); buffer = lines.pop();
         for (const line of lines) {
+          if (!line.trim()) continue;
           const msg = JSON.parse(line);
           if (msg.type === 'error') throw new Error(msg.text);
           if (msg.type === 'call') { c.id = msg.id; c.guests = msg.guests; }

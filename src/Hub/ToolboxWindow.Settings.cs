@@ -222,7 +222,7 @@ namespace Toolbox
             Get<TextBlock>("HomeGoogleStatus").Text = googleLabel;
             Get<TextBlock>("GoogleStatus").Text = googleConnected ? googleLabel + " · Read-only access" : googleLabel;
             Get<TextBlock>("CalendarRuleStatus").Text = googleConnected
-                ? settings.Calendars.Length + " calendars selected. Load calendars to change the selection."
+                ? settings.Calendars.Length + (settings.Calendars.Length == 1 ? " calendar" : " calendars") + " selected. Load calendars to change the selection."
                 : "Connect Google Calendar in Toolbox Settings to select calendars.";
             Get<Button>("LoadCalendars").IsEnabled = googleConnected;
             Get<Button>("DisconnectGoogle").IsEnabled = googleConnected;

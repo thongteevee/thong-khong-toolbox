@@ -84,7 +84,8 @@ namespace Toolbox
         {
             var version = Get<Button>("InstallUpdate").Tag as Version;
             if (version == null) return;
-            if (busy || workdayCancellation != null || winOptView != null && winOptView.IsWorking)
+            if (busy || workdayCancellation != null || winOptView != null && winOptView.IsWorking ||
+                roundtableView != null && roundtableView.IsWorking)
             {
                 UpdateMessage("Finish the current task, then choose Update now to update Toolbox.");
                 return;

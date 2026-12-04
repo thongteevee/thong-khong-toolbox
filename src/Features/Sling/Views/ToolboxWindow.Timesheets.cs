@@ -135,7 +135,7 @@ namespace Toolbox
                     Get<Button>("EarlierTimesheets").IsEnabled = true;
                     Get<Button>("LaterTimesheets").IsEnabled = timesheetMonday < CurrentTimesheetMonday();
                     Get<Button>("CurrentTimesheets").IsEnabled = timesheetMonday != CurrentTimesheetMonday();
-                    Get<Button>("RefreshTimesheetsButton").IsEnabled = true;
+                    Get<Button>("RefreshTimesheetsButton").IsEnabled = !settings.Demo && slingConnected;
                     Get<Button>("CancelWorkday").Visibility = Visibility.Collapsed;
                     UpdateWorkdayButton();
                 }

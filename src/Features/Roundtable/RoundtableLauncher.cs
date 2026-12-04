@@ -223,7 +223,7 @@ namespace Toolbox.Roundtable
                 log("Installed to " + folder);
             }
             var node = FindNode();
-            if (node == null) throw new InvalidOperationException("Node.js was not found. Install it from nodejs.org, then press Launch again.");
+            if (node == null) throw new InvalidOperationException("Node.js was not found. Install it from nodejs.org, then choose Start again.");
             var info = new ProcessStartInfo(node, "server.js")
             {
                 WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,

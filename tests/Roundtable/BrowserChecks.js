@@ -31,7 +31,7 @@ let server, browser;
   await browser.request.patch(url + '/api/chats/' + projectChat.id, { data: { title: 'Fourier homework' } });
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.keyboard.press('Control+k');
-  const search = page.getByRole('searchbox', { name: 'Search chat titles' });
+  const search = page.getByRole('searchbox', { name: 'Search chats and messages' });
   assert(await search.evaluate(node => node === document.activeElement));
   await search.fill('unmatched fixture'); await page.waitForSelector('.history-empty');
   await search.press('Escape'); assert.equal(await search.inputValue(), '');
@@ -86,6 +86,36 @@ let server, browser;
   await page.unroute('**/api/usage');
   await page.waitForFunction(() => !document.querySelector('#usagePanel [role=status]').textContent, { }, { timeout: 12000 });
   assert(await summary.evaluate(node => node === document.activeElement), 'Polling interrupted keyboard focus.');
+  assert(await page.locator('#muteCall').isHidden(), 'Mute mic button should remain hidden outside calls');
+  fs.writeFileSync(path.join(data, 'chats', 'branchtest1.json'), JSON.stringify({
+    id: 'branchtest1', title: 'Branch test', updated: Date.now() + 1000,
+    messages: [
+      { id: 'u1', who: 'user', text: 'Fixture message', t: Date.now() },
+      { id: 'a1', who: 'claude', text: 'Compare a < b & c for lt check', t: Date.now() + 1 },
+    ],
+    settings: { mode: 'auto', participants: { claude: { enabled: true }, gpt: { enabled: true }, gemini: { enabled: true } } },
+  }));
+  await page.locator('#newChat').click();
+  await page.locator('.chat-item .chat-title', { hasText: 'Branch test' }).click();
+  await page.waitForSelector('.row.user');
+  await page.locator('#input').fill('Draft kept across chats');
+  await page.locator('#newChat').click();
+  assert.equal(await page.locator('#input').inputValue(), '', 'New chat should start with an empty composer');
+  await page.locator('.chat-item .chat-title', { hasText: 'Branch test' }).click();
+  await page.waitForFunction(() => document.querySelector('#input').value === 'Draft kept across chats');
+  await page.locator('#input').fill('');
+  await page.locator('#input').press('ArrowUp');
+  assert.equal(await page.locator('#input').inputValue(), 'Fixture message', 'ArrowUp on empty composer should recall last user message');
+  await page.locator('#input').fill('');
+  await page.locator('.chat-item', { hasText: 'Branch test' }).locator('[data-a="pin"]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#chatList .group-label')].some(el => el.textContent === 'Pinned'));
+  await page.locator('.row.user .br').first().click({ force: true });
+  await page.waitForFunction(() => document.querySelector('#title').textContent.includes('(branch)'));
+  await search.fill('lt');
+  await page.waitForSelector('#messageHits .hit');
+  const hitText = await page.locator('#messageHits .hit .hit-s').first().textContent();
+  assert(hitText.includes('a < b & c') && !hitText.includes('&lt;'), 'Search highlight corrupted HTML entities: ' + hitText);
+  await search.press('Escape');
   await page.screenshot({ path: path.join(root, 'clean-chat.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload({ waitUntil: 'networkidle' });

@@ -96,6 +96,9 @@
     </TabItem>
     <TabItem Header="Duplicate files">
       <Grid Margin="2,12,2,0">
+        <Grid.Resources>
+          <BooleanToVisibilityConverter x:Key="ShowWhenTrue"/>
+        </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="130"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel x:Name="Scope">
           <WrapPanel><Button x:Name="AddFolder" Content="Choose folder…"/><Button x:Name="UnselectFolder" Content="Unselect folder"/><CheckBox x:Name="Subfolders" Content="Include subfolders" IsChecked="True" VerticalAlignment="Center" Margin="4,0,0,8"/></WrapPanel>
@@ -106,10 +109,10 @@
           </StackPanel></Expander>
         </StackPanel>
         <StackPanel Grid.Row="1" Margin="0,0,0,8">
-          <Button x:Name="Scan" Content="Find duplicate contents" Style="{StaticResource Primary}" HorizontalAlignment="Left" IsEnabled="False"/>
-          <TextBlock x:Name="Summary" Text="Choose folders, then find duplicate contents. No file is selected for removal." FontWeight="SemiBold"/>
+          <Button x:Name="Scan" Content="Find duplicate files" Style="{StaticResource Primary}" HorizontalAlignment="Left" IsEnabled="False"/>
+          <TextBlock x:Name="Summary" Text="Choose a folder to get started." FontWeight="SemiBold" TextWrapping="Wrap"/>
         </StackPanel>
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="2" Visibility="{Binding HasItems, ElementName=Groups, Converter={StaticResource ShowWhenTrue}}">
           <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <ListBox x:Name="Groups" Margin="0,0,8,0" AutomationProperties.Name="Matching content groups">
             <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="5,8"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
@@ -122,7 +125,7 @@
             </DataGrid.Columns>
           </DataGrid>
         </Grid>
-        <StackPanel Grid.Row="3" Margin="0,8,0,0">
+        <StackPanel Grid.Row="3" Margin="0,8,0,0" Visibility="{Binding HasItems, ElementName=Groups, Converter={StaticResource ShowWhenTrue}}">
           <TextBlock x:Name="GroupDescription" Text="Choose a matching group to review its files." Style="{StaticResource WinOptMuted}"/>
           <TextBox x:Name="SelectedPath" IsReadOnly="True" TextWrapping="Wrap" MinHeight="30" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Selected file full path"/>
           <TextBlock Text="Matching content does not mean a file is unwanted. This tool has no delete or cleanup action." Style="{StaticResource WinOptMuted}" FontSize="12" Margin="0,4,0,0"/>

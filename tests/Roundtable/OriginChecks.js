@@ -57,7 +57,7 @@ let server;
   assert.equal(login.status, 200);
   const cookie = login.headers['set-cookie'][0].split(';')[0];
   assert(login.headers['set-cookie'][0].includes('; Secure'));
-  for (const headers of [proxy, { Origin: publicOrigin, 'X-Forwarded-For': '192.0.2.1' }]) {
+  for (const headers of [proxy, { Host: 'ROUNDTABLE.EXAMPLE:443', Origin: publicOrigin }, { Origin: publicOrigin, 'X-Forwarded-For': '192.0.2.1' }]) {
     assert.equal((await send(port, { headers: { ...headers, Cookie: cookie } })).status, 200);
     assert.equal((await send(port, { method: 'POST', p: '/api/chats', headers: { ...headers, Cookie: cookie }, body: '{}' })).status, 200);
     const voice = await send(port, { method: 'POST', p: '/api/calls/guest',
