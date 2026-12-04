@@ -1,7 +1,7 @@
 const { spawn } = require('child_process');
-const { codexWindows, geminiWindows } = require('./usage-metrics');
+const { codexWindows, codexCredits, geminiWindows } = require('./usage-metrics');
 function readQuota(id, launch = spawn) {
-  if (id === 'claude') return Promise.resolve({ windows: [], status: 'Quota not exposed by this CLI; check Claude Usage.' });
+  if (id === 'claude') return Promise.resolve({ windows: [], status: 'Claude reports its limits while answering. They appear after its next reply.' });
   return new Promise((resolve) => {
     let done = false, output = '', buffer = '';
     const command = id === 'gpt' ? 'codex' : 'agy';
@@ -28,7 +28,8 @@ function readQuota(id, launch = spawn) {
         }
         if (message.id === 2) {
           const windows = message.result ? codexWindows(message.result) : [];
-          finish({ windows, status: windows.length ? 'Reported by Codex' : 'No subscription quota returned; check CLI sign-in.' });
+          finish({ windows, credits: message.result ? codexCredits(message.result) : null,
+            status: windows.length ? 'Reported by Codex' : 'No subscription quota returned; check CLI sign-in.' });
         }
       }
     });

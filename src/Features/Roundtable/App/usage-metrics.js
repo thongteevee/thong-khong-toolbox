@@ -15,9 +15,47 @@ function codexWindows(result) {
   return Object.entries(buckets).flatMap(([id, bucket]) => ['primary', 'secondary'].flatMap((kind) => {
     const window = bucket[kind];
     if (!window || number(window.usedPercent) === null) return [];
-    return [{ label: (bucket.limitName || id) + ' ' + (window.windowDurationMins ? window.windowDurationMins + ' min' : kind),
-      usedPercent: Math.min(100, window.usedPercent), resetsAt: number(window.resetsAt) }];
+    const minutes = number(window.windowDurationMins);
+    const name = minutes === 300 ? 'Current session' : minutes === 10080 ? 'This week'
+      : (bucket.limitName || (id === 'codex' ? '' : id) || (kind === 'primary' ? 'Short window' : 'Long window'))
+        + (minutes ? ' (' + (minutes % 1440 === 0 ? minutes / 1440 + ' days' : minutes % 60 === 0 ? minutes / 60 + ' hours' : minutes + ' min') + ')' : '');
+    return [{ label: name.trim(), usedPercent: Math.min(100, window.usedPercent), resetsAt: number(window.resetsAt) }];
   }));
+}
+// Credits left on a ChatGPT/Codex plan, plus any free limit resets the account was granted.
+function codexCredits(result) {
+  const limits = result.rateLimits || Object.values(result.rateLimitsByLimitId || {})[0] || {};
+  const credits = limits.credits, parts = [];
+  if (credits?.unlimited) parts.push('Unlimited credits');
+  else if (credits && credits.balance != null && Number.isFinite(Number(credits.balance)))
+    parts.push(Math.floor(Number(credits.balance)).toLocaleString('en-US') + ' credits left');
+  const resets = (result.rateLimitResetCredits?.credits || []).filter((c) => c.status === 'available').length;
+  if (resets) parts.push(resets + ' free limit reset' + (resets === 1 ? '' : 's'));
+  return parts.length ? parts.join(' · ') : null;
+}
+// Claude Code reports limits only inside a reply, as a rate_limit_event. Newer CLIs put the numbers in
+// unifiedWindows (five_hour, seven_day, ...); older ones sent one top-level utilization.
+function claudeQuota(info) {
+  if (!info || typeof info !== 'object') return null;
+  const pct = (value) => number(value) === null ? null : Math.max(0, Math.min(100, value * 100));
+  const reset = (w) => number(w.resetsAt ?? w.resets_at);
+  const named = { five_hour: 'Current session', seven_day: 'This week' };
+  const windows = [];
+  for (const [key, w] of Object.entries(info.unifiedWindows || info.unified_windows || {})) {
+    if (!w || pct(w.utilization) === null) continue;
+    windows.push({ label: named[key] || key.replace(/^seven_day_/, 'This week, ').replace(/_/g, ' '), usedPercent: pct(w.utilization), resetsAt: reset(w) });
+  }
+  if (!windows.length && pct(info.utilization) !== null) {
+    const type = info.rateLimitType || info.rate_limit_type;
+    windows.push({ label: named[type] || type || 'Reported window', usedPercent: pct(info.utilization), resetsAt: reset(info) });
+  }
+  if (!windows.length) return null;
+  const order = (w) => w.label === 'Current session' ? 0 : w.label === 'This week' ? 1 : 2;
+  windows.sort((x, y) => order(x) - order(y));
+  const overage = info.overageStatus || info.overage_status;
+  const credits = !overage ? null : info.isUsingOverage || info.is_using_overage ? 'Using extra usage'
+    : overage === 'allowed' ? 'Extra usage available' : 'Extra usage off';
+  return { windows, credits };
 }
 function geminiWindows(result) {
   const found = [];
@@ -37,7 +75,10 @@ function geminiWindows(result) {
     for (const [key, value] of Object.entries(item)) if (value && typeof value === 'object') walk(value, /^\d+$/.test(key) ? label : key, depth + 1);
   }
   walk(result, 'Model quota', 0);
-  return found.slice(0, 15);
+  const plain = (label) => /five[ -]?hour|5[ -]?hour|session/i.test(label) ? 'Current session' : /week/i.test(label) ? 'This week' : label;
+  const rank = (label) => label === 'Current session' ? 0 : label === 'This week' ? 1 : 2;
+  return found.map((window) => ({ ...window, label: plain(window.label) }))
+    .sort((x, y) => rank(x.label) - rank(y.label)).slice(0, 15);
 }
 function createUsageLedger(file) {
   let events = [];
@@ -63,4 +104,4 @@ function createUsageLedger(file) {
   }
   return { record, totals };
 }
-module.exports = { usageFromEvent, codexWindows, geminiWindows, createUsageLedger };
+module.exports = { usageFromEvent, codexWindows, codexCredits, claudeQuota, geminiWindows, createUsageLedger };

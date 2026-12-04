@@ -9,7 +9,7 @@ const { spawn, execFile } = require('child_process');
 const ADAPTERS = require('./adapters');
 const { createMemoryStore, learnMemory } = require('./automatic-memory');
 const { updateTopic } = require('./automatic-topic');
-const { usageFromEvent, createUsageLedger } = require('./usage-metrics');
+const { usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metrics');
 const { readQuota } = require('./quota-reader');
 const { openLiveCall } = require('./live-call');
 const { readCodexCatalog } = require('./model-catalog');
@@ -62,7 +62,7 @@ const DEFAULT_SETTINGS = () => ({
   participants: Object.fromEntries(IDS.map((id) => [id, { enabled: true, model: 'default', effort: 'default' }])),
 });
 
-const nameOf = (who) => (who === 'user' ? USER_NAME : ADAPTERS[who]?.name || who);
+const nameOf = (who) => (who === 'user' ? USER_NAME : who === 'report' ? 'Side chat report' : ADAPTERS[who]?.name || who);
 const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const newId = () => crypto.randomBytes(6).toString('hex');
@@ -108,11 +108,8 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
           let r; try {
             const event = JSON.parse(line); reportedUsage = usageFromEvent(id, event) || reportedUsage;
             const limit = event.rate_limit_info || event.rateLimitInfo;
-            if (id === 'claude' && event.type === 'rate_limit_event' && typeof limit?.utilization === 'number') {
-              quotaState.claude = { windows: [{ label: limit.rateLimitType || limit.rate_limit_type || 'Reported window',
-                usedPercent: Math.max(0, Math.min(100, limit.utilization * 100)), resetsAt: limit.resetsAt || limit.resets_at || null }],
-                checkedAt: Date.now(), status: 'Reported by Claude CLI' };
-            }
+            const claudeLimits = id === 'claude' && event.type === 'rate_limit_event' ? claudeQuota(limit) : null;
+            if (claudeLimits) saveClaudeQuota({ ...claudeLimits, checkedAt: Date.now(), status: 'Reported by Claude CLI with its last reply' });
             r = a.parseLine(event);
           } catch { continue; }
           if (!r) continue;
@@ -246,11 +243,19 @@ function speakerPrompt(messages, id, { memory, files = [], project, instructions
 const automaticMemory = createMemoryStore(path.join(DATA_ROOT, 'memory-auto.jsonl'));
 const usageLedger = createUsageLedger(path.join(DATA_ROOT, 'usage-roundtable.jsonl'));
 const quotaState = {};
+// Claude only reports limits during a reply, so keep the last reading across restarts.
+const CLAUDE_QUOTA_FILE = path.join(DATA_ROOT, 'quota-claude.json');
+try { const saved = JSON.parse(fs.readFileSync(CLAUDE_QUOTA_FILE, 'utf8')); if (Array.isArray(saved?.windows) && saved.windows.length) quotaState.claude = saved; } catch { }
+function saveClaudeQuota(value) {
+  quotaState.claude = value;
+  try { fs.writeFileSync(CLAUDE_QUOTA_FILE, JSON.stringify(value)); } catch { }
+}
 let quotaRefresh = null, quotaCheckedAt = 0;
 function refreshQuotas() {
   if (quotaRefresh) return quotaRefresh;
   quotaCheckedAt = Date.now();
   quotaRefresh = Promise.all(IDS.map(async (id) => {
+    if (id === 'claude' && quotaState.claude?.windows?.length) return; // updated by replies, not by refresh
     const result = await readQuota(id);
     quotaState[id] = result.windows.length || !quotaState[id]?.windows.length ? result : { ...quotaState[id], stale: true, status: result.status };
   })).finally(() => { quotaRefresh = null; });
@@ -497,7 +502,7 @@ const saveChat = (c, touch = true) => {
 };
 function listChats() {
   return fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json'))
-    .map((f) => { try { const c = JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); return { id: c.id, title: c.title, updated: c.updated, projectId: c.projectId || null, pinned: !!c.pinned }; } catch { return null; } })
+    .map((f) => { try { const c = JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8')); return { id: c.id, title: c.title, updated: c.updated, projectId: c.projectId || null, pinned: !!c.pinned, parentId: c.parentId || null }; } catch { return null; } })
     .filter(Boolean).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
 }
 // Full-text search over every chat's messages, newest chats first. One hit per message, capped.
@@ -889,7 +894,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(LOGIN_PAGE);
   }
-  const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend|\/branch)?$/i);
+  const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend|\/branch|\/report)?$/i);
   try {
     if (p.startsWith('/api/calls/') && req.method === 'POST') {
       if (!req.headers.origin ||
@@ -1056,14 +1061,39 @@ const server = http.createServer(async (req, res) => {
         }
         return copy;
       });
-      const baseTitle = (chat.title || 'New chat').replace(/\s*\(branch\)$/i, '').slice(0, 70);
+      const baseTitle = (chat.title || 'New chat').replace(/\s*\((branch|side chat)\)$/i, '').slice(0, 66);
+      // A side chat (like a Claude Code sub-agent) keeps a link to its main chat and can report its result back.
+      const side = b.side === true;
       const branched = {
-        id: branchId, title: `${baseTitle} (branch)`.slice(0, 80), created: Date.now(), messages,
+        id: branchId, title: `${baseTitle} (${side ? 'side chat' : 'branch'})`.slice(0, 80), created: Date.now(), messages,
         settings: mergeSettings(DEFAULT_SETTINGS(), chat.settings),
         ...(chat.projectId && loadProject(chat.projectId) ? { projectId: chat.projectId } : {}),
+        ...(side ? { parentId: chat.id, splitAt: messages.length } : {}),
       };
       saveChat(branched);
       return json(res, branched);
+    }
+    if (m && m[2] === '/report' && req.method === 'POST') {
+      const side = loadChat(m[1]);
+      if (!side) return json(res, { error: 'not found' }, 404);
+      const parent = side.parentId && loadChat(side.parentId);
+      if (!parent) return json(res, { error: 'The main chat for this side chat no longer exists.' }, 404);
+      if (running.has(parent.id) || sessions.has(parent.id)) return json(res, { error: 'The main chat is busy. Report back when it finishes.' }, 409);
+      // The report is the side chat's latest round: every AI reply after its last message from the user.
+      const own = side.messages.slice(side.splitAt || 0);
+      const lastUser = own.map((x) => x.who).lastIndexOf('user');
+      const replies = own.slice(lastUser + 1).filter((x) => x.who !== 'user' && x.who !== 'system' && x.who !== 'report' && !x.error && String(x.text || '').trim());
+      if (lastUser < 0 || !replies.length) return json(res, { error: 'Nothing to report yet. Ask something in the side chat first.' }, 400);
+      const question = String(own[lastUser].text || '').trim();
+      const body = replies.map((x) => (replies.length > 1 ? `**${nameOf(x.who)}:**\n` : '') + String(x.text).trim()).join('\n\n');
+      const MAX = 12000;
+      const text = (question ? `Asked: ${question.slice(0, 400)}\n\n` : '') + (body.length > MAX ? body.slice(0, MAX) + '\n\n[...trimmed; open the side chat for the rest]' : body);
+      const report = { id: newId(), who: 'report', t: Date.now(), text, from: side.id, fromTitle: side.title || 'Side chat' };
+      parent.messages.push(report);
+      saveChat(parent);
+      side.reportedAt = Date.now();
+      saveChat(side, false);
+      return json(res, { ok: true, parentId: parent.id, message: report });
     }
     if (m && m[2] === '/upload' && req.method === 'POST') {
       if (!loadChat(m[1])) return json(res, { error: 'not found' }, 404);

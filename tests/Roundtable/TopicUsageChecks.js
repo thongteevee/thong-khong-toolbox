@@ -3,7 +3,7 @@ const path = require('node:path'), fs = require('node:fs'), crypto = require('no
 const { EventEmitter } = require('node:events');
 const app = path.resolve(__dirname, '../../src/Features/Roundtable/App');
 const { updateTopic } = require(path.join(app, 'automatic-topic'));
-const { usageFromEvent, codexWindows, geminiWindows, createUsageLedger } = require(path.join(app, 'usage-metrics'));
+const { usageFromEvent, codexWindows, codexCredits, claudeQuota, geminiWindows, createUsageLedger } = require(path.join(app, 'usage-metrics'));
 const { readQuota } = require(path.join(app, 'quota-reader'));
 const { formatQuota } = require(path.join(app, 'public/usage-panel'));
 const { readCodexCatalog } = require(path.join(app, 'model-catalog'));
@@ -38,6 +38,20 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
   assert.equal(geminiWindows({ models: [{ name: 'Gemini', quotaInfo: { remainingFraction: 0.6, resetTime: '2026-12-04T00:00:00Z' } }] })[0].usedPercent, 40);
   assert.deepEqual(geminiWindows({ unfamiliar: 123 }), []);
   assert(formatQuota({ windows: [] }).includes('not checked'));
+  // Claude CLI format since late 2026: numbers under unifiedWindows. The older top-level form still works.
+  const claude = claudeQuota({ status: 'allowed', rateLimitType: 'five_hour', overageStatus: 'rejected', isUsingOverage: false,
+    unifiedWindows: { seven_day: { utilization: 0.27, resetsAt: 1796842800 }, five_hour: { utilization: 0.51, resetsAt: 1796388600 } } });
+  assert.deepEqual(claude.windows.map((w) => [w.label, Math.round(w.usedPercent), w.resetsAt]),
+    [['Current session', 51, 1796388600], ['This week', 27, 1796842800]]);
+  assert.equal(claude.credits, 'Extra usage off');
+  assert.equal(claudeQuota({ utilization: 0.4, rateLimitType: 'five_hour', resetsAt: 5 }).windows[0].label, 'Current session');
+  assert.equal(claudeQuota({ status: 'allowed' }), null);
+  const codexFull = { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300 }, secondary: { usedPercent: 47, windowDurationMins: 10080 },
+    credits: { hasCredits: true, unlimited: false, balance: '2241.05' } }, rateLimitResetCredits: { credits: [{ status: 'available' }, { status: 'used' }] } };
+  assert.deepEqual(codexWindows(codexFull).map((w) => w.label), ['Current session', 'This week']);
+  assert.equal(codexCredits(codexFull), '2,241 credits left · 1 free limit reset');
+  assert.equal(codexCredits({ rateLimits: {} }), null);
+  assert(formatQuota({ windows: claude.windows, credits: 'Extra usage off' }).endsWith('Extra usage off'));
   const fixture = path.resolve(__dirname, '../../dist/TopicUsageTests', crypto.randomUUID()); fs.mkdirSync(fixture, { recursive: true });
   const file = path.join(fixture, 'usage.jsonl');
   const modelFile = path.join(fixture, 'models-cache.json');

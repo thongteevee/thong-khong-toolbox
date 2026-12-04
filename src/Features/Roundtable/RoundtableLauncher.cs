@@ -289,10 +289,62 @@ namespace Toolbox.Roundtable
             var profile = Path.Combine(Root, "window-profile");
             if (edge != null)
             {
+                ClearMicrophoneBlock(profile);
                 var arguments = "--app=" + Url + " --user-data-dir=\"" + profile + "\" --window-size=1280,860 --no-first-run --no-default-browser-check";
                 Process.Start(new ProcessStartInfo(edge, arguments) { UseShellExecute = false });
             }
             else Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+        }
+
+        // The app window has no address bar, so a microphone "Block" saved by Edge can't be undone from the window.
+        // Before opening it, turn a saved block for Roundtable's own address back into "ask", so Talk prompts again.
+        // Only when the window's profile isn't open (Edge would overwrite the file), and with a backup first.
+        internal static bool ClearMicrophoneBlock(string profile)
+        {
+            var preferences = Path.Combine(profile, "Default", "Preferences");
+            try
+            {
+                if (!File.Exists(preferences)) return false;
+                var lockFile = Path.Combine(profile, "lockfile");
+                if (File.Exists(lockFile))
+                {
+                    try { using (new FileStream(lockFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+                    catch (IOException) { return false; } // the window is open
+                }
+                var json = LocalData.Json();
+                var root = json.DeserializeObject(File.ReadAllText(preferences, Encoding.UTF8)) as Dictionary<string, object>;
+                var entries = Child(Child(Child(Child(root, "profile"), "content_settings"), "exceptions"), "media_stream_mic");
+                if (entries == null) return false;
+                var prefix = Url.TrimEnd('/') + ",";
+                var changed = false;
+                foreach (var key in new List<string>(entries.Keys))
+                {
+                    var entry = entries[key] as Dictionary<string, object>;
+                    object setting;
+                    if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && entry != null
+                        && entry.TryGetValue("setting", out setting) && Convert.ToInt32(setting) == 2)
+                    {
+                        entries.Remove(key);
+                        changed = true;
+                    }
+                }
+                if (!changed) return false;
+                File.Copy(preferences, preferences + ".before-mic-reset-" + DateTime.Now.ToString("yyyyMMddHHmmss"), false);
+                File.WriteAllText(preferences, json.Serialize(root), new UTF8Encoding(false));
+                return true;
+            }
+            catch (Exception error)
+            {
+                if (error is IOException || error is UnauthorizedAccessException || error is ArgumentException
+                    || error is InvalidOperationException || error is FormatException || error is InvalidCastException) return false;
+                throw;
+            }
+        }
+
+        private static Dictionary<string, object> Child(Dictionary<string, object> parent, string name)
+        {
+            object value;
+            return parent != null && parent.TryGetValue(name, out value) ? value as Dictionary<string, object> : null;
         }
 
         internal static string FindEdge()

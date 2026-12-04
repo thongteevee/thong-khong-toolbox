@@ -200,7 +200,7 @@ function createPodcast({ status, ensureChat, voiceFor, participants, host, onFlo
       }
       if (current === c) stop('The call ended.');
     } catch (error) {
-      if (current === c) stop(error.name === 'NotAllowedError' ? 'Microphone access was denied. Allow it for Roundtable and press Talk again.' : error.message);
+      if (current === c) stop(error.name === 'NotAllowedError' ? 'Microphone is blocked. Close this window and open Roundtable again from Toolbox, then press Talk and choose Allow. (In a browser, allow it from the icon left of the address.)' : error.message);
     }
   }
   return {

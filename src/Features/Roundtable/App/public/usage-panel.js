@@ -4,7 +4,43 @@
     return quota.windows.map((window) => {
       const reset = typeof window.resetsAt === 'number' ? ' · resets ' + new Date(window.resetsAt * 1000).toLocaleString() : '';
       return window.label + ': ' + Math.round(window.usedPercent) + '% used' + reset;
-    }).join('\n') + (quota.stale ? '\nLast known limits; refresh unavailable.' : '');
+    }).join('\n') + (quota.credits ? '\n' + quota.credits : '') + (quota.stale ? '\nLast known limits; refresh unavailable.' : '');
+  }
+  // "Resets at 7:50 AM" today, "Resets Wednesday 2:00 PM" this week, otherwise a date.
+  function resetText(seconds, now = Date.now()) {
+    if (typeof seconds !== 'number') return '';
+    const when = new Date(seconds * 1000), time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (when.getTime() <= now) return 'Has reset since this reading';
+    if (when.toDateString() === new Date(now).toDateString()) return 'Resets at ' + time;
+    const day = when.getTime() - now < 6.5 * 864e5 ? when.toLocaleDateString([], { weekday: 'long' })
+      : when.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return 'Resets ' + day + ' ' + time;
+  }
+  function el(tag, className, text) {
+    const node = document.createElement(tag); if (className) node.className = className;
+    if (text != null) node.textContent = text; return node;
+  }
+  function renderLimits(target, quota) {
+    const now = Date.now();
+    if (!quota?.windows?.length) { target.append(el('div', 'usage-note', quota?.status || 'Limits not checked yet.')); return; }
+    for (const window of quota.windows) {
+      const passed = typeof window.resetsAt === 'number' && window.resetsAt * 1000 <= now;
+      const used = passed ? 0 : Math.max(0, Math.min(100, Math.round(window.usedPercent)));
+      const block = el('div', 'usage-limit');
+      const head = el('div', 'usage-limit-head');
+      head.append(el('span', 'usage-limit-name', window.label), el('span', 'usage-limit-pct', passed ? 'reset' : used + '% used'));
+      const bar = el('div', 'usage-bar'); bar.setAttribute('role', 'meter');
+      bar.setAttribute('aria-label', window.label); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
+      bar.setAttribute('aria-valuenow', String(used));
+      const fill = el('i'); fill.style.width = used + '%'; if (used >= 90) fill.className = 'high'; bar.append(fill);
+      block.append(head, bar);
+      const reset = resetText(window.resetsAt, now); if (reset) block.append(el('div', 'usage-limit-reset', reset));
+      target.append(block);
+    }
+    if (quota.credits) target.append(el('div', 'usage-credits', quota.credits));
+    if (quota.stale) target.append(el('div', 'usage-note', 'Last known limits; refresh unavailable.'));
+    else if (quota.checkedAt && now - quota.checkedAt > 10 * 60000)
+      target.append(el('div', 'usage-note', 'As of ' + new Date(quota.checkedAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })));
   }
   function mount({ api, participants, refreshTopics }) {
     let updating = false;
@@ -35,7 +71,8 @@
           const totals = usage.totals[participant.id] || {};
           const { summary, balance, details } = rowFor(participant);
           const quota = usage.quotas[participant.id];
-          balance.textContent = quota?.windows?.length ? Math.round(quota.windows[0].usedPercent) + '% used' : (totals.calls || 0) + ' calls';
+          const first = quota?.windows?.[0], firstPassed = typeof first?.resetsAt === 'number' && first.resetsAt * 1000 <= Date.now();
+          balance.textContent = first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : (totals.calls || 0) + ' calls';
           summary.title = formatQuota(quota);
           const tokens = totals.input == null && totals.output == null ? 'Tokens not reported'
             : (totals.input == null ? '?' : Number(totals.input).toLocaleString()) + ' in / '
@@ -43,8 +80,9 @@
               + (totals.cached ? ' · ' + Number(totals.cached).toLocaleString() + ' cached' : '')
               + (totals.reportedCalls < totals.calls ? ' (partial)' : '');
           const time = typeof totals.lastDurationMs === 'number' ? ' · last ' + (totals.lastDurationMs / 1000).toFixed(1) + 's' : '';
-          details.textContent = formatQuota(usage.quotas[participant.id]) + '\n'
-            + (totals.calls || 0) + ' calls (' + (totals.helperCalls || 0) + ' helpers) · ' + tokens + time;
+          details.replaceChildren();
+          renderLimits(details, quota);
+          details.append(el('div', 'usage-note', (totals.calls || 0) + ' calls (' + (totals.helperCalls || 0) + ' helpers) · ' + tokens + time));
         }
       } catch {
         if (!controls.size) rows.replaceChildren();
@@ -68,6 +106,6 @@
     const quotaTimer = setInterval(() => { if (document.visibilityState === 'visible') refreshLimits(); }, 60000);
     root.addEventListener('pagehide', () => { clearInterval(timer); clearInterval(quotaTimer); });
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { formatQuota };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { formatQuota, resetText };
   else root.RoundtableUsage = { mount };
 })(typeof window !== 'undefined' ? window : globalThis);
