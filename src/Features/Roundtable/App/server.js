@@ -1232,6 +1232,59 @@ button{background:#7c8cff;border:none;color:#fff;font-weight:600}p{margin:0;colo
 <body><form onsubmit="go(event)"><h1>AI Roundtable</h1><input id="c" type="password" placeholder="Access code" autofocus autocomplete="current-password"><button>Enter</button><p id="e"></p></form>
 <script>async function go(e){e.preventDefault();const r=await fetch('/api/login',{method:'POST',body:JSON.stringify({code:c.value})});if(r.ok)location.reload();else document.getElementById('e').textContent='Wrong code';}</script></body></html>`;
 
+function pickWindowsFolder(initialDir = '') {
+  const cs = `using System;
+using System.Runtime.InteropServices;
+public static class RoundtableFolderPicker {
+    [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")] private class FileOpenDialogRCW {}
+    [ComImport, Guid("42F85136-DB7E-439C-85F1-E4075D135FC8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileOpenDialog {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(uint c, IntPtr r); void SetFileTypeIndex(uint i); void GetFileTypeIndex(out uint i);
+        void Advise(IntPtr p, out uint d); void Unadvise(uint d); void SetOptions(uint fos); void GetOptions(out uint pfos);
+        void SetDefaultFolder(IShellItem psi); void SetFolder(IShellItem psi); void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi); void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string s);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string s); void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string s);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string s); void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string s);
+        void GetResult(out IShellItem ppsi);
+    }
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem {
+        void BindToHandler(IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid bhid, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppv);
+        void GetParent(out IShellItem ppsi); void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem ppv);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    public static string Pick(string initialDir, string title) {
+        var dlg = (IFileOpenDialog)new FileOpenDialogRCW();
+        try {
+            uint opts; dlg.GetOptions(out opts);
+            dlg.SetOptions(opts | 0x20u | 0x40u | 0x800u);
+            if (!string.IsNullOrEmpty(title)) dlg.SetTitle(title);
+            if (!string.IsNullOrEmpty(initialDir) && System.IO.Directory.Exists(initialDir)) {
+                IShellItem start;
+                if (SHCreateItemFromParsingName(initialDir, IntPtr.Zero, typeof(IShellItem).GUID, out start) == 0 && start != null) {
+                    dlg.SetFolder(start);
+                    Marshal.ReleaseComObject(start);
+                }
+            }
+            if (dlg.Show(GetForegroundWindow()) != 0) return "";
+            IShellItem res; dlg.GetResult(out res);
+            if (res == null) return "";
+            try { string selected; res.GetDisplayName(0x80058000u, out selected); return selected ?? ""; }
+            finally { Marshal.ReleaseComObject(res); }
+        } finally { Marshal.ReleaseComObject(dlg); }
+    }
+}`;
+  const b64 = Buffer.from(
+    `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\nAdd-Type -TypeDefinition @'\n${cs}\n'@\n[Console]::Write([RoundtableFolderPicker]::Pick('${String(initialDir || '').replace(/'/g, "''")}', 'Open'))`,
+    'utf16le',
+  ).toString('base64');
+  return new Promise((resolve, reject) => execFile('powershell.exe', ['-OutputFormat', 'Text', '-NoProfile', '-STA', '-EncodedCommand', b64],
+    { windowsHide: true, timeout: 180000 }, (error, stdout) => error ? reject(new Error('Folder chooser unavailable. Enter the path instead.')) : resolve(String(stdout || '').trim())));
+}
+
 let folderPickerOpen = false;
 const server = http.createServer(async (req, res) => {
   let p;
@@ -1317,7 +1370,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/meta' && req.method === 'GET') {
       return json(res, {
         userName: USER_NAME, modes: MODES, defaults: DEFAULT_SETTINGS(),
-        canBrowseFolders: local && IS_WIN, participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
+        canBrowseFolders: local && IS_WIN, participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), canBuild: DEV_BUILDERS.includes(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
       });
     }
     if (p.startsWith('/api/models/') && req.method === 'GET') return json(res, await listModels(p.split('/').pop()));
@@ -1450,16 +1503,9 @@ const server = http.createServer(async (req, res) => {
       if (folderPickerOpen) return json(res, { error: 'The folder chooser is already open.' }, 409);
       folderPickerOpen = true;
       try {
-        const script = [
-          'Add-Type -AssemblyName System.Windows.Forms',
-          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
-          '$picker = New-Object System.Windows.Forms.FolderBrowserDialog',
-          '$picker.Description = "Choose a Roundtable workspace folder"',
-          '$picker.ShowNewFolderButton = $false',
-          'try { if ($picker.ShowDialog() -eq "OK") { [Console]::Write($picker.SelectedPath) } } finally { $picker.Dispose() }',
-        ].join('; ');
-        const folder = await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', script],
-          { windowsHide: true, timeout: 180000 }, (error, stdout) => error ? reject(new Error('Folder chooser unavailable. Enter the path instead.')) : resolve(stdout)));
+        const b = await readBody(req).catch(() => ({}));
+        const rawDir = String(b.initialDir || '').trim().replace(/^"(.*)"$/, '$1');
+        const folder = await pickWindowsFolder(folderOk(rawDir) ? path.resolve(rawDir) : '');
         return json(res, { folder });
       } finally { folderPickerOpen = false; }
     }

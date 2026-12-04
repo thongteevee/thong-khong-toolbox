@@ -686,7 +686,7 @@
         <div><b>3 · Review</b>A different AI reviews each part. You commit to a new branch or discard.</div>
       </div>
       <div class="small">They work in a copy of your repository (a git worktree on a new branch), never in your own folder. Nothing is merged or pushed.</div>
-      <label>Repository folder<div class="ws-row"><input type="text" id="devRepo" placeholder="T:\Code Project\my-app" spellcheck="false"><button type="button" class="btn" id="devRepoBrowse">Browse…</button></div></label>
+      <label>Repository folder<div class="ws-row"><input type="text" id="devRepo" placeholder="T:\Code Project\my-app" spellcheck="false"><button type="button" class="btn" id="devRepoBrowse">Choose folder…</button></div></label>
       <label>Test command (optional, runs in the copy)<input type="text" id="devTest" placeholder="npm test" spellcheck="false"></label>
       <fieldset><legend>AIs on the team</legend><div id="devTeam" style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>
       <div class="grid2">
@@ -770,7 +770,7 @@
       <textarea id="pjInstr" placeholder="Every AI follows this in every chat of the project. E.g. I am studying Signals and Systems (ECE 321). Explain with graphs, check my work step by step, quiz me at the end."></textarea>
     </div>
     <div class="sec"><h4>Linked folder on this PC</h4>
-      <div class="ws-row"><input type="text" id="pjFolder" placeholder="T:\\Code Project\\my-app"><button type="button" class="btn" id="pjFolderBrowse">Browse…</button></div>
+      <div class="ws-row"><input type="text" id="pjFolder" placeholder="T:\\Code Project\\my-app"><button type="button" class="btn" id="pjFolderBrowse">Choose folder…</button></div>
       <div class="small" style="margin-top:6px">AIs can read files in the linked folder directly (read-only by default).</div>
     </div>
     <div class="sec"><h4>Knowledge files</h4>
@@ -795,7 +795,7 @@
       </div>
       <label>Project name<input type="text" id="newProjName" placeholder="e.g. ECE 321 Signals" autocomplete="off"></label>
       <label>Shared instructions (optional)<textarea id="newProjInstr" rows="3" placeholder="Every AI follows this across every chat in this project…"></textarea></label>
-      <label>Linked folder on this PC (optional)<div class="ws-row"><input type="text" id="newProjFolder" placeholder="T:\Code Project\my-app" spellcheck="false"><button type="button" class="btn" id="newProjFolderBrowse">Browse…</button></div></label>
+      <label>Linked folder on this PC (optional)<div class="ws-row"><input type="text" id="newProjFolder" placeholder="T:\Code Project\my-app" spellcheck="false"><button type="button" class="btn" id="newProjFolderBrowse">Choose folder…</button></div></label>
       <div class="small" id="newProjErr" role="alert"></div>
       <div class="rt-dlg-acts">
         <button type="button" class="btn" id="newProjCancel">Cancel</button>
@@ -814,7 +814,7 @@
   <label for="workspacePath">Workspace folder on this PC</label>
   <div class="ws-row">
     <input id="workspacePath" type="text" placeholder="Full folder path" autocomplete="off" spellcheck="false">
-    <button type="button" class="btn" id="workspaceBrowse">Browse…</button>
+    <button type="button" class="btn" id="workspaceBrowse">Choose folder…</button>
   </div>
   <label class="ws-chk"><input type="checkbox" id="workspaceWrite"> Allow AIs to edit &amp; create files in this folder <span class="small">(Claude, GPT, Gemini)</span></label>
   <p class="small">Roundtable shares the file tree and lets your AIs read files directly. Enable edits only when you want AIs to modify files here, or use Build with AIs for multi-AI branches and review.</p>
@@ -1501,14 +1501,15 @@ async function suggestDevTestCmd(folder) {
 function openDevStart(existing, prefillRepo = '') {
   devEditing = existing || null;
   const d = existing || store.get('devDefaults') || {};
-  const ids = meta.participants.map((p) => p.id);
+  const builders = meta.participants.filter((p) => p.canBuild !== false);
+  const ids = builders.map((p) => p.id);
   const team = (d.builders || ids).filter((id) => ids.includes(id));
   const repoPath = existing ? existing.repo : (prefillRepo || chat?.workspaceFolder || currentProject?.folder || d.repo || '');
   $('#devRepo').value = repoPath; $('#devRepo').disabled = !!existing;
   $('#devRepoBrowse').hidden = !!existing || !meta.canBrowseFolders;
   $('#devTest').value = d.testCmd || '';
-  $('#devTeam').innerHTML = meta.participants.map((p) => `<label class="chk"><input type="checkbox" value="${p.id}" ${team.includes(p.id) ? 'checked' : ''}><span style="color:${p.color}">${escapeHtml(p.name)}</span></label>`).join('');
-  $('#devLead').innerHTML = meta.participants.map((p) => `<option value="${p.id}" ${p.id === (d.lead || team[0]) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+  $('#devTeam').innerHTML = builders.map((p) => `<label class="chk"><input type="checkbox" value="${p.id}" ${team.includes(p.id) ? 'checked' : ''}><span style="color:${p.color}">${escapeHtml(p.name)}</span></label>`).join('');
+  $('#devLead').innerHTML = builders.map((p) => `<option value="${p.id}" ${p.id === (d.lead || team[0]) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
   $('#devPick').value = d.pick === 'claim' ? 'claim' : 'lead';
   $('#devRounds').value = String(d.rounds ?? 1);
   $('#devGo').textContent = existing ? 'Save' : 'Start dev session';
@@ -1931,7 +1932,8 @@ function bindFolderBrowse(button, input, errorEl, onPicked) {
   button.onclick = async () => {
     button.disabled = true;
     try {
-      const { folder } = await api('/api/workspace/pick', { method: 'POST' });
+      const initialDir = input.value.trim().replace(/^"|"$/g, '');
+      const { folder } = await api('/api/workspace/pick', { method: 'POST', body: initialDir ? { initialDir } : {} });
       if (folder) { input.value = folder; onPicked?.(folder); }
     } catch (error) { if (errorEl) errorEl.textContent = error.message; else note(error.message); }
     finally { button.disabled = false; }

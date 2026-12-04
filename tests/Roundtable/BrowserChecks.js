@@ -178,6 +178,18 @@ let server, browser;
     await page.unroute('**/api/tools/*/update');
   }
   await page.locator('#closeAppSettings').click();
+  // Verify Build with AIs shows only build-capable AIs and its Choose folder button triggers /api/workspace/pick.
+  await page.route('**/api/workspace/pick', (route) => route.fulfill({ json: { folder: root } }));
+  await page.locator('#openDev').click();
+  await page.waitForSelector('#devStart.open');
+  if (await page.locator('#devRepoBrowse').isVisible()) {
+    await page.locator('#devRepoBrowse').click();
+    await page.waitForFunction((r) => document.querySelector('#devRepo').value === r, root);
+  }
+  const devTeamIds = await page.evaluate(() => [...document.querySelectorAll('#devTeam input')].map((i) => i.value));
+  assert.deepEqual(devTeamIds, ['claude', 'gpt', 'gemini'], 'Only build-capable CLIs should appear in Dev team');
+  await page.locator('#closeDevStart').click();
+  await page.unroute('**/api/workspace/pick');
   await page.screenshot({ path: path.join(root, 'clean-chat.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload({ waitUntil: 'networkidle' });
