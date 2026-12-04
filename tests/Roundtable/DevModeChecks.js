@@ -45,13 +45,15 @@ let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
       console.log('My picks.\\n\\x60\\x60\\x60json\\n' + JSON.stringify({ claims }) + '\\n\\x60\\x60\\x60');
     } else if (input.includes('VERDICT') && !input.includes('Your task:')) {
       const b = fs.existsSync('b.txt') ? fs.readFileSync('b.txt','utf8') : '';
-      if (input.includes("reviewing GPT's work") && b.trim() === 'B1') console.log('VERDICT: CHANGES\\n1. b.txt: should say B2');
+      // BLANKREVIEW goal: Claude replies with an empty line, GPT puts its verdict on a later line. Neither is approval.
+      if (input.includes('BLANKREVIEW')) console.log(id === 'claude' ? '' : 'Looks fine to me.\\nVERDICT: APPROVE');
+      else if (input.includes("reviewing GPT's work") && b.trim() === 'B1') console.log('VERDICT: CHANGES\\n1. b.txt: should say B2');
       else console.log('VERDICT: APPROVE\\nLooks right.');
     } else if (input.includes('Your task:')) {
       if (mode !== 'write') { console.log('builder should have write access'); return; }
       const fix = input.includes('This is a fix pass');
       const owned = (input.match(/You own these files: (.+?)\\. Edit only/) || [, ''])[1].split(', ').filter(Boolean);
-      for (const f of owned) fs.writeFileSync(f, f === 'a.txt' ? 'A1' : fix ? 'B2' : 'B1');
+      if (!input.includes('NOCHANGE')) for (const f of owned) fs.writeFileSync(f, f === 'a.txt' ? 'A1' : fix ? 'B2' : 'B1');
       console.log((fix ? 'Fixed ' : 'Wrote ') + owned.join(', ') + '.' + (id === 'gpt' ? '\\n@Claude: b.txt is ready for you to import.' : ''));
     } else console.log('Plain reply.');
   }, wait);
@@ -116,6 +118,7 @@ let server;
   assert(log.includes('cwd=' + dev.worktree), 'AIs run inside the worktree');
   assert(/gpt write dev[\s\S]*Messages for you|claude write dev[\s\S]*b\.txt is ready/.test(log) || log.includes('b.txt is ready for you'), 'notes are passed on');
   assert(!done.messages.some((m) => m.dev === 'note' && /Heads up/.test(m.text)), 'no checkout-changed warning');
+  assert(done.messages.find((m) => m.dev === 'summary').text.includes('Every task was approved'), 'summary says every task was approved');
   // Track record: one line per task, summarized per AI and kind.
   assert.deepEqual(done.dev.tasks.map((t) => [t.kind, t.firstVerdict, t.fixRounds]), [['docs', 'approve', 0], ['server', 'changes', 1]]);
   const recordLines = fs.readFileSync(path.join(data, 'dev-record.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -171,8 +174,50 @@ let server;
   assert(claimLog.includes('Your track record from earlier dev runs'), 'bids see the track record');
   assert.equal(fs.readFileSync(path.join(data, 'dev-record.jsonl'), 'utf8').trim().split('\n').length, 4, 'claim run adds to the record');
 
+  // 6b) Blank or malformed reviews never count as approval, and the summary says so.
+  const blankChat = await api('/api/dev', 'POST', { repo, testCmd: 'node check.js', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+  assert.equal((await call('/api/chats/' + blankChat.id + '/dev/run', 'POST', { text: 'BLANKREVIEW change b' })).status, 202);
+  const blank = await settle(blankChat.id);
+  assert.equal(blank.dev.status, 'ready');
+  for (const t of blank.dev.tasks) {
+    assert(['invalid', 'failed'].includes(t.verdict), 'no approval from a blank/late verdict: ' + t.verdict);
+    assert(['review invalid', 'review failed'].includes(t.status), 'task stays unapproved: ' + t.status);
+    assert.notEqual(t.firstVerdict, 'approve');
+  }
+  assert.equal(blank.dev.tasks.find((t) => t.owner === 'claude').verdict, 'invalid', 'a verdict on a later line is invalid');
+  const blankReviews = blank.messages.filter((m) => m.dev === 'review');
+  assert(blankReviews.length >= 2 && blankReviews.every((m) => m.error && m.verdict === undefined), 'invalid reviews are flagged, not labelled approve');
+  assert(!blank.messages.some((m) => m.dev === 'fix'), 'no fix round without actionable review notes');
+  const blankSummary = blank.messages.find((m) => m.dev === 'summary').text;
+  assert(!blankSummary.includes('Every task was approved'), blankSummary);
+  assert(blankSummary.includes('No valid approving review for'), blankSummary);
+  assert(blankSummary.includes('Commit to branch'), 'commit/discard line kept');
+  const blankRecord = fs.readFileSync(path.join(data, 'dev-record.jsonl'), 'utf8').trim().split('\n').slice(4).map((l) => JSON.parse(l));
+  assert.deepEqual(blankRecord.map((r) => [r.firstPass, r.approved]), [[false, false], [false, false]]);
+
+  // 6c) Nothing changed: the summary must not claim approval.
+  const idleChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+  assert.equal((await call('/api/chats/' + idleChat.id + '/dev/run', 'POST', { text: 'NOCHANGE please' })).status, 202);
+  const idle = await settle(idleChat.id);
+  assert.equal(idle.dev.status, 'ready');
+  assert(idle.messages.some((m) => m.dev === 'note' && m.text === 'No files changed.'));
+  assert(!idle.messages.some((m) => m.dev === 'review'), 'nothing to review');
+  const idleSummary = idle.messages.find((m) => m.dev === 'summary').text;
+  assert(idleSummary.includes('No files changed, so nothing was reviewed or approved.'), idleSummary);
+  assert(!idleSummary.includes('Every task was approved'), idleSummary);
+  assert(idle.dev.tasks.every((t) => t.verdict !== 'approve'));
+
   // 7) Unit: claim assignment and tie-breaks.
-  const { assignClaims, parseClaims, summarizeRecord } = require(path.join(fixture, 'dev-mode.js'));
+  const { assignClaims, parseClaims, summarizeRecord, parseVerdict } = require(path.join(fixture, 'dev-mode.js'));
+  // Strict verdicts: only an explicit first nonempty line counts.
+  for (const [raw, want] of [
+    ['VERDICT: APPROVE\nLooks right.', 'approve'], ['VERDICT: CHANGES\n1. fix', 'changes'], ['﻿\r\n  \r\nverdict:approve', 'approve'],
+    ['**VERDICT: APPROVE**', 'approve'], ['# VERDICT: CHANGES', 'changes'], ['> VERDICT: **APPROVE**.', 'approve'], ['`VERDICT: APPROVE`', 'approve'],
+    ['VERDICT: APPROVE\nVERDICT: CHANGES', 'approve'], ['VERDICT: CHANGES\nVERDICT: APPROVE', 'changes'],
+    [null, 'invalid'], [undefined, 'invalid'], ['', 'invalid'], ['  \n\t\n', 'invalid'], ['Looks good.', 'invalid'],
+    ['Looks good.\nVERDICT: APPROVE', 'invalid'], ['Notes first\nVERDICT: CHANGES', 'invalid'], ['VERDICT: MAYBE', 'invalid'],
+    ['VERDICT: APPROVE but fix X', 'invalid'], ['VERDICT: APPROVED', 'invalid'], ['I APPROVE', 'invalid'], ['VERDICT:', 'invalid'],
+  ]) assert.equal(parseVerdict(raw), want, 'parseVerdict(' + JSON.stringify(raw) + ')');
   const tasks = [{ title: 'UI', kind: 'ui', files: [] }, { title: 'API', kind: 'server', files: [] }, { title: 'Docs', kind: 'docs', files: [] }];
   const rows = summarizeRecord([{ ai: 'gpt', kind: 'ui', firstPass: true }, { ai: 'gpt', kind: 'ui', firstPass: true }, { ai: 'claude', kind: 'ui', firstPass: false }]);
   const tie = assignClaims(tasks, { claude: [{ task: 0, confidence: 0.8 }], gpt: [{ task: 0, confidence: 0.8 }] }, ['claude', 'gpt'], rows);

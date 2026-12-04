@@ -3,7 +3,8 @@
 //   1. Plan    - the lead AI reads the code and splits the goal into tasks, one per AI, each claiming its files.
 //   2. Build   - every owner edits its own files at the same time (separate processes, same worktree).
 //   3. Test    - the test command you set runs in the worktree.
-//   4. Review  - each task is reviewed by a different AI (read-only): APPROVE or CHANGES.
+//   4. Review  - each task is reviewed by a different AI (read-only). The first nonempty line must be an explicit
+//                "VERDICT: APPROVE" or "VERDICT: CHANGES"; blank, malformed or failed reviews are never approval.
 //   5. Fix     - owners with requested changes or failing tests fix them; then test and review again (bounded rounds).
 //   6. You     - look at the diff, then commit it to the session's branch or discard it. Nothing is merged or pushed.
 // Safety: AIs only ever work in a separate git worktree on a new branch under Roundtable's data folder, never in your
@@ -137,7 +138,15 @@ function assignClaims(tasks, bids, team, rows = []) {
   return tasks.map((t, i) => ({ ...t, owner: owner[i], claim: why[i] }));
 }
 
-function parseVerdict(raw) { return /VERDICT:\s*CHANGES/i.test(String(raw || '')) ? 'changes' : 'approve'; }
+// The first nonempty line must be exactly "VERDICT: APPROVE" or "VERDICT: CHANGES" (light markdown allowed).
+// Anything else (blank, missing, malformed, or a verdict on a later line) is 'invalid' and never counts as approval.
+const VERDICT_LINE = /^[\s>#*_`]*VERDICT\s*:\s*[*_`]*\s*(APPROVE|CHANGES)\b[*_`.!\s]*$/i;
+function parseVerdict(raw) {
+  if (raw === null || raw === undefined) return 'invalid';
+  const first = String(raw).replace(/^﻿/, '').split(/\r?\n/).find((line) => line.trim());
+  const m = first && first.match(VERDICT_LINE);
+  return m ? m[1].toLowerCase() === 'approve' ? 'approve' : 'changes' : 'invalid';
+}
 
 // "@GPT: please export foo" lines become board notes the other AIs see on their next turn.
 function notesFrom(who, text, names) {
@@ -417,6 +426,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       }));
       if (stopped()) return;
 
+      let anyChange = false;
       for (let round = 0; ; round++) {
         set(chat, { round });
         // claims: flag files nobody owns, so reviewers and you can see them
@@ -425,6 +435,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
         const strays = dev.tasks.some((t) => !t.files.length) ? [] : changed.filter((f) => !owned.has(f));
         if (strays.length) post(chat, 'dev', `Changed files no task claimed: ${strays.map((f) => '`' + f + '`').join(', ')}. Reviewers will check them.`, { dev: 'claims' });
         if (!changed.length) { post(chat, 'dev', 'No files changed.', { dev: 'note' }); break; }
+        anyChange = true;
 
         // 3. test
         let test = null;
@@ -452,11 +463,17 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
               busy: [task.owner], onSwap: (sub) => { reviewer = sub; setTask(chat, task, { reviewer: sub }); } });
             if (stopped()) return;
             const verdict = parseVerdict(reply);
-            setTask(chat, task, { verdict, review: reply, status: verdict === 'approve' ? 'approved' : 'changes asked', firstVerdict: task.firstVerdict || verdict });
-            post(chat, reviewer, reply, { dev: 'review', task: task.title, owner: task.owner, verdict });
+            if (verdict === 'invalid') {
+              setTask(chat, task, { verdict: 'invalid', review: reply, status: 'review invalid', firstVerdict: task.firstVerdict || 'invalid' });
+              post(chat, reviewer, 'Review had no valid VERDICT line on its first line, so it does not count as approval.\n\n' + (String(reply || '').trim() || '(empty reply)'),
+                { dev: 'review', task: task.title, owner: task.owner, error: true });
+            } else {
+              setTask(chat, task, { verdict, review: reply, status: verdict === 'approve' ? 'approved' : 'changes asked', firstVerdict: task.firstVerdict || verdict });
+              post(chat, reviewer, reply, { dev: 'review', task: task.title, owner: task.owner, verdict });
+            }
           } catch (e) {
             if (stopped()) return;
-            setTask(chat, task, { verdict: 'approve', review: '', status: 'built' });
+            setTask(chat, task, { verdict: 'failed', review: '', status: 'review failed', firstVerdict: task.firstVerdict || 'failed' });
             post(chat, reviewer, 'Review failed: ' + e.message, { dev: 'review', task: task.title, error: true });
           }
         }));
@@ -493,9 +510,17 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       // 6. hand over to you
       const stat = (await git(dev.worktree, ['diff', '--cached', '--stat', dev.base])).out.trim();
       const open = dev.tasks.filter((t) => t.verdict === 'changes' || t.status === 'failed');
+      const unreviewed = dev.tasks.filter((t) => !open.includes(t) && t.verdict !== 'approve'); // invalid, failed or no review
+      const allApproved = anyChange && dev.tasks.length > 0 && dev.tasks.every((t) => t.verdict === 'approve' && t.status !== 'failed');
+      const titles = (list) => list.map((t) => t.title).join(', ');
+      const headline = !anyChange ? ['Done. No files changed, so nothing was reviewed or approved.'] : [
+        open.length ? `Done, with open review points on: ${titles(open)}.` : '',
+        unreviewed.length ? `No valid approving review for: ${titles(unreviewed)}.` : '',
+        allApproved ? 'Done. Every task was approved.' : '',
+      ].filter(Boolean);
       const test = dev.lastTest;
       post(chat, 'dev', [
-        open.length ? `Done, with open review points on: ${open.map((t) => t.title).join(', ')}.` : 'Done. Every task was approved.',
+        headline.join('\n'),
         test ? (test.ok ? 'Tests pass.' : 'Tests still fail.') : '',
         stat ? '```\n' + stat.slice(-2500) + '\n```' : '',
         'Look at the changes, then **Commit to branch** or **Discard**. Nothing is merged into your checkout.',
