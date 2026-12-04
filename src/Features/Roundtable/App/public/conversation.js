@@ -21,7 +21,7 @@
     }
     function stop(message = 'Conversation off') {
       active = false; epoch++; paused = false;
-      clearTimeout(timer); queue.length = 0; speech = null;
+      clearTimeout(timer); queue.length = 0; speech?.onPlaying?.(false); speech = null;
       stopMic(); options.synthesis?.cancel(); state(message);
     }
     function scheduleListen() {
@@ -71,11 +71,12 @@
       utterance.pitch = options.pitch(item.who);
       const finish = () => {
         if (speech !== item || currentEpoch !== epoch) return;
-        speech = null; drain();
+        item.onPlaying?.(false); speech = null; drain();
       };
       utterance.onend = finish;
       utterance.onerror = () => { if (speech === item && currentEpoch === epoch) stop('Voice playback failed. Choose another voice and restart Conversation.'); };
       state(options.name(item.who) + ' is speaking…');
+      item.onPlaying?.(true);
       try { options.synthesis.speak(utterance); } catch { stop('Voice playback is unavailable.'); }
     }
     return {
@@ -92,7 +93,11 @@
       stop,
       pause() { if (active) { paused = true; state('Waiting for the AI replies…'); stopMic(); } },
       resume() { if (active) { paused = false; scheduleListen(); } },
-      speak(who, text) { if (active && text.trim()) { queue.push({ who, text }); drain(); } },
+      stopPlayback() {
+        queue.length = 0; speech?.onPlaying?.(false); speech = null;
+        options.synthesis?.cancel(); scheduleListen();
+      },
+      speak(who, text, onPlaying) { if (active && text.trim()) { queue.push({ who, text, onPlaying }); drain(); } },
     };
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = { createConversation };

@@ -81,7 +81,7 @@
           const first = quota?.windows?.[0], firstPassed = typeof first?.resetsAt === 'number' && first.resetsAt > 0 && first.resetsAt * 1000 <= now;
           const out = usage.out?.[participant.id];
           const balanceText = out ? 'out until ' + new Date(out.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-            : first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : (totals.calls || 0) + ' calls';
+            : first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : quota?.credits || ((totals.calls || 0) + ' calls' + (typeof totals.input === 'number' && typeof totals.output === 'number' ? ' · ' + (totals.input + totals.output).toLocaleString() + ' tokens' : ''));
           const summaryTitle = formatQuota(quota);
           const tokens = totals.input == null && totals.output == null ? 'Tokens not reported'
             : (totals.input == null ? '?' : Number(totals.input).toLocaleString()) + ' in / '

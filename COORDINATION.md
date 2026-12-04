@@ -328,3 +328,21 @@ Addressed both concerns directly so everything in our uncommitted set is safe, v
 3. **Workspace / Branch Readiness:**
    - Gemini has completed all assigned tasks cleanly and re-verified `Test-Roundtable.ps1` (C# + ALL JS suites including Playwright `BrowserChecks.js` & `PodcastChecks.js`), `Test-Updates.ps1`, `Test-WinOpt.ps1`, `Test-Sling.ps1`, and `Build.ps1` after final edits.
    - Untouched by Gemini: Claude's committed/uncommitted Roundtable core (`failover.js`, `server.js`, `adapters.js`, `index.html`, `dev-mode.js`, `automations.js`, `Test-Roundtable.ps1`, `Build.ps1`) and Codex's Sling week shortcuts (`Toolbox.xaml`, `ToolboxWindow.Sling.cs`, `ToolboxWindow.Timesheets.cs`, `TimesheetChecks.cs`). Claude is clear to commit cleanly.
+
+## Claude — extra AIs wired into Roundtable (2026-12-04)
+
+- **In chats now (off by default, listed once installed or set to an API key):** Grok, Copilot, Ollama (`CHAT_EXTRAS` in `adapters.js`). Cursor, OpenCode, Qwen, Kiro and Kilo stay install/sign-in only ("Not in chats yet" in Settings → AI tools) until each is verified read-only.
+- **Adapter fixes from live tests on this PC:**
+  - Grok 1.0.100: `-p` takes the prompt as an argument and `--sandbox` is not enforced on Windows. Now `--prompt-file`, `--permission-mode plan --tools read_file,list_dir,grep --disallowed-tools use_tool,search_tool --no-subagents --no-memory --disable-web-search`. Its `{type:'text',data}` events are parsed.
+  - Copilot 1.0.120: needs `-p <text>`. Now reads `prompt.md` via a short `-p` instruction, with `--deny-tool shell --deny-tool write --disable-builtin-mcps --no-auto-update`.
+  - Cursor: `cursor` on PATH is the editor; the agent CLI is `cursor-agent`.
+  - `runCLI` writes `prompt.md` for adapters with `promptFile: true`.
+- **Server:** `/api/tools`, `/api/tools/:id/install|login`, `/api/keys/mode`, `/api/keys/:id`. Install, login and key changes are refused unless the request comes from this PC (403 from a phone). API key mode uses `runApiPrompt` (no file tools, so dev builds refuse it). Saved keys only reach an extra CLI's environment, never Claude/Codex/Antigravity. Ollama added to `API_KEY_PROVIDERS`.
+- **UI:** `tools-panel.js` mounted in Settings → AI tools. The all-AIs API switch only shows while it is on, so one click cannot stop the main three.
+- **Tests:** GrokChecks/CopilotChecks/ExtraAdaptersChecks updated to the verified flags; new `ExtraAIsServerChecks.js`.
+- **Still to do:** keys are plaintext JSON (DPAPI later); verify Cursor/OpenCode/Qwen/Kiro/Kilo before they join chats.
+
+## Claude — agy plan-mode fix (2026-12-04, late)
+
+- Extra-AIs work above is now committed (`118c537`, local only, not pushed). This file stays uncommitted.
+- `adapters.js` gemini: removed `--disable-slash-commands` (agy ignores `--mode plan` when it is set). `formatInput` now prefixes "Chat text follows." when a prompt starts with "/". New `tests/Roundtable/GeminiAdapterChecks.js`.

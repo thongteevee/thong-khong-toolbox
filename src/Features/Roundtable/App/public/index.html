@@ -212,6 +212,7 @@
   .meta .n { font-weight:650; font-size:13px; }
   .meta .tag { font:11px/1.6 var(--mono); color:var(--muted); border:1px solid var(--line); border-radius:7px; padding:0 6px; white-space:nowrap; }
   .meta .time .tag, .meta .time { color:var(--dim); }
+  .meta .copy[aria-pressed="true"] { opacity:1; color:var(--accent); }
   .meta .copy { opacity:0; width:28px; height:28px; transition:opacity .12s; } .meta .spk { margin-left:auto; }
   .meta .copy svg { width:15px; height:15px; }
   .row:hover .copy, .row:focus-within .copy { opacity:1; }
@@ -305,11 +306,35 @@
   #podcastHost { -webkit-appearance:none; appearance:none; background:transparent url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%238b8f9c%27 stroke-width=%272.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M6 9l6 6 6-6%27/%3E%3C/svg%3E") no-repeat right center / 12px; color:var(--text); border:0; border-radius:999px; outline:none; font:inherit; padding:0 16px 0 0; cursor:pointer; }
   #podcastHost option { background:var(--panel); color:var(--text); }
   .chip:has(#podcastHost):focus-within { border-color:var(--line2); }
-  #mentionChips { display:none; }
+  #composer .box { position:relative; }
+  #mentionMenu { position:absolute; z-index:12; bottom:calc(100% + 6px); inset-inline:0; max-height:min(38vh,340px); overflow:auto; padding:6px; border:1px solid var(--line2); border-radius:12px; background:var(--panel); box-shadow:0 8px 32px #0005; }
+  #mentionMenu button { display:flex; gap:10px; align-items:center; width:100%; text-align:left; padding:7px 10px; border:0; border-radius:6px; background:transparent; color:inherit; }
+  #mentionMenu button[aria-selected="true"], #mentionMenu button:hover { background:var(--line); }
+  #mentionMenu small, .activity-log { color:var(--muted); }
+  #workspaceFolder { max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #workspaceFolder[hidden], #mentionMenu[hidden] { display:none; }
+  #workspaceDialog { width:min(440px,92vw); background:var(--panel); color:var(--text); border:1px solid var(--line2); border-radius:14px; padding:18px 20px; box-shadow:var(--shadow); }
+  #workspaceDialog::backdrop { background:rgba(3,5,8,.58); backdrop-filter:blur(3px); }
+  #workspaceDialog input { width:100%; margin:8px 0; }
+  .rt-modal.rt-prompt-modal { z-index:25; background:rgba(3,5,8,.55); backdrop-filter:blur(3px); pointer-events:auto; }
+  .rt-modal.rt-prompt-modal .rt-box { width:min(460px,100%); }
+  #newProjModal .rt-box { width:min(540px,100%); }
+  .proj-presets { display:flex; gap:6px; flex-wrap:wrap; }
+  .rt-dlg-msg { margin:0; font-size:13.5px; color:var(--muted); line-height:1.5; }
+  .rt-dlg-detail { margin:0; padding:10px 12px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius-sm); font:12px/1.45 var(--mono); color:var(--text); white-space:pre-wrap; word-break:break-word; max-height:160px; overflow:auto; }
+  .rt-body textarea { background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:9px 11px; color:var(--text); font:inherit; font-size:13.5px; line-height:1.5; resize:vertical; width:100%; }
+  .rt-body textarea:focus-visible { outline:none; border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-soft); }
+  .rt-dlg-acts { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+  .btn.primary:hover:not(:disabled) { filter:brightness(1.08); background:var(--accent); }
+  .btn.primary:disabled { opacity:.45; cursor:default; }
+  .activity-log { margin-top:4px; font-size:12px; }
+  .activity-log summary { cursor:pointer; }
+  .activity-log ol { padding-inline-start:20px; }
   #send, #stop { width:34px; height:34px; border-radius:var(--radius-sm); border:none; display:grid; place-items:center; transition:filter .12s, opacity .12s; }
   #send { background:var(--accent); color:var(--accent-ink); } #send:hover:not(:disabled) { filter:brightness(1.1); } #send:disabled { opacity:.3; cursor:default; }
   #stop { background:var(--err); color:#fff; display:none; }
-  body.busy #send { display:none; } body.busy #stop { display:grid; }
+  body.busy #send:disabled { display:none; } body.busy #send:enabled { display:grid; } body.busy #stop { display:grid; }
   #mic.on { color:#fff; background:var(--err); }
   #podcastFloor:not(:empty) { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center; font-size:13px; }
   #talkStatus:not(:empty) { margin:8px 4px 0; font-size:13px; color:var(--text); }
@@ -571,8 +596,9 @@
   <div id="scroll"><div id="log"></div></div>
   <div id="composer">
     <div class="box">
+      <div id="mentionMenu" role="listbox" aria-label="Participants and actions" hidden></div>
       <div class="atts" id="pending"></div>
-      <textarea id="input" rows="1" aria-label="Message the roundtable" placeholder="Message the roundtable…"></textarea>
+      <textarea id="input" rows="1" aria-autocomplete="list" aria-controls="mentionMenu" aria-label="Message the roundtable" placeholder="Message the roundtable…"></textarea>
       <div class="tools">
         <input type="file" id="fileIn" multiple hidden>
         <button class="icon-btn" id="attach" title="Attach images or files (or paste / drag and drop)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg></button>
@@ -580,7 +606,7 @@
         <label class="chip">Host <select id="podcastHost" aria-label="Podcast host"><option value="you">You</option><option value="gpt">GPT</option><option value="claude">Claude</option><option value="gemini">Gemini</option></select></label>
         <button class="chip" id="quickConversation" title="Start a live call. OpenAI receives microphone audio. Guest AIs receive the discussion as text.">Talk</button>
         <button class="chip" id="muteCall" aria-pressed="false" hidden>Mute mic</button>
-        <span id="mentionChips"></span>
+        <button type="button" class="chip" id="workspaceFolder" hidden></button>
         <button class="chip" id="keepTalking" title="Let the AIs keep discussing without a new message">↻ Keep talking</button>
         <div class="spacer"></div>
         <button id="send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
@@ -744,12 +770,45 @@
   </div>
 </aside>
 
+<div id="newProjModal" class="rt-modal" role="dialog" aria-modal="true" aria-label="New project" inert>
+  <div class="rt-box">
+    <header>New project<div class="spacer"></div><button class="icon-btn" id="closeNewProj" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div class="rt-body">
+      <div class="small">Group related chats together with shared instructions, linked folders, and reference files.</div>
+      <div class="proj-presets" id="newProjPresets">
+        <button type="button" class="chip" data-preset="study">Study / Course</button>
+        <button type="button" class="chip" data-preset="code">Coding repo</button>
+        <button type="button" class="chip" data-preset="research">Research &amp; Writing</button>
+      </div>
+      <label>Project name<input type="text" id="newProjName" placeholder="e.g. ECE 321 Signals" autocomplete="off"></label>
+      <label>Shared instructions (optional)<textarea id="newProjInstr" rows="3" placeholder="Every AI follows this across every chat in this project…"></textarea></label>
+      <label>Linked folder on this PC (optional)<input type="text" id="newProjFolder" placeholder="T:\Code Project\my-app" spellcheck="false"></label>
+      <div class="small" id="newProjErr" role="alert"></div>
+      <div class="rt-dlg-acts">
+        <button type="button" class="btn" id="newProjCancel">Cancel</button>
+        <button type="button" class="btn primary" id="newProjGo">Create project</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="/conversation.js"></script>
 <script src="/podcast.js"></script>
 <script src="/usage-panel.js"></script>
 <script src="/automations.js"></script>
 <script src="/model-picker.js"></script>
+<dialog id="workspaceDialog"><form>
+  <label for="workspacePath">Workspace folder on this PC</label>
+  <input id="workspacePath" type="text" placeholder="Full folder path" autocomplete="off" spellcheck="false">
+  <button type="button" class="btn" id="workspaceBrowse">Browse…</button>
+  <p class="small">Roundtable shares the file list with participants. Claude and GPT can read files through their CLIs. Clear the path to unlink this folder.</p>
+  <p id="workspaceError" role="status"></p>
+  <button type="button" class="btn" id="workspaceCancel">Cancel</button>
+  <button type="submit" class="btn">Save folder</button>
+</form></dialog>
 <script src="/layout.js"></script>
+<script src="/ui-dialog.js"></script>
+<script src="/composer-menu.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const log = $('#log');
@@ -914,7 +973,7 @@ function renderHistory() {
       el.append(d);
     }
     const np = document.createElement('div'); np.className = 'chat-item'; np.innerHTML = '<span class="t" style="color:var(--muted)">+ New project</span>';
-    np.onclick = async () => { const name = prompt('Project name (e.g. ECE 321 Signals):'); if (!name?.trim()) return; const pr = await api('/api/projects', { method: 'POST', body: { name: name.trim() } }); await enterProject(pr.id); openProjDrawer(); };
+    np.onclick = () => openNewProjectModal();
     el.append(np);
   }
   if (query && !visible.length) {
@@ -1054,15 +1113,15 @@ $('#pjSave').onclick = async () => {
 $('#pjUpload').onclick = () => $('#pjFileIn').click();
 $('#pjFileIn').onchange = async (e) => {
   for (const file of [...e.target.files]) {
-    if (file.size > 20 * 1024 * 1024) { alert(`${file.name} is over 20 MB`); continue; }
+    if (file.size > 20 * 1024 * 1024) { await rtDialog.alert({ title: 'File too large', message: `${file.name} is over 20 MB.` }); continue; }
     $('#pjMsg').textContent = 'Uploading ' + file.name + '…';
     const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-    await api(`/api/projects/${currentProject.id}/upload`, { method: 'POST', body: { name: file.name, data } }).catch((err) => alert(err.message));
+    await api(`/api/projects/${currentProject.id}/upload`, { method: 'POST', body: { name: file.name, data } }).catch((err) => rtDialog.alert({ title: 'Upload failed', message: err.message }));
   }
   e.target.value = ''; $('#pjMsg').textContent = ''; await reloadProject();
 };
 $('#pjDelete').onclick = async () => {
-  if (!confirm(`Delete project "${currentProject.name}" and its files? Its chats move to All chats.`)) return;
+  if (!await rtDialog.confirm({ title: 'Delete project', message: `Delete "${currentProject.name}" and its files? Its chats move to All chats.`, confirmText: 'Delete', danger: true })) return;
   await api('/api/projects/' + currentProject.id, { method: 'DELETE' });
   $('#closeProj').click(); currentProject = null; store.set('project', null); openChat(null);
 };
@@ -1079,10 +1138,16 @@ function chatItem(c, nested = false, depth = 1) {
   title.textContent = nested ? (!sideTitle || sideTitle === parentTitle ? 'Side chat' : sideTitle) : (project ? project.name + ' / ' : '') + (c.title || 'New chat');
   title.title = title.textContent;
   d.querySelector('.t').replaceWith(title);
-  d.onclick = (e) => {
+  d.onclick = async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'pin') { e.stopPropagation(); api('/api/chats/' + c.id, { method: 'PATCH', body: { pinned: !c.pinned } }).then(() => refreshList()); return; }
-    if (a === 'del') { e.stopPropagation(); if (confirm(`Delete "${c.title}"?`)) api('/api/chats/' + c.id, { method: 'DELETE' }).then(async () => { try { localStorage.removeItem('rt:draft:' + c.id); } catch {} if (chat?.id === c.id) await openChat(null); refreshList(); }); return; }
+    if (a === 'del') {
+      e.stopPropagation();
+      if (await rtDialog.confirm({ title: 'Delete chat', message: `Delete "${c.title || 'New chat'}"?`, confirmText: 'Delete', danger: true })) {
+        api('/api/chats/' + c.id, { method: 'DELETE' }).then(async () => { try { localStorage.removeItem('rt:draft:' + c.id); } catch {} if (chat?.id === c.id) await openChat(null); refreshList(); });
+      }
+      return;
+    }
     if (a === 'rename') { e.stopPropagation(); return rename(d, c); }
     if (project) { currentProject = project; store.set('project', project.id); }
     historySearch.value = '';
@@ -1122,6 +1187,7 @@ function restoreDraft() {
   const i = $('#input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 220) + 'px'; updateSend();
 }
 async function openChat(id) {
+  mentionMenu.close(); stopReadAloud();
   podcast.stop();
   voiceConversation.stop();
   if (controller) controller.abort();
@@ -1221,7 +1287,7 @@ function renderHeader() {
   const modId = s.moderator?.id || 'auto';
   const usesMod = (s.mode === 'best' && s.fastReplies === false) || s.mode === 'panel';
   $('#modeLabel').innerHTML = `<span class="mico">${MODE_ICON[s.mode]}</span><b>${MODE_INFO[s.mode][0]}</b>` +
-    (usesMod ? ` <span class="sub">· mod ${escapeHtml(P(modId)?.name || 'Auto')}</span>` : s.mode !== 'best' ? ` <span class="sub">· ${s.seats || meta.defaults?.seats || meta.participants.length} seats</span>` : '');
+    (usesMod ? ` <span class="sub">· mod ${escapeHtml(P(modId)?.name || 'Auto')}</span>` : s.mode !== 'best' ? ` <span class="sub">· ${Math.min(s.seats || Infinity, meta.participants.filter(p => s.participants[p.id]?.enabled).length)} seats</span>` : '');
   const menu = $('#modeMenu'); menu.innerHTML = '';
   for (const [k, [b, d]] of Object.entries(MODE_INFO)) {
     const it = document.createElement('button'); it.className = 'mi' + (s.mode === k ? ' on' : '');
@@ -1233,13 +1299,19 @@ function renderHeader() {
   foot.innerHTML = 'Moderator <select aria-label="Moderator AI"></select><span style="margin-left:auto;cursor:pointer;text-decoration:underline">More settings</span>';
   fillModeratorSelect(foot.querySelector('select'), modId);
   foot.querySelector('span').onclick = () => { menu.classList.remove('open'); openDrawer(true); };
+  if (s.mode !== 'best') {
+    const label = document.createElement('label'); label.textContent = 'Seats ';
+    const limit = document.createElement('select'); limit.setAttribute('aria-label', 'Seat limit');
+    limit.add(new Option('All enabled', '0'));
+    meta.participants.forEach((p, i) => limit.add(new Option(String(i + 1), String(i + 1))));
+    limit.value = String(Math.min(s.seats || 0, meta.participants.length));
+    limit.onchange = () => patch({ seats: Number(limit.value) });
+    label.append(limit); foot.insertBefore(label, foot.querySelector('span'));
+  }
   menu.append(foot);
-  const chips = $('#mentionChips'); chips.innerHTML = '';
-  meta.participants.filter((p) => s.participants[p.id]?.enabled).forEach((p) => {
-    const c = document.createElement('button'); c.className = 'chip'; c.innerHTML = `<span class="dot" style="background:${p.color}"></span>@${p.name}`;
-    c.onclick = () => { const i = $('#input'); i.value = (i.value ? i.value.trimEnd() + ' ' : '') + '@' + p.name + ' '; i.focus(); autoGrow(); };
-    chips.append(c);
-  });
+  const folder = $('#workspaceFolder');
+  folder.hidden = !chat?.workspaceFolder;
+  if (!folder.hidden) { folder.textContent = chat.workspaceFolder.split(/[\\\\/]/).pop() || chat.workspaceFolder; folder.title = chat.workspaceFolder; }
 }
 async function branchFrom(messageId) {
   if (!chat || controller) return;
@@ -1363,12 +1435,12 @@ async function devAction(act) {
     else if (act === 'setup') return openDevStart(chat.dev);
     else if (act === 'copymerge') { navigator.clipboard?.writeText('git merge ' + chat.dev.branch); return note('Copied'); }
     else if (act === 'commit') {
-      const msg = prompt('Commit message. This commits to ' + chat.dev.branch + ', not to your own branch:', chat.dev.commitMessage || chat.dev.goal || '');
+      const msg = await rtDialog.prompt({ title: 'Commit AI changes', label: 'Commit message for ' + chat.dev.branch + ' (not your own branch)', value: chat.dev.commitMessage || chat.dev.goal || '', confirmText: 'Commit', allowEmpty: true, multiline: true });
       if (msg === null) return;
       const r = await api(base + '/commit', { method: 'POST', body: { message: msg } });
       chat.dev = r.dev; note('Committed ' + r.sha.slice(0, 8) + ' to ' + r.branch);
     } else if (act === 'discard') {
-      if (!confirm('Discard every uncommitted change the AIs made in this session\'s copy? Committed work stays.')) return;
+      if (!await rtDialog.confirm({ title: 'Discard changes', message: 'Discard every uncommitted change the AIs made in this session\'s copy? Committed work stays.', confirmText: 'Discard', danger: true })) return;
       chat.dev = await api(base + '/discard', { method: 'POST' }); note('Discarded the uncommitted changes.');
     }
   } catch (e) { note('⚠️ ' + e.message); }
@@ -1450,13 +1522,23 @@ function renderMsg(m) {
     const b = document.createElement('div'); b.className = 'bubble';
     b.innerHTML = `<div class="meta"><span class="n" style="color:${p?.color}">${escapeHtml(p?.name || m.who)}</span>${model}<span class="time">${secs}</span><button class="icon-btn copy spk" title="Read aloud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button><button class="icon-btn copy rem" title="Save to shared memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5-6.5 4.5 2-7.5L2 9h7z"/></svg></button><button class="icon-btn copy sd" title="Split off to a side chat" aria-label="Split off to a side chat">${sideSvg}</button><button class="icon-btn copy br" title="Branch chat from here" aria-label="Branch chat from here">${branchSvg}</button><button class="icon-btn copy cp" title="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div><div class="md"></div>`;
     b.querySelector('.cp').onclick = () => navigator.clipboard?.writeText(row._text || m.text);
-    b.querySelector('.spk').onclick = () => speak(m.who, row._text || m.text, true);
+    const play = b.querySelector('.spk'); play.setAttribute('aria-label', 'Read aloud');
+    play.onclick = () => playingButton === play ? stopReadAloud() : speak(m.who, row._text || m.text, true, play);
     b.querySelector('.br').onclick = () => branchFrom(m.id);
     b.querySelector('.sd').onclick = () => splitOff(m.id);
     b.querySelector('.rem').onclick = async () => {
-      const t = prompt('Save to shared memory (edit it shorter if you like):', (row._text || m.text).slice(0, 300));
+      const t = await rtDialog.prompt({ title: 'Save to shared memory', label: 'Edit it shorter if you like', value: (row._text || m.text).slice(0, 300), confirmText: 'Save', multiline: true });
       if (t?.trim()) { await api('/api/memory/append', { method: 'POST', body: { text: t } }); note('🧠 Saved to shared memory'); }
     };
+    if (m.activity?.length) {
+      const details = document.createElement('details'); details.className = 'activity-log';
+      const summary = document.createElement('summary'); summary.textContent = 'Activity';
+      const list = document.createElement('ol');
+      for (const step of m.activity) {
+        const line = document.createElement('li'); line.textContent = (step.ms / 1000).toFixed(1) + 's · ' + step.phase; list.append(line);
+      }
+      details.append(summary, list); b.append(details);
+    }
     if (m.error) {
       // A failed reply (rate limit, sign-in, timeout) puts the same question back in the box, addressed to this AI only.
       const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn retry';
@@ -1527,6 +1609,13 @@ async function send(text, attachments = []) {
   document.body.classList.add('busy'); $('#send').disabled = true;
   controller = new AbortController();
   const rows = {}; let statusNote = null;
+  const updateClocks = () => {
+    for (const row of Object.values(rows)) {
+      const time = row.querySelector('.time');
+      if (time && row.isConnected) time.textContent = row._phase + ' · ' + Math.max(0, Math.floor((Date.now() - row._started) / 1000)) + 's';
+    }
+  };
+  const clock = setInterval(updateClocks, 1000);
   try {
     const res = await fetch(`/api/chats/${chat.id}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, attachments }), signal: controller.signal });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
@@ -1546,12 +1635,16 @@ async function send(text, attachments = []) {
           statusNote = null;
         }
         else if (ev.type === 'title' && chat?.id === ev.chatId) { chat.title = ev.title; $('#title').textContent = ev.title; refreshList(); }
-        else if (ev.type === 'start') rows[ev.message.id] = renderMsg(ev.message);
+        else if (ev.type === 'start') {
+          const row = rows[ev.message.id] = renderMsg(ev.message);
+          row._started = Date.now(); row._phase = 'Waiting for reply'; updateClocks();
+        }
+        else if (ev.type === 'activity' && rows[ev.id]) { rows[ev.id]._phase = ev.step.phase; updateClocks(); }
         else if (ev.type === 'delta') { const r = rows[ev.id]; if (r) { setBody(r, (r._text || '') + ev.text, false, true); scrollDown(); } }
         else if (ev.type === 'end') {
-          chat.messages.push(ev.message);
-          const old = rows[ev.message.id]; const fresh = renderMsg(ev.message); old?.replaceWith(fresh); scrollDown();
-          if ((voiceConversation.active || store.get('autoSpeak')) && !ev.message.error) speak(ev.message.who, ev.message.text);
+          chat.messages.splice(ev.index ?? chat.messages.length, 0, ev.message);
+          const old = rows[ev.message.id]; delete rows[ev.message.id]; const fresh = renderMsg(ev.message); old?.replaceWith(fresh); scrollDown();
+          if ((voiceConversation.active || store.get('autoSpeak')) && !ev.message.error) speak(ev.message.who, ev.message.text, false, fresh.querySelector('.spk'));
         }
         else if (ev.type === 'error') note('⚠️ ' + ev.text);
         else if (ev.type === 'note') { const n = note(ev.text); if (ev.failover) n.classList.add('warn'); }
@@ -1570,12 +1663,13 @@ async function send(text, attachments = []) {
   } catch (e) {
     if (e.name === 'AbortError') note('Stopped'); else note('⚠️ ' + e.message);
   } finally {
-    Object.values(rows).forEach((r) => r.isConnected && r.querySelector('.thinking') && r.remove());
+    clearInterval(clock);
+    Object.values(rows).forEach((r) => r.remove());
     endSession(); document.body.classList.remove('busy'); controller = null; updateSend(); refreshList(); $('#input').focus(); voiceConversation.resume();
   }
 }
 const autoGrow = () => { const i = $('#input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 220) + 'px'; i.style.overflowY = i.scrollHeight > 220 ? 'auto' : 'hidden'; updateSend(); saveDraft(); };
-const updateSend = () => { $('#send').disabled = (!$('#input').value.trim() && !pending.some((f) => f.file)) || (!!controller && !session); };
+const updateSend = () => { $('#send').disabled = (!$('#input').value.trim() && !pending.some((f) => f.file)); };
 
 // ---------- Live debate sessions ----------
 function onSession(ev) {
@@ -1619,10 +1713,7 @@ function endSession() {
   $('#input').placeholder = chat?.dev ? 'Tell the team what to build or fix…' : 'Message the roundtable…  (@' + meta.participants.map((p) => p.name).join(', @') + ' to pick who answers)';
   updateSend();
 }
-async function interrupt(text, attachments) {
-  try { await api(`/api/chats/${chat.id}/send`, { method: 'POST', body: { text, attachments } }); }
-  catch (e) { note('⚠️ ' + e.message); }
-}
+
 $('#sbPlus').onclick = () => chat && api(`/api/chats/${chat.id}/extend`, { method: 'POST', body: { minutes: 5 } }).catch(() => {});
 $('#sbWrap').onclick = () => chat && api(`/api/chats/${chat.id}/extend`, { method: 'POST', body: { minutes: 0 } }).catch(() => {});
 
@@ -1756,35 +1847,100 @@ $('#mic').onclick = () => {
   rec.onend = () => { rec = null; $('#mic').classList.remove('on'); };
   rec.start(); $('#mic').classList.add('on');
 };
-function speak(who, text, interrupt) {
+let playingButton = null, playbackEpoch = 0;
+function showPlaying(button, on) {
+  if (!button) return;
+  button.dataset.icon ||= button.innerHTML;
+  button.innerHTML = on ? '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>' : button.dataset.icon;
+  button.title = on ? 'Stop speaking' : 'Read aloud'; button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', String(on)); playingButton = on ? button : null;
+}
+function stopReadAloud() {
+  playbackEpoch++; showPlaying(playingButton, false);
+  if (voiceConversation.active) voiceConversation.stopPlayback(); else window.speechSynthesis?.cancel();
+}
+function speak(who, text, interrupt, button) {
   if (!window.speechSynthesis) return;
-  if (voiceConversation.active) { voiceConversation.speak(who, String(text).replace(/```[\s\S]*?```/g, ' code block omitted. ').replace(/[#*_`>|-]/g, ' ')); return; }
-  if (interrupt) speechSynthesis.cancel();
-  const plain = String(text).replace(/```[\s\S]*?```/g, ' code block omitted. ').replace(/[#*_`>|-]/g, ' ');
+  if (interrupt) stopReadAloud();
+  const epoch = playbackEpoch;
+  const mark = on => { if (epoch === playbackEpoch && (on || playingButton === button)) showPlaying(button, on); };
+  const plain = String(text).replace(/```[\s\S]*?```/g, ' code block omitted. ').replace(/[#*_\x60>|-]/g, ' ');
+  if (!plain.trim()) return;
+  if (voiceConversation.active) { voiceConversation.speak(who, plain, mark); return; }
   const u = new SpeechSynthesisUtterance(plain);
   const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith((navigator.language || 'en').slice(0, 2)));
   const i = meta.participants.findIndex((p) => p.id === who);
   u.voice = voiceFor(who) || null;
   u.pitch = [1, 0.9, 1.1][i] || 1;
+  u.onstart = () => mark(true); u.onend = u.onerror = () => mark(false);
+  if (!playingButton) mark(true);
   speechSynthesis.speak(u);
 }
+const workspaceDialog = $('#workspaceDialog');
+function openWorkspace() {
+  $('#workspaceBrowse').hidden = !meta.canBrowseFolders;
+  $('#workspacePath').value = chat?.workspaceFolder || '';
+  $('#workspaceError').textContent = ''; workspaceDialog.showModal(); $('#workspacePath').focus();
+}
+$('#workspaceFolder').onclick = openWorkspace;
+$('#workspaceBrowse').onclick = async event => {
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const { folder } = await api('/api/workspace/pick', { method: 'POST' });
+    if (folder && workspaceDialog.open) $('#workspacePath').value = folder;
+  } catch (error) { $('#workspaceError').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+$('#workspaceCancel').onclick = () => workspaceDialog.close();
+workspaceDialog.querySelector('form').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const target = await ensureChat();
+    const result = await api('/api/chats/' + target.id, { method: 'PATCH', body: { workspaceFolder: $('#workspacePath').value } });
+    target.workspaceFolder = result.workspaceFolder; renderHeader(); workspaceDialog.close();
+  } catch (error) { $('#workspaceError').textContent = error.message; }
+};
+const mentionMenu = mountComposerMenu($('#input'), $('#mentionMenu'), () => {
+  const items = meta.participants.map(p => ({ label: '@' + p.name, description: settings().participants[p.id]?.enabled ? p.strengths : 'Enable at the table to tag', value: '@' + p.name + ' ', disabled: !settings().participants[p.id]?.enabled }));
+  return [
+    ...items,
+    { label: 'Attach files', description: 'Add documents or images', action: () => $('#fileIn').click() },
+    { label: 'Workspace folder', description: 'Link a local folder to this chat', action: openWorkspace },
+    { label: 'Timed debate', description: 'Choose a topic', value: 'Start a 10 minute debate about ' },
+    { label: 'Study session', description: 'Choose a subject', value: 'Start a 15 minute study session on ' },
+    { label: 'Remember', description: 'Save a shared memory', value: '/remember ' },
+  ];
+}, () => !!meta && !chat?.dev);
 $('#input').addEventListener('input', autoGrow);
 $('#input').addEventListener('keydown', (e) => {
+  if (e.defaultPrevented) return;
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isMobile()) { e.preventDefault(); $('#send').click(); }
   else if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !$('#input').value) {
     const last = chat?.messages && [...chat.messages].reverse().find((m) => m.who === 'user' && m.text);
     if (last) { e.preventDefault(); $('#input').value = last.text; autoGrow(); $('#input').setSelectionRange(last.text.length, last.text.length); }
   }
 });
-$('#send').onclick = () => {
+$('#send').onclick = async () => {
   if (podcast.active) podcast.stop('Call ended. Switched to text chat.');
   const t = $('#input').value.trim(); const ready = pending.filter((f) => f.file);
   if (!t && !ready.length) return;
   if (pending.some((f) => !f.file)) return note('Wait for uploads to finish');
+  mentionMenu.close();
+  if (controller) {
+    if ($('#send').dataset.posting) return;
+    const target = chat.id, draft = $('#input').value;
+    $('#send').dataset.posting = 'true';
+    try { await api('/api/chats/' + target + '/interrupt', { method: 'POST', body: { text: t, attachments: ready } }); }
+    catch (error) { note(error.message); return; }
+    finally { delete $('#send').dataset.posting; }
+    if (chat?.id !== target) return;
+    if ($('#input').value === draft) $('#input').value = '';
+    pending = pending.filter(f => !ready.includes(f)); renderPending(); autoGrow(); return;
+  }
   $('#input').value = ''; pending = []; renderPending(); autoGrow();
-  if (session && controller) interrupt(t, ready); else send(t, ready);
+  send(t, ready);
 };
-$('#stop').onclick = () => { voiceConversation.stop(); if (chat) fetch(`/api/chats/${chat.id}/stop`, { method: 'POST' }); controller?.abort(); };
+$('#stop').onclick = () => { stopReadAloud(); voiceConversation.stop(); if (chat) fetch(`/api/chats/${chat.id}/stop`, { method: 'POST' }); controller?.abort(); };
 $('#keepTalking').onclick = () => { if (chat?.messages.length) send(''); };
 $('#callOn').onchange = (e) => patch({ callOn: e.target.checked });
 $('#maxReplies').oninput = () => ($('#maxRepliesVal').textContent = $('#maxReplies').value);
@@ -1808,7 +1964,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && $('#autoMemLis
 $('#autoMem').onchange = (e) => patch({ autoMemory: e.target.checked });
 $('#useMem').onchange = (e) => patch({ useMemory: e.target.checked });
 $('#memSave').onclick = async () => { await api('/api/memory', { method: 'PUT', body: { text: $('#memText').value } }); $('#memMsg').textContent = 'Saved ✓'; setTimeout(() => ($('#memMsg').textContent = ''), 1500); };
-$('#autoSpeak').onchange = (e) => { store.set('autoSpeak', e.target.checked); if (!e.target.checked) speechSynthesis?.cancel(); };
+$('#autoSpeak').onchange = (e) => { store.set('autoSpeak', e.target.checked); if (!e.target.checked) stopReadAloud(); };
 $('#newChat').onclick = () => openChat(null);
 $('#main').addEventListener('click', (e) => { if (isMobile() && !e.target.closest('#toggleSide')) $('#side').classList.add('hidden'); });
 $('#toggleSide').onclick = () => $('#side').classList.toggle('hidden');
@@ -1816,7 +1972,12 @@ $('#toggleSide').onclick = () => $('#side').classList.toggle('hidden');
 // ---------- Settings ----------
 async function patch(p) {
   const oldMode = settings().mode;
-  if (chat) chat = { ...chat, ...(await api('/api/chats/' + chat.id, { method: 'PATCH', body: { settings: p } })) };
+  if (chat) {
+    const target = chat;
+    const result = await api('/api/chats/' + target.id, { method: 'PATCH', body: { settings: p } });
+    if (target !== chat) return;
+    chat.settings = result.settings;
+  }
   else store.set('defaults', mergeLocal(settings(), p));
   renderSettings(); renderHeader();
   if (p.mode && p.mode !== oldMode) note(`${MODE_INFO[p.mode][0]} · ${MODE_INFO[p.mode][1]}`);
@@ -1841,7 +2002,7 @@ function renderSettings() {
   }
   $('#seatsSec').style.display = s.mode === 'best' ? 'none' : '';
   $('#modSec').style.display = '';
-  $('#seats').max = meta.participants.length; $('#seats').value = s.seats; $('#seatsVal').textContent = s.seats;
+  $('#seats').min = 0; $('#seats').max = meta.participants.length; $('#seats').value = s.seats || 0; $('#seatsVal').textContent = Number($('#seats').value) || 'All enabled';
   const modId = s.moderator?.id || 'auto';
   fillModeratorSelect($('#modId'), modId);
   const autoModerator = modId === 'auto';
@@ -1876,7 +2037,7 @@ function renderSettings() {
       onChange: (value) => patch({ participants: { [p.id]: value } }) });
   }
 }
-$('#seats').oninput = () => ($('#seatsVal').textContent = $('#seats').value);
+$('#seats').oninput = () => ($('#seatsVal').textContent = Number($('#seats').value) || 'All enabled');
 $('#seats').onchange = () => patch({ seats: Number($('#seats').value) });
 $('#fastReplies').onchange = (event) => patch({ fastReplies: event.target.checked });
 $('#autoTopic').onchange = (event) => patch({ autoTopic: event.target.checked });
@@ -1946,6 +2107,49 @@ $('#openAuto').onclick = () => {
 $('#closeAuto').onclick = () => hideDrawer();
 $('#closeDevStart').onclick = () => hideDrawer();
 $('#closeDevDiff').onclick = () => hideDrawer();
+const PROJECT_PRESETS = {
+  study: 'Explain concepts step by step, show intuition before formulas, check my work for gaps, and quiz me briefly when helpful.',
+  code: 'Read the linked folder context carefully, keep changes minimal and well-tested, and explain tradeoffs clearly.',
+  research: 'Compare claims carefully, distinguish verified facts from assumptions, and organize findings concisely.',
+};
+function openNewProjectModal() {
+  $('#newProjName').value = '';
+  $('#newProjInstr').value = '';
+  $('#newProjFolder').value = '';
+  $('#newProjErr').textContent = '';
+  showDrawer($('#newProjModal'));
+  setTimeout(() => $('#newProjName').focus(), 20);
+}
+$('#closeNewProj').onclick = () => hideDrawer();
+$('#newProjCancel').onclick = () => hideDrawer();
+$('#newProjPresets').onclick = (e) => {
+  const btn = e.target.closest('[data-preset]');
+  if (!btn) return;
+  const preset = PROJECT_PRESETS[btn.dataset.preset];
+  if (preset) $('#newProjInstr').value = preset;
+  $('#newProjName').focus();
+};
+$('#newProjName').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#newProjGo').click(); } };
+$('#newProjGo').onclick = async () => {
+  const name = $('#newProjName').value.trim();
+  if (!name) { $('#newProjErr').textContent = 'Enter a project name.'; $('#newProjName').focus(); return; }
+  $('#newProjGo').disabled = true;
+  $('#newProjErr').textContent = '';
+  try {
+    const folder = $('#newProjFolder').value.trim().replace(/^"|"$/g, '');
+    const pr = await api('/api/projects', {
+      method: 'POST',
+      body: { name, instructions: $('#newProjInstr').value.trim() },
+    });
+    if (folder) await api('/api/projects/' + pr.id, { method: 'PATCH', body: { folder } });
+    hideDrawer();
+    await enterProject(pr.id);
+  } catch (e) {
+    $('#newProjErr').textContent = e.message;
+  } finally {
+    $('#newProjGo').disabled = false;
+  }
+};
 $('#devGo').onclick = async () => {
   const body = { repo: $('#devRepo').value.trim().replace(/^"|"$/g, ''), testCmd: $('#devTest').value.trim(),
     builders: [...$('#devTeam').querySelectorAll('input:checked')].map((i) => i.value), lead: $('#devLead').value,

@@ -9,7 +9,7 @@ const { spawn, execFile } = require('child_process');
 const ADAPTERS = require('./adapters');
 const { createMemoryStore, learnMemory } = require('./automatic-memory');
 const { updateTopic } = require('./automatic-topic');
-const { usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metrics');
+const { copilotTotals, usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metrics');
 const { createScheduler, PRIORITY } = require('./process-scheduler');
 const { createAutomations } = require('./automations');
 const { createDevMode } = require('./dev-mode');
@@ -64,7 +64,7 @@ fs.mkdirSync(PROJECT_DIR, { recursive: true });
 const MODES = ['auto', 'best', 'panel', 'everyone', 'parallel'];
 const DEFAULT_SETTINGS = () => ({
   mode: 'auto',
-  seats: 3,
+  seats: 0, // All enabled providers unless this chat sets a limit.
   useMemory: true,
   autoMemory: true,
   autoTopic: true,
@@ -84,7 +84,7 @@ const winArg = (a) => `"${String(a).replace(/[\r\n]+/g, ' ').replace(/["%^&|<>]/
 
 // ---------- Run one CLI call. Streams deltas via onDelta, resolves with final text ----------
 // workdir + write: dev mode runs the AI inside a git worktree, with file-edit tools when write is true.
-async function runCLI(id, prompt, { model, effort, system, signal, onDelta, files = [], onImages, folder, workdir, write = false, timeoutMs, purpose = 'reply' } = {}) {
+async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onActivity, files = [], onImages, folder, workdir, write = false, timeoutMs, purpose = 'reply' } = {}) {
   const startedAt = Date.now();
   let reportedUsage = null, firstTokenMs = null, completed = false;
   const a = ADAPTERS[id];
@@ -119,7 +119,8 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
   // CLIs that take the prompt only as an argument read it from prompt.md in their folder instead
   const promptFile = a.promptFile ? path.join(dir, 'prompt.md') : undefined;
   if (promptFile) fs.writeFileSync(promptFile, prompt);
-  const args = a.args({ model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write, promptFile });
+  const usageFile = id === 'copilot' ? path.join(dir, '.copilot-usage.json') : undefined;
+  const args = a.args({ usageFile, model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write, promptFile });
   let streamed = '', final, lineErr;
   try {
     const stdout = await new Promise((resolve, reject) => {
@@ -148,6 +149,12 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
             const limit = event.rate_limit_info || event.rateLimitInfo;
             const claudeLimits = id === 'claude' && event.type === 'rate_limit_event' ? claudeQuota(limit) : null;
             if (claudeLimits) saveClaudeQuota({ ...claudeLimits, checkedAt: Date.now(), status: 'Reported by Claude CLI with its last reply' });
+            if (onActivity) {
+              const item = event.item?.type || event.event?.content_block?.type;
+              if (event.type === 'turn.started' || event.type === 'session.start') onActivity('Request accepted');
+              if (event.type === 'thought' || item === 'reasoning' || item === 'thinking') onActivity('Reasoning');
+              if (['tool_use', 'command_execution', 'mcp_tool_call', 'web_search'].includes(item)) onActivity('Using a tool');
+            }
             r = a.parseLine(event);
           } catch { continue; }
           if (!r) continue;
@@ -192,6 +199,9 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
     if (!signal?.aborted) failover.fromError(id, e.message);
     throw e;
   } finally {
+    if (usageFile) {
+      try { reportedUsage = copilotTotals(JSON.parse(fs.readFileSync(usageFile, 'utf8')).modelMetrics) || reportedUsage; } catch { }
+    }
     try { usageLedger.record({ id, purpose, durationMs: Date.now() - startedAt, firstTokenMs, ...(reportedUsage || {}), failed: !completed }); }
     catch { console.warn('Usage could not be recorded; existing history preserved.'); }
     fs.rmSync(dir, { recursive: true, force: true });
@@ -248,17 +258,17 @@ function folderTree(root, max = 300) {
   return out.join('\n') + (out.length >= max ? '\n  …(more files not listed)' : '');
 }
 const folderOk = (f) => { try { return !!f && path.isAbsolute(f) && fs.statSync(f).isDirectory(); } catch { return false; } };
-function speakerPrompt(messages, id, { memory, files = [], project, instructions, sideChats = false } = {}) {
+function speakerPrompt(messages, id, { memory, files = [], project, folder = project?.folder, instructions, sideChats = false } = {}) {
   let p = '';
   if (instructions?.trim()) p += `Instructions from ${USER_NAME} for every chat (follow them):\n${instructions.trim()}\n`;
+  if (folderOk(folder)) {
+    p += `Linked folder on ${USER_NAME}'s computer (read-only, never modify it): ${folder}\n`;
+    p += (apiMode(id) || !['gpt', 'claude'].includes(id)) ? `You can see its file list below but cannot open files there; ask Claude or GPT to read a file for you.\n` : `Open files there by their full path when you need them.\n`;
+    p += folderTree(folder) + '\n';
+  }
   if (project) {
     p += `Project: ${project.name}\n`;
     if (project.instructions) p += `Project instructions from ${USER_NAME} (follow them):\n${project.instructions}\n`;
-    if (folderOk(project.folder)) {
-      p += `Linked folder on ${USER_NAME}'s computer (read-only, never modify it): ${project.folder}\n`;
-      p += id === 'gemini' ? `You can see its file list below but cannot open files there; ask Claude or GPT to read a file for you.\n` : `Open files there by their full path when you need them.\n`;
-      p += folderTree(project.folder) + '\n';
-    }
     const kf = projectFiles(project.id);
     let budget = KNOWLEDGE_BUDGET;
     if (kf.length) p += `Project knowledge files:\n`;
@@ -475,7 +485,7 @@ const mentionsIn = (text) => {
   return found;
 };
 
-async function planTurn(chat, cont, signal) {
+async function planTurn(chat, cont, signal, followUp = false) {
   const s = chat.settings;
   const seated = IDS.filter((id) => s.participants[id]?.enabled);
   if (!seated.length) return { plan: [], reason: 'no AIs enabled' };
@@ -486,6 +496,7 @@ async function planTurn(chat, cont, signal) {
   // An @mentioned AI that is out hands its turn to the others.
   const mentioned = asked.filter((id) => !isOut(id));
   if (asked.length && !mentioned.length) mentioned.push(...enabled.filter((id) => !asked.includes(id)).slice(0, asked.length));
+  if (followUp && mentioned.length) return { plan: mentioned, parallel: mentioned.length > 1, reason: 'Direct follow-up' };
   if (s.mode === 'auto') return autoTurn(chat, mentioned, signal);
   if (mentioned.length) return { plan: mentioned, reason: 'you @mentioned them' };
   if (s.mode === 'best' && s.fastReplies !== false) {
@@ -549,7 +560,7 @@ async function autoTurn(chat, mentioned, signal) {
   const catalogs = Object.fromEntries(await Promise.all(ids.map(async id => [id, await catalogFor(id)])));
   const question = [...chat.messages].reverse().find(m => m.who === 'user')?.text || '';
   const needsReview = /\b(research|homework|prove|proof|derivation|cross[- ]?check|fact[- ]?check)\b/i.test(question);
-  const cap = mentioned.length || Math.max(1, Math.min(2, Number(s.seats) || 2));
+  const cap = mentioned.length || Math.max(1, Math.min(ids.length, Number(s.seats) || ids.length));
   const moderator = availableModerator(s, available);
   let route = {};
   const choices = ids.map(id => ({ id, strengths: ADAPTERS[id].strengths, models: catalogs[id].map(m => [m.id, m.efforts]),
@@ -635,6 +646,7 @@ function branchChat(chat, idx, side = false, title = '') {
   const branched = {
     id: branchId, title: side && title ? String(title).slice(0, 80) : `${baseTitle} (${side ? 'side chat' : 'branch'})`.slice(0, 80), created: Date.now(), messages,
     settings: mergeSettings(DEFAULT_SETTINGS(), chat.settings),
+    ...(chat.workspaceFolder && { workspaceFolder: chat.workspaceFolder }),
     ...(chat.projectId && loadProject(chat.projectId) ? { projectId: chat.projectId } : {}),
     ...(side ? { parentId: chat.id, splitAt: messages.length } : {}),
   };
@@ -700,19 +712,30 @@ function makeSpeaker(chat, send, signal) {
     const s = chat.settings;
     const p = selection || s.participants[id] || {};
     const memory = s.useMemory ? readMemory() : '';
-    const lastUser = [...chat.messages].reverse().find((m) => m.who === 'user');
+    const lastUser = [...history].reverse().find((m) => m.who === 'user');
     const files = (lastUser?.attachments || []).map((f) => ({ ...f, path: path.join(chatUploads(chat.id), f.file) })).filter((f) => fs.existsSync(f.path));
     const project = chat.projectId ? loadProject(chat.projectId) : null;
+    const folder = chat.workspaceFolder || project?.folder;
     // non-text project files (PDFs, images) are copied into the AI's folder too
     const pfiles = project ? projectFiles(project.id).filter((f) => !TEXT_EXT.test(f.name)).slice(0, 10) : [];
     const msg = { id: newId(), who: id, text: '', model: p.model, t: Date.now(), ...(reviewOf ? { reviewOf } : {}) };
     const made = [];
+    const activity = phase => {
+      msg.activity ||= [];
+      if (msg.activity.at(-1)?.phase === phase || msg.activity.length >= 40) return;
+      const step = { phase, ms: Date.now() - msg.t };
+      msg.activity.push(step);
+      send({ type: 'activity', id: msg.id, step });
+    };
+    const startIndex = chat.messages.length;
+    messageSequence.set(msg, ++nextMessageSequence);
     send({ type: 'start', message: msg });
     try {
+      activity('Waiting for reply');
       const offerSide = sideChatsAllowed(chat) && !(pendingSide.get(chat.id) || []).length;
-      const raw = await runCLI(id, speakerPrompt(history, id, { memory, files, project, instructions: readAppSettings().instructions, sideChats: offerSide }), {
+      const raw = await runCLI(id, speakerPrompt(history, id, { memory, files, project, folder, instructions: readAppSettings().instructions, sideChats: offerSide }), {
         model: p.model, effort: p.effort, signal, files: [...files, ...pfiles], system,
-        folder: id !== 'gemini' && project && folderOk(project.folder) ? project.folder : undefined,
+        folder: id !== 'gemini' && folderOk(folder) ? folder : undefined,
         onImages: (list) => {
           const dir = chatUploads(chat.id); fs.mkdirSync(dir, { recursive: true });
           for (const src of list) {
@@ -721,7 +744,8 @@ function makeSpeaker(chat, send, signal) {
             made.push({ name, file, type: '', size: fs.statSync(src).size, url: `/api/files/${chat.id}/${encodeURIComponent(file)}` });
           }
         },
-        onDelta: (d) => send({ type: 'delta', id: msg.id, text: d }),
+        onActivity: activity,
+        onDelta: (d) => { activity('Writing reply'); send({ type: 'delta', id: msg.id, text: d }); },
       });
       const side = extractSideRequest(cleanReply(id, raw));
       msg.text = side.text || (made.length ? '' : '(no reply)');
@@ -736,16 +760,21 @@ function makeSpeaker(chat, send, signal) {
       const out = failover.status(id);
       if (out) { msg.limit = true; msg.outUntil = out.until; msg.text = `${outText(id)}. The others take its seat.\n\n${e.message.slice(0, 400)}`; }
     }
+    activity(msg.error ? 'Failed' : 'Finished');
     msg.ms = Date.now() - msg.t;
-    chat.messages.push(msg);
+    // Insert before messages that started later, including interruptions and faster parallel replies.
+    let index = startIndex;
+    while (index < chat.messages.length && !(messageSequence.get(chat.messages[index]) > messageSequence.get(msg))) index++;
+    chat.messages.splice(index, 0, msg);
     saveChat(chat);
-    send({ type: 'end', message: msg });
+    send({ type: 'end', message: msg, index });
     return msg;
   };
 }
 
 function addUserMessage(chat, text, attachments, send) {
   const m = { id: newId(), who: 'user', text, t: Date.now(), ...(attachments.length ? { attachments } : {}) };
+  messageSequence.set(m, ++nextMessageSequence);
   chat.messages.push(m);
   if (!chat.title || chat.title === 'New chat') chat.title = (text || attachments[0]?.name || 'New chat').replace(/\s+/g, ' ').slice(0, 48);
   saveChat(chat);
@@ -792,17 +821,18 @@ function replacementFor(chat, taken) {
   return IDS.find((id) => chat.settings.participants[id]?.enabled && installed(id) && !signedOut.has(id) && !isOut(id) && !taken.includes(id)) || null;
 }
 
-async function runTurn(chat, text, attachments, send, signal) {
+async function runTurn(chat, text, attachments, send, signal, followUp = false) {
   const rem = text.match(/^\/remember\s+([\s\S]+)/i);
   if (rem) { appendMemory(rem[1]); send({ type: 'note', text: `🧠 Saved to shared memory: ${rem[1].trim()}` }); return; }
   const cont = !text && !attachments.length;
   if (!cont) addUserMessage(chat, text, attachments, send);
-  const session = !cont && detectSession(text);
+  const session = !followUp && !cont && detectSession(text);
   if (session) return runSession(chat, session, send, signal);
 
   announceFailover(chat, send);
   send({ type: 'status', text: 'Moderator is choosing...' });
-  const { plan, reason, parallel, crosscheck, selections = {}, needsReviewer } = await planTurn(chat, cont, signal);
+  const history = chat.messages.slice();
+  const { plan, reason, parallel, crosscheck, selections = {}, needsReviewer } = await planTurn({ ...chat, messages: history }, cont, signal, followUp);
   if (signal.aborted) return;
   send({ type: 'plan', plan, reason });
   if (!plan.length) return send({ type: 'note', text: reason });
@@ -811,7 +841,6 @@ async function runTurn(chat, text, attachments, send, signal) {
   const speak = makeSpeaker(chat, send, signal);
   const sys = (id) => speakerSystem(id, plan, plan.length === 1);
   if (parallel) {
-    const history = chat.messages.slice();
     const results = await Promise.all(plan.map((id) => speak(id, history, sys(id), selections[id])));
     const taken = [...plan], subs = [];
     for (const r of results.filter((m) => m.limit)) {
@@ -832,7 +861,8 @@ async function runTurn(chat, text, attachments, send, signal) {
       const id = queue.shift();
       const review = crosscheck && draft && !draft.error;
       const system = review ? 'Independently solve the original task, then compare the preceding answer. Check assumptions, arithmetic and supporting evidence. Give a corrected final answer. Identify unresolved claims and distinguish sources actually inspected from unverified citations.' : sys(id);
-      const last = await speak(id, chat.messages, system, selections[id], review ? draft.id : undefined);
+      const last = await speak(id, history, system, selections[id], review ? draft.id : undefined);
+      history.push(last);
       if (crosscheck && last.error) send({ type: 'note', text: 'Cross-check incomplete. ' + nameOf(id) + ' could not produce a reply.' });
       if (last.limit) {
         announceFailover(chat, send);
@@ -975,9 +1005,8 @@ async function runSession(chat, { minutes, topic, kind = 'debate' }, send, signa
       if (lastUser && lastUser.id !== sess.handledUser) {
         sess.handledUser = lastUser.id;
         addressUser = true;
-        next = mentionsIn(lastUser.text)[0] || null;
+        next = mentionsIn(lastUser.text).find(id => order.includes(id)) || null;
       }
-      if (next && !order.includes(next)) next = null; // an @mentioned AI that is out
       if (closing) {
         if (order.every((id) => closed.has(id))) break;
         if (!next || closed.has(next)) next = order.find((id) => !closed.has(id));
@@ -1091,6 +1120,8 @@ const readBody = (req) => new Promise((res, rej) => {
   req.on('end', () => { try { res(JSON.parse(b || '{}')); } catch (e) { rej(e); } });
 });
 const json = (res, obj, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+const messageSequence = new WeakMap();
+let nextMessageSequence = 0;
 const running = new Map(); // chatId -> { abort() } for the chat's running process
 // The kernel (process-scheduler.js) decides what may run: your turns first, then side chats, then automations.
 const kernel = createScheduler({ maxSide: 2, maxBackground: 1 });
@@ -1134,7 +1165,7 @@ const automations = createAutomations({
     // Priority: a job yields to any turn you are waiting on.
     if (kernel.ps().active.some((pcb) => pcb.state === 'RUNNING' && pcb.priority <= PRIORITY.FOREGROUND)) return { ok: false, retryMs: 20000 };
     // Throttling: wait while every AI is at 95% or more of a usage window that has not reset yet.
-    const hot = (id) => (quotaState[id]?.windows || []).some((w) => w.usedPercent >= 95 && !(w.resetsAt && w.resetsAt * 1000 <= Date.now()));
+    const hot = (id) => (quotaState[id]?.windows || []).some((w) => !w.informational && w.usedPercent >= 95 && !(w.resetsAt && w.resetsAt * 1000 <= Date.now()));
     // Failover: an AI out of its limit counts as hot too.
     if (shownIds().every((id) => hot(id) || isOut(id))) return { ok: false, retryMs: 15 * 60000 };
     return { ok: true };
@@ -1179,6 +1210,7 @@ button{background:#7c8cff;border:none;color:#fff;font-weight:600}p{margin:0;colo
 <body><form onsubmit="go(event)"><h1>AI Roundtable</h1><input id="c" type="password" placeholder="Access code" autofocus autocomplete="current-password"><button>Enter</button><p id="e"></p></form>
 <script>async function go(e){e.preventDefault();const r=await fetch('/api/login',{method:'POST',body:JSON.stringify({code:c.value})});if(r.ok)location.reload();else document.getElementById('e').textContent='Wrong code';}</script></body></html>`;
 
+let folderPickerOpen = false;
 const server = http.createServer(async (req, res) => {
   let p;
   try { p = new URL(req.url, 'http://x').pathname; } catch { return json(res, { error: 'Invalid request URL.' }, 400); }
@@ -1209,7 +1241,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(LOGIN_PAGE);
   }
-  const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/stop|\/upload|\/extend|\/branch|\/report)?$/i);
+  const m = p.match(/^\/api\/chats\/([a-z0-9]+)(\/send|\/interrupt|\/stop|\/upload|\/extend|\/branch|\/report)?$/i);
   try {
     if (p.startsWith('/api/calls/') && req.method === 'POST') {
       if (!req.headers.origin ||
@@ -1263,7 +1295,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/meta' && req.method === 'GET') {
       return json(res, {
         userName: USER_NAME, modes: MODES, defaults: DEFAULT_SETTINGS(),
-        participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
+        canBrowseFolders: local && IS_WIN, participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
       });
     }
     if (p.startsWith('/api/models/') && req.method === 'GET') return json(res, await listModels(p.split('/').pop()));
@@ -1365,6 +1397,24 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return json(res, { error: e.message }, e.status || 500); }
     }
     if (jm && !jm[2] && req.method === 'DELETE') return automations.remove(jm[1]) ? json(res, { ok: true }) : json(res, { error: 'not found' }, 404);
+    if (p === '/api/workspace/pick' && req.method === 'POST') {
+      if (!local || !IS_WIN) return json(res, { error: 'Browse for a folder on the Windows PC running Toolbox.' }, 403);
+      if (folderPickerOpen) return json(res, { error: 'The folder chooser is already open.' }, 409);
+      folderPickerOpen = true;
+      try {
+        const script = [
+          'Add-Type -AssemblyName System.Windows.Forms',
+          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+          '$picker = New-Object System.Windows.Forms.FolderBrowserDialog',
+          '$picker.Description = "Choose a Roundtable workspace folder"',
+          '$picker.ShowNewFolderButton = $false',
+          'try { if ($picker.ShowDialog() -eq "OK") { [Console]::Write($picker.SelectedPath) } } finally { $picker.Dispose() }',
+        ].join('; ');
+        const folder = await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', script],
+          { windowsHide: true, timeout: 180000 }, (error, stdout) => error ? reject(new Error('Folder chooser unavailable. Enter the path instead.')) : resolve(stdout)));
+        return json(res, { folder });
+      } finally { folderPickerOpen = false; }
+    }
     if (p === '/api/app-settings' && req.method === 'GET') return json(res, readAppSettings());
     if (p === '/api/app-settings' && req.method === 'PUT') return json(res, writeAppSettings(await readBody(req)));
     if (p === '/api/memory' && req.method === 'GET') return json(res, { text: readMemory(), manual: readManualMemory(), automatic: automaticMemory.list() });
@@ -1423,7 +1473,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, chat);
     }
     if (m && !m[2]) {
-      const chat = loadChat(m[1]);
+      const chat = running.get(m[1])?.chat || loadChat(m[1]);
       if (!chat) return json(res, { error: 'not found' }, 404);
       if (req.method === 'GET') return json(res, { ...chat, running: running.has(chat.id),
         sideRunning: [...autoSide.values()].filter((mainId) => mainId === chat.id).length });
@@ -1432,6 +1482,12 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.title === 'string' && body.title.trim()) {
           chat.title = body.title.trim().slice(0, 80); chat.titleManual = true;
           chat.titleVersion = (chat.titleVersion || 0) + 1; chat.settings.autoTopic = false;
+        }
+        if ('workspaceFolder' in body) {
+          if (!local) return json(res, { error: 'Link workspace folders from this PC.' }, 403);
+          const folder = String(body.workspaceFolder || '').trim().replace(/^"(.*)"$/, '$1');
+          if (folder && !folderOk(folder)) return json(res, { error: 'Enter the full path to an existing folder on this PC.' }, 400);
+          chat.workspaceFolder = folder ? path.resolve(folder) : '';
         }
         if ('projectId' in body) { if (body.projectId && loadProject(body.projectId)) chat.projectId = body.projectId; else delete chat.projectId; }
         if (typeof body.pinned === 'boolean') chat.pinned = body.pinned;
@@ -1481,32 +1537,48 @@ const server = http.createServer(async (req, res) => {
       return json(res, { deadline: live.deadline });
     }
     if (m && m[2] === '/stop' && req.method === 'POST') { running.get(m[1])?.abort(); return json(res, { ok: true }); }
-    if (m && m[2] === '/send' && req.method === 'POST') {
+    if (m && ['/send', '/interrupt'].includes(m[2]) && req.method === 'POST') {
       const chat = loadChat(m[1]);
       if (!chat) return json(res, { error: 'not found' }, 404);
       if (chat.dev) return json(res, { error: 'This is a dev session: goals go to /dev/run.' }, 400);
       const body = await readBody(req);
+      const dir = chatUploads(chat.id);
+      const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
+        .filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir, path.basename(f.file))))
+        .map((f) => ({ name: path.basename(String(f.name)), file: path.basename(f.file), type: String(f.type || ''), size: Number(f.size) || 0, url: f.url }));
+      const text = String(body.text || '').trim();
       const live = sessions.get(chat.id);
       if (live) { // interrupt a running debate: drop the message in, the next speaker answers it
-        const text = String(body.text || '').trim();
-        if (!text) return json(res, { error: 'empty' }, 400);
-        const dir0 = chatUploads(chat.id);
-        const atts = (Array.isArray(body.attachments) ? body.attachments : []).filter((f) => f && fs.existsSync(path.join(dir0, path.basename(String(f.file)))));
-        const liveChat = live.chat;
-        addUserMessage(liveChat, text, atts, live.send);
+        if (!text && !attachments.length) return json(res, { error: 'empty' }, 400);
+        addUserMessage(live.chat, text, attachments, live.send);
         if (/^(wrap(\s*it)?\s*up|end( the)? debate|time'?s up|finish)\b/i.test(text)) { live.deadline = Math.min(live.deadline, Date.now() + CLOSING_MS - 1000); live.send({ type: 'session', state: 'update', deadline: live.deadline }); }
+        return json(res, { queued: true });
+      }
+      if (m[2] === '/interrupt') {
+        const active = running.get(chat.id);
+        if (!active?.followUp) return json(res, { error: 'Turn finished. Send your message again.' }, 409);
+        if (!text && !attachments.length) return json(res, { error: 'empty' }, 400);
+        active.followUp(text, attachments);
         return json(res, { queued: true });
       }
       if (running.has(chat.id) || kernel.isForegroundBusy(chat.id)) return json(res, { error: 'This chat is already running' }, 409);
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache' });
       const send = (o) => { if (!res.writableEnded) res.write(JSON.stringify(o) + '\n'); };
-      const dir = chatUploads(chat.id);
-      const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
-        .filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir, path.basename(f.file))))
-        .map((f) => ({ name: String(f.name), file: path.basename(f.file), type: String(f.type || ''), size: Number(f.size) || 0, url: f.url }));
+      const followUps = new Set();
       const proc = kernel.spawn({ kind: 'turn', chatId: chat.id, purpose: 'reply',
-        task: ({ signal }) => runTurn(chat, String(body.text || '').trim(), attachments, send, signal) });
-      running.set(chat.id, { abort: () => kernel.kill(proc.pid, 'stopped') });
+        task: async ({ signal }) => {
+          try { await runTurn(chat, text, attachments, send, signal); }
+          finally {
+            while (followUps.size) await Promise.all([...followUps]);
+          }
+        } });
+      running.set(chat.id, { chat, abort: () => kernel.kill(proc.pid, 'stopped'), followUp(text, files) {
+        if (proc.signal.aborted) throw new Error('Turn stopped. Send your message again.');
+        const job = runTurn(chat, text, files, send, proc.signal, true)
+          .catch(err => { if (!proc.signal.aborted) send({ type: 'error', text: err.message }); })
+          .finally(() => followUps.delete(job));
+        followUps.add(job);
+      } });
       res.on('close', () => kernel.kill(proc.pid, 'disconnected'));
       try { await proc.promise; }
       catch (e) { if (!proc.signal.aborted) send({ type: 'error', text: e.message }); }

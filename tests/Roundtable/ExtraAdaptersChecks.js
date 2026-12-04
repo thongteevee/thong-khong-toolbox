@@ -23,11 +23,32 @@ const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metr
       assert.ok(!args.includes('--always-approve') && !args.includes('--allow-all-tools') && !args.includes('--force') && !args.includes('--yolo') && !args.includes('--trust-all-tools') && !args.includes('--auto'));
     }
 
-    // Ensure quota reader short-circuits without spawning agy/codex.
+    if (id === 'copilot' || id === 'grok') continue;
+    // Tools with manual-only quotas should not start a CLI.
     const quota = await readQuota(id, () => { throw new Error(`Should not launch CLI for ${id}`); });
     assert.deepEqual(quota.windows, []);
     assert.ok(quota.status.length > 0);
   }
+
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  for (const id of ['grok', 'copilot']) {
+    const result = await readQuota(id, (command, args) => {
+      assert.equal(command, id);
+      const child = new EventEmitter(); child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.kill = () => {};
+      process.nextTick(() => {
+        if (id === 'grok') {
+          assert.deepEqual(args, ['usage', '--json']); child.stdout.write(JSON.stringify({ name: 'Plan', remainingPercent: 65 })); child.emit('close', 0);
+        } else {
+          assert(args.includes('--stdio'));
+          const payload = JSON.stringify({ id: 1, result: { quotaSnapshots: { premium_interactions: { remainingPercentage: 65, resetDate: '2030-01-01' } } } });
+          child.stdout.write('Content-Length: ' + Buffer.byteLength(payload) + '\r\n\r\n' + payload.slice(0, 6)); child.stdout.write(payload.slice(6));
+        }
+      }); return child;
+    });
+    assert.equal(result.windows[0].usedPercent, 35);
+  }
+  assert.deepEqual(usageFromEvent('copilot', { data: { modelMetrics: { a: { usage: { inputTokens: 10, outputTokens: 4, cacheReadTokens: 3 } }, b: { usage: { outputTokens: 2 } } } } }), { input: 10, output: 6, cached: 3 });
 
   // Verify specific CLI shapes and stream parsers:
   assert.ok(EXTRA_ADAPTERS.grok.models.includes('grok-4.7'));

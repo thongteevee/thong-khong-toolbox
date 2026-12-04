@@ -45,7 +45,7 @@ if (id === 'grok') {
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => (input += d));
-process.stdin.on('end', () => console.log(id + ' speaking'));
+process.stdin.on('end', () => setTimeout(() => console.log(id + ' speaking' + (input.includes('workspace-marker.txt') ? ' with workspace' : '')), id === 'gpt' ? 900 : 0));
 `);
 
 const delay = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -105,6 +105,24 @@ let server, fakeApi;
   assert(!log.args.includes('-p'), 'no -p: the prompt is not on the command line');
   assert(path.resolve(log.cwd).toLowerCase().startsWith(path.resolve(temp).toLowerCase()), 'Grok runs in an empty temp folder');
   assert.equal(fs.readdirSync(temp).filter((n) => n.startsWith('roundtable-')).length, 0, 'the prompt file is cleaned up');
+
+  // A foreground speaker continues while another participant answers a tagged interruption.
+  const overlap = await api('/api/chats', 'POST', { settings: { mode: 'everyone', autoMemory: false, autoTopic: false, participants: { grok: { enabled: true } } } });
+  fs.writeFileSync(path.join(fixture, 'workspace-marker.txt'), 'fixture');
+  await api('/api/chats/' + overlap.id, 'PATCH', { workspaceFolder: fixture });
+  assert.equal((await call('/api/chats/' + overlap.id, 'PATCH', { workspaceFolder: path.join(fixture, 'missing') })).status, 400);
+  const pathToChat = '/api/chats/' + overlap.id;
+  const response = await fetch(url + pathToChat + '/send', { method: 'POST', body: JSON.stringify({ text: '@GPT take your time' }) });
+  const events = [];
+  for await (const line of require('node:readline').createInterface({ input: require('node:stream').Readable.from(response.body).setEncoding('utf8') })) {
+    const event = JSON.parse(line); events.push(event);
+    if (event.type === 'start' && event.message.who === 'gpt') await api(pathToChat + '/interrupt', 'POST', { text: '@Gemini go first' });
+  }
+  assert.deepEqual(replies(events), ['gemini: gemini speaking with workspace', 'gpt: gpt speaking with workspace']);
+  assert.deepEqual((await api(pathToChat)).messages.map(m => m.who), ['user', 'gpt', 'user', 'gemini']);
+  assert(events.some(e => e.type === 'activity' && e.step.phase === 'Waiting for reply'));
+  const fullTable = await send(overlap.id, 'Everyone answer');
+  assert.equal(replies(fullTable).length, 4, 'all four enabled seats reply');
 
   // 3) tools status and keys; the saved key is never sent back
   const tools = await api('/api/tools');

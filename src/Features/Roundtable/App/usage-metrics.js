@@ -6,7 +6,18 @@ const epochSeconds = (value) => {
   if (typeof value === 'string') { const parsed = Date.parse(value) / 1000; return Number.isFinite(parsed) && parsed >= 0 ? parsed : null; }
   return null;
 };
+function copilotTotals(metrics) {
+  const totals = { input: null, output: null, cached: null };
+  for (const metric of Object.values(metrics || {})) {
+    const usage = metric?.usage || {};
+    for (const [field, raw] of Object.entries({ input: usage.inputTokens, output: usage.outputTokens, cached: usage.cacheReadTokens })) {
+      if (number(raw) !== null) totals[field] = (totals[field] || 0) + raw;
+    }
+  }
+  return Object.values(totals).some(value => value !== null) ? totals : null;
+}
 function usageFromEvent(id, event) {
+  if (id === 'copilot' && event.data?.modelMetrics) return copilotTotals(event.data.modelMetrics);
   let usage;
   if (id === 'claude' && event.type === 'result') usage = event.usage;
   else if (id === 'gpt' && event.type === 'turn.completed') usage = event.usage;
@@ -138,4 +149,4 @@ function createUsageLedger(file) {
   }
   return { record, totals };
 }
-module.exports = { usageFromEvent, codexWindows, codexCredits, claudeQuota, geminiWindows, createUsageLedger };
+module.exports = { copilotTotals, usageFromEvent, codexWindows, codexCredits, claudeQuota, geminiWindows, createUsageLedger };

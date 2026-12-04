@@ -35,15 +35,16 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
     cached: 15,
   });
 
-  // Ensure readQuota('copilot') does not spawn agy/codex.
-  let launched = false;
-  const quota = await readQuota('copilot', () => {
-    launched = true;
-    throw new Error('Should not launch CLI for copilot quota');
+  // A missing provider CLI must leave account quotas unavailable.
+  const quota = await readQuota('copilot', (cmd) => {
+    assert.equal(cmd, 'copilot');
+    const child = new (require('node:events').EventEmitter)();
+    const { PassThrough } = require('node:stream');
+    child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.kill = () => {};
+    process.nextTick(() => child.emit('error', new Error('CLI unavailable'))); return child;
   });
-  assert.equal(launched, false);
   assert.deepEqual(quota.windows, []);
-  assert.match(quota.status, /Copilot/i);
+  assert.match(quota.status, /unavailable/i);
 
   // Auth checks in an isolated fixture directory (never touching real ~/.copilot).
   const fixtureHome = path.resolve(__dirname, '../../dist/CopilotChecks', crypto.randomUUID());

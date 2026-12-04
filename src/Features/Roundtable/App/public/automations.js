@@ -99,7 +99,10 @@
         else if (what === 'edit') return edit(job);
         else if (what === 'open') { hideDrawer(); return openChat(job.chatId); }
         else if (what === 'delete') {
-          if (!confirm(`Delete the job "${job.name}"? Its chat and run history are kept.`)) return;
+          const ok = window.rtDialog
+            ? await window.rtDialog.confirm({ title: 'Delete job', message: `Delete "${job.name}"? Its chat and run history are kept.`, confirmText: 'Delete', danger: true })
+            : true;
+          if (!ok) return;
           await api('/api/automations/jobs/' + job.id, { method: 'DELETE' });
           if (editing?.id === job.id) closeEditor();
         }

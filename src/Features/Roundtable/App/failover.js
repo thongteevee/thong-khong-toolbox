@@ -49,7 +49,7 @@ function createFailover({ quotaState = {}, now = () => Date.now() } = {}) {
   function fullWindow(id) {
     let until = 0;
     for (const w of quotaState[id]?.windows || []) {
-      if (!(w.usedPercent >= 100) || !w.resetsAt) continue;
+      if (w.informational || !(w.usedPercent >= 100) || !w.resetsAt) continue;
       const ms = w.resetsAt * 1000;
       if (ms > now() && ms > until) until = ms;
     }

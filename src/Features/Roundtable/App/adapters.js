@@ -46,16 +46,16 @@ module.exports = {
     models: ['default'], // current account models are read from the CLI's model catalog cache
     efforts: ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     // read-only sandbox: can read the linked folder, cannot write. Dev mode build steps: workspace-write in the worktree only.
-    args: ({ model, effort, outFile, files = [], workdir, write }) => [
+    args: ({ model, effort, outFile, files = [], folder, workdir, write }) => [
       'exec', '--json', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '--ephemeral',
-      ...(workdir ? ['-C', workdir] : []),
+      ...(workdir || folder ? ['-C', workdir || folder] : []),
       ...opt('-m', model), ...(effort && effort !== 'default' ? ['-c', `model_reasoning_effort=${effort}`] : []),
       ...files.filter((f) => f.image).flatMap((f) => ['-i', f.abs]), // images attached natively
       '-o', outFile, '-',
     ],
     usesOutFile: true,
     parseLine: (o) => {
-      if (typeof o.delta === 'string' && /delta/.test(o.type || '')) return { delta: o.delta };
+      if (typeof o.delta === 'string' && /delta/.test(o.type || '') && !/reasoning|thinking/i.test(o.type)) return { delta: o.delta };
       if (o.type === 'item.completed' && o.item?.type === 'agent_message') return { final: o.item.text };
       if (o.type === 'error' || o.type === 'turn.failed') return { error: o.message || o.error?.message || 'Codex error' };
     },

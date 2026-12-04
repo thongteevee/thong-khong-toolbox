@@ -179,7 +179,8 @@ const EXTRA_ADAPTERS = {
     // Copilot needs -p <text>; a long prompt would not fit on a command line, so it reads prompt.md instead.
     // No shell, no file writes, no built-in MCP servers.
     promptFile: true,
-    args: ({ model, effort, folder, workdir, promptFile }) => [
+    args: ({ model, effort, folder, workdir, promptFile, usageFile }) => [
+      ...(usageFile ? ['--usage-output-file', usageFile] : []),
       ...(promptFile ? ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.'] : []),
       '--output-format', 'json',
       '-s',

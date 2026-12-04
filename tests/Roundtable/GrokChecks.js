@@ -41,15 +41,16 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
     cached: 30,
   });
 
-  // Ensure readQuota('grok') does not spawn agy/codex.
-  let launched = false;
-  const quota = await readQuota('grok', () => {
-    launched = true;
-    throw new Error('Should not launch CLI for grok quota');
+  // A missing provider CLI must leave account quotas unavailable.
+  const quota = await readQuota('grok', (cmd) => {
+    assert.equal(cmd, 'grok');
+    const child = new (require('node:events').EventEmitter)();
+    const { PassThrough } = require('node:stream');
+    child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.kill = () => {};
+    process.nextTick(() => child.emit('error', new Error('CLI unavailable'))); return child;
   });
-  assert.equal(launched, false);
   assert.deepEqual(quota.windows, []);
-  assert.match(quota.status, /Grok CLI/i);
+  assert.match(quota.status, /unavailable/i);
 
   // Auth checks in an isolated fixture directory (never touching real ~/.grok).
   const fixtureHome = path.resolve(__dirname, '../../dist/GrokChecks', crypto.randomUUID());

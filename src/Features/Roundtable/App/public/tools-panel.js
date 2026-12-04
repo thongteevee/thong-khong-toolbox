@@ -63,8 +63,15 @@ export function mount(root, { api, onStatusChange } = {}) {
       const isScript = tool.installKind === 'script';
       const installBtn = el('button', 'btn-primary', tool.canLogin ? 'Install & Sign in' : 'Install');
       installBtn.onclick = async () => {
-        if (isScript && typeof window !== 'undefined' && typeof window.confirm === 'function'
-          && !window.confirm(`Run vendor install script for ${tool.name}?\n\n${tool.installCommand || ''}\nDocs: ${tool.docsUrl || ''}`)) return;
+        if (isScript && typeof window !== 'undefined' && window.rtDialog) {
+          const ok = await window.rtDialog.confirm({
+            title: `Install ${tool.name}`,
+            message: `Run this official installer command? Docs: ${tool.docsUrl || ''}`,
+            detail: tool.installCommand || '',
+            confirmText: 'Run installer',
+          });
+          if (!ok) return;
+        }
         installBtn.disabled = true;
         await runAction(`Installing ${tool.name}…`, async () => {
           await api(`/api/tools/${tool.id}/install`, { method: 'POST', body: isScript ? { confirmScript: true } : {} });

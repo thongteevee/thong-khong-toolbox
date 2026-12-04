@@ -3,8 +3,6 @@ const os = require('os');
 const { codexWindows, codexCredits, geminiWindows, claudeQuota } = require('./usage-metrics');
 const LOCAL_OR_MANUAL_QUOTAS = {
   claude: 'Claude reports its limits while answering. They appear after its next reply.',
-  grok: 'Run /usage inside Grok CLI to view free promotional window limits.',
-  copilot: 'Run /usage inside Copilot CLI or check your GitHub Copilot plan usage.',
   cursor: 'Check usage in Cursor settings or with cursor agent usage limits.',
   ollama: 'Local Ollama runs on your PC with no remote usage limits.',
   opencode: 'Free local/Zen models depend on the provider configured in OpenCode.',
@@ -16,8 +14,9 @@ function readQuota(id, launch = spawn) {
   if (LOCAL_OR_MANUAL_QUOTAS[id]) return Promise.resolve({ windows: [], status: LOCAL_OR_MANUAL_QUOTAS[id] });
   return new Promise((resolve) => {
     let done = false, output = '', buffer = '';
-    const command = id === 'gpt' ? 'codex' : 'agy';
-    const args = id === 'gpt' ? ['app-server'] : ['usage', '--json'];
+    const command = { gpt: 'codex', gemini: 'agy', grok: 'grok', copilot: 'copilot' }[id];
+    if (!command) return resolve({ windows: [], status: 'No quota reader for this provider.' });
+    const args = id === 'gpt' ? ['app-server'] : id === 'copilot' ? ['--headless', '--stdio', '--no-auto-update'] : ['usage', '--json'];
     const child = launch(command, args, { shell: process.platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const finish = (value) => {
       if (done) return; done = true; clearTimeout(timer);
@@ -27,7 +26,24 @@ function readQuota(id, launch = spawn) {
     child.stdin.on('error', () => {}); child.stderr.on('data', () => {});
     const write = (message) => { if (!done) child.stdin.write(JSON.stringify(message) + '\n'); };
     child.on('error', () => finish({ windows: [], status: 'CLI unavailable or not signed in.' }));
+    let frames = Buffer.alloc(0);
     child.stdout.on('data', (data) => {
+      if (id === 'copilot') {
+        frames = Buffer.concat([frames, Buffer.from(data)]);
+        if (frames.length > 256 * 1024) return finish({ windows: [], status: 'Invalid Copilot quota response.' });
+        for (;;) {
+          const header = frames.indexOf('\r\n\r\n');
+          if (header < 0) return;
+          const length = Number(/Content-Length: *(\d+)/i.exec(frames.subarray(0, header).toString())?.[1]);
+          if (!Number.isSafeInteger(length)) return finish({ windows: [], status: 'Invalid Copilot quota response.' });
+          const end = header + 4 + length;
+          if (frames.length < end) return;
+          const payload = frames.subarray(header + 4, end);
+          frames = frames.subarray(end);
+          let message; try { message = JSON.parse(payload); } catch { continue; }
+          if (message.id === 1) return finish(copilotQuota(message.result?.quotaSnapshots));
+        }
+      }
       output += data; buffer += data;
       if (id !== 'gpt') return;
       let index;
@@ -47,14 +63,30 @@ function readQuota(id, launch = spawn) {
     });
     child.on('close', (code) => {
       if (done) return;
-      if (id === 'gemini' && code === 0) {
-        try { const windows = geminiWindows(JSON.parse(output)); finish({ windows, status: windows.length ? 'Reported by Antigravity' : 'CLI did not return a recognized quota format.' }); return; } catch { }
+      if (['gemini', 'grok'].includes(id) && code === 0) {
+        try { const windows = geminiWindows(JSON.parse(output)); finish({ windows, status: windows.length ? 'Reported by ' + command : 'CLI did not return a recognized quota format.' }); return; } catch { }
       }
-      finish({ windows: [], status: 'Quota unavailable; check CLI sign-in.' });
+      finish({ windows: [], status: id === 'grok' ? 'Grok did not return plan limits. Open /usage in Grok for account usage.' : 'Quota unavailable; check CLI sign-in.' });
     });
     if (id === 'gpt') write({ id: 1, method: 'initialize', params: { clientInfo: { name: 'roundtable_usage', title: 'AI Roundtable Usage', version: '1.0.0' } } });
-    else child.stdin.end();
+    else if (id === 'copilot') {
+      const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'account.getQuota', params: {} });
+      child.stdin.write('Content-Length: ' + Buffer.byteLength(request) + '\r\n\r\n' + request);
+    } else child.stdin.end();
   });
+}
+function copilotQuota(buckets = {}) {
+  const windows = [], unlimited = [];
+  for (const [key, label] of Object.entries({ premium_interactions: 'Plan allowance', chat: 'Chat', completions: 'Completions' })) {
+    const bucket = buckets[key];
+    if (!bucket) continue;
+    if (bucket.isUnlimitedEntitlement) { unlimited.push(label); continue; }
+    if (typeof bucket.remainingPercentage !== 'number') continue;
+    windows.push({ label, usedPercent: Math.max(0, Math.min(100, 100 - bucket.remainingPercentage)),
+      resetsAt: Date.parse(bucket.resetDate) / 1000 || null, informational: true });
+  }
+  const credits = unlimited.length ? 'Unlimited: ' + unlimited.join(', ') : null;
+  return { windows, credits, status: windows.length ? 'Reported by Copilot' : credits || 'Copilot returned no plan allowance.' };
 }
 // Claude only reports its limits during a reply, so ask Haiku for a one-word reply and keep the
 // rate_limit_event that comes with it. Costs one tiny call; the server only does this when the reading is missing or old.
