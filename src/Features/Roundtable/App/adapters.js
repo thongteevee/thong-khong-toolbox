@@ -74,13 +74,15 @@ module.exports = {
     efforts: ['default', 'low', 'medium', 'high'],
     args: ({ model, effort, write }) => [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
-      // agy has no read-only flag: plan mode makes no edits, the sandbox restricts its terminal,
-      // and slash commands in a prompt are not expanded into skills.
+      // agy has no read-only flag: plan mode makes no edits and the sandbox restricts its terminal.
+      // Do not add --disable-slash-commands: agy then ignores --mode plan ("--mode plan has no effect
+      // while slash command expansion is disabled"). formatInput keeps a prompt from starting with "/".
       // dev mode build steps use accept-edits in the worktree (cwd); the sandbox still restricts its terminal.
-      '--mode', write ? 'accept-edits' : 'plan', '--sandbox', '--disable-slash-commands',
+      '--mode', write ? 'accept-edits' : 'plan', '--sandbox',
       ...opt('--model', model), ...opt('--effort', effort),
     ],
-    formatInput: (prompt) => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
+    formatInput: (prompt) => JSON.stringify({ event: 'user', message: {
+      content: (/^\s*\//.test(prompt) ? 'Chat text follows.\n' : '') + prompt } }) + '\n',
     parseLine: (o) => {
       const s = o.step_update;
       if (o.event === 'step_update' && s?.step_type === 'agent_response' && s.text_delta) return { delta: s.text_delta };
