@@ -9,7 +9,7 @@ const opt = (flag, v) => (v && v !== 'default' ? [flag, v] : []);
 function parseStreamEvent(o, fallbackError = 'CLI error') {
   if (!o || typeof o !== 'object') return;
   if (o.is_error || o.type === 'error' || o.error) {
-    const err = o.error?.message || o.data?.message || o.error || o.message || o.result || fallbackError;
+    const err = o.error?.data?.message || o.error?.message || o.data?.message || o.error || o.message || o.result || fallbackError;
     return { error: String(err) };
   }
   if (o.type === 'assistant.message_delta') {
@@ -125,12 +125,7 @@ async function checkExtraSignIn(id, { runExec, env = process.env, homeDir = os.h
   if (id === 'opencode') return true; // supports free OpenCode Zen & local Ollama out of the box
   if (id === 'qwen') return readJsonObject(path.join(homeDir, '.qwen', 'settings.json')) ? true : null;
   if (id === 'kiro') return env.KIRO_API_KEY ? true : null;
-  if (id === 'kilo') {
-    if (env.KILO_API_KEY) return true;
-    return readJsonObject(path.join(homeDir, '.kilocode', 'config.json'))
-      || readJsonObject(path.join(homeDir, '.config', 'kilo', 'config.json'))
-      ? true : null;
-  }
+  if (id === 'kilo') return true; // supports free Kilo Gateway models (`kilo/kilo-auto/free`) out of the box
   return null;
 }
 
@@ -299,14 +294,22 @@ const EXTRA_ADAPTERS = {
     short: 'Kl',
     color: '#a3e635',
     devTeam: false,
-    strengths: 'open-source multi-model routing, repo-wide autonomous fixes, BYOK & free provider switching',
+    canReadFolder: true,
+    strengths: 'open-source multi-model routing, free Kilo Gateway models, codebase Q&A and reviews',
     cmd: 'kilo',
-    models: ['default'],
-    efforts: ['default'],
+    models: ['default', 'kilo/kilo-auto/free'],
+    listModels: ['models'],
+    efforts: ['default', 'minimal', 'low', 'medium', 'high', 'max'],
     supportsSystem: false,
-    args: ({ model }) => [
+    // Verified live against Kilo CLI 7.8.40: `--agent ask` denies write/edit and restricts shell;
+    // `--format json` emits `{"type":"text","part":{"text":...}}`; free tier uses `kilo/kilo-auto/free` by default.
+    args: ({ model, effort, folder, workdir }) => [
       'run',
-      ...opt('-m', model),
+      '--format', 'json',
+      '--agent', 'ask',
+      ...(workdir || folder ? ['--dir', workdir || folder] : []),
+      '-m', model && model !== 'default' ? model : 'kilo/kilo-auto/free',
+      ...opt('--variant', effort),
     ],
     parseLine: (o) => parseStreamEvent(o, 'Kilo error'),
   },

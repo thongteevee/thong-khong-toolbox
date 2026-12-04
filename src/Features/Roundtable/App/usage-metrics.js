@@ -22,7 +22,13 @@ function usageFromEvent(id, event) {
   if (id === 'claude' && event.type === 'result') usage = event.usage;
   else if (id === 'gpt' && event.type === 'turn.completed') usage = event.usage;
   else if (id === 'gemini' && event.event === 'result') usage = event.result?.usage || event.result?.usage_metadata || event.result?.usageMetadata;
-  else if (id !== 'claude' && id !== 'gpt' && id !== 'gemini') usage = event.usage || event.result?.usage || event.data?.usage || event.part?.usage;
+  else if (id !== 'claude' && id !== 'gpt' && id !== 'gemini') {
+    if (event.part?.tokens && typeof event.part.tokens === 'object') {
+      const t = event.part.tokens;
+      return { input: number(t.input), output: number(t.output), cached: number(t.cache?.read) };
+    }
+    usage = event.usage || event.result?.usage || event.data?.usage || event.part?.usage;
+  }
   if (!usage) return null;
   return { input: number(usage.input_tokens ?? usage.promptTokenCount ?? usage.prompt_tokens),
     output: number(usage.output_tokens ?? usage.candidatesTokenCount ?? usage.completion_tokens),

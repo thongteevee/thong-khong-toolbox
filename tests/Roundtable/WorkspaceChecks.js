@@ -27,7 +27,7 @@ for (const name of fs.readdirSync(appSource)) {
 fs.cpSync(path.join(appSource, 'public'), path.join(fixture, 'public'), { recursive: true });
 
 const win = process.platform === 'win32';
-for (const [id, cmd] of [['claude', 'claude'], ['gpt', 'codex'], ['gemini', 'agy'], ['grok', 'grok'], ['copilot', 'copilot']]) {
+for (const [id, cmd] of [['claude', 'claude'], ['gpt', 'codex'], ['gemini', 'agy'], ['grok', 'grok'], ['copilot', 'copilot'], ['kilo', 'kilo']]) {
   fs.writeFileSync(path.join(bin, cmd + (win ? '.cmd' : '')), win
     ? `@echo off\r\n"${process.execPath}" "${path.join(fixture, 'fake-cli.js')}" ${id} %*\r\n`
     : `#!/bin/sh\nexec "${process.execPath}" "${path.join(fixture, 'fake-cli.js')}" ${id} "$@"\n`, { mode: 0o755 });
@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(fixture, 'fake-cli.js'), `
 const fs = require('fs'), path = require('path');
 const id = process.argv[2], args = process.argv.slice(3);
 const logFile = ${JSON.stringify(path.join(fixture, 'calls.jsonl'))};
-if (args[0] === 'auth' || args[0] === 'about' || args[0] === 'models' || args[0] === 'usage') {
+if (args[0] === 'auth' || args[0] === 'login' || args[0] === 'about' || args[0] === 'models' || args[0] === 'usage') {
   console.log(JSON.stringify({ loggedIn: true, authenticated: true, account: 'fixture', models: [] }));
   process.exit(0);
 }
@@ -65,6 +65,9 @@ process.stdin.on('end', () => {
     console.log(JSON.stringify({ type: 'result', result: 'grok ok' }));
   } else if (id === 'copilot') {
     console.log(JSON.stringify({ type: 'assistant.message', data: { content: 'copilot ok' } }));
+  } else if (id === 'kilo') {
+    console.log(JSON.stringify({ type: 'text', part: { type: 'text', text: 'kilo ok' } }));
+    console.log(JSON.stringify({ type: 'step_finish', part: { tokens: { input: 10, output: 2, cache: { read: 0 } } } }));
   }
 });
 `);
@@ -109,21 +112,24 @@ let server;
     workspaceFolder: ws,
     settings: {
       mode: 'everyone',
-      seats: 5,
-      maxReplies: 5,
+      seats: 6,
+      maxReplies: 6,
       participants: {
-        claude: { enabled: true }, gpt: { enabled: true }, gemini: { enabled: true }, grok: { enabled: true }, copilot: { enabled: true },
+        claude: { enabled: true }, gpt: { enabled: true }, gemini: { enabled: true }, grok: { enabled: true }, copilot: { enabled: true }, kilo: { enabled: true },
       },
     },
   });
   assert.equal(linked.status, 200);
   assert.equal(linked.body.workspaceWrite, undefined);
 
+  const health = await api('/api/health');
+  assert.equal(health.body.kilo?.ok, true, 'Kilo shows signed in / ready on /api/health');
+
   const turn1 = await api('/api/chats/' + chat.id + '/send', 'POST', { text: 'Read notes.txt and summarize' });
   assert.equal(turn1.status, 200);
 
   const calls1 = fs.readFileSync(path.join(fixture, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(calls1.length, 5, 'All 5 workspace-enabled CLIs ran in read-only chat');
+  assert.equal(calls1.length, 6, 'All 6 workspace-enabled CLIs ran in read-only chat');
   for (const c of calls1) {
     assert.equal(c.cwd, ws, `${c.id} should run with cwd inside linked workspace folder`);
     assert.ok(!c.promptText.includes('cannot open files'), `${c.id} prompt must not claim it cannot open files`);
@@ -138,12 +144,16 @@ let server;
   assert.equal(grokRead.args[grokRead.args.indexOf('--cwd') + 1], ws);
   const copilotRead = calls1.find((c) => c.id === 'copilot');
   assert.ok(copilotRead.args.includes('--allow-tool') && copilotRead.args.includes('read'));
+  const kiloRead = calls1.find((c) => c.id === 'kilo');
+  assert.equal(kiloRead.args[kiloRead.args.indexOf('--agent') + 1], 'ask');
+  assert.equal(kiloRead.args[kiloRead.args.indexOf('--dir') + 1], ws);
+  assert.equal(kiloRead.args[kiloRead.args.indexOf('-m') + 1], 'kilo/kilo-auto/free');
 
   // Enable workspaceWrite + set parallel mode (server must serialize writes & grant write tools only to sandboxed CLIs).
   fs.writeFileSync(path.join(fixture, 'calls.jsonl'), '');
   const enabledWrite = await api('/api/chats/' + chat.id, 'PATCH', {
     workspaceWrite: true,
-    settings: { mode: 'parallel', seats: 5 },
+    settings: { mode: 'parallel', seats: 6 },
   });
   assert.equal(enabledWrite.body.workspaceWrite, true);
   const turn2 = await api('/api/chats/' + chat.id + '/send', 'POST', { text: 'Create output.txt in this folder' });

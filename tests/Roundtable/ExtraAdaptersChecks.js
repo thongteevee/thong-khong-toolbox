@@ -59,17 +59,24 @@ const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metr
   assert.deepEqual(EXTRA_ADAPTERS.opencode.args({ model: 'default', workdir: 'C:\\repo' }), ['run', '--format', 'json', '--dir', 'C:\\repo']);
   assert.deepEqual(EXTRA_ADAPTERS.qwen.args({ model: 'default', write: true }), ['-p', '--output-format', 'stream-json']);
   assert.deepEqual(EXTRA_ADAPTERS.kiro.args({ model: 'default', write: false }), ['chat', '--no-interactive']);
-  assert.deepEqual(EXTRA_ADAPTERS.kilo.args({ model: 'default', write: true }), ['run']);
+  assert.deepEqual(EXTRA_ADAPTERS.kilo.args({ model: 'default', write: true }), ['run', '--format', 'json', '--agent', 'ask', '-m', 'kilo/kilo-auto/free']);
+  assert.deepEqual(EXTRA_ADAPTERS.kilo.args({ model: 'kilo/openrouter/free', effort: 'high', folder: 'C:\\repo', write: true }), ['run', '--format', 'json', '--agent', 'ask', '--dir', 'C:\\repo', '-m', 'kilo/openrouter/free', '--variant', 'high']);
 
   assert.deepEqual(parseStreamEvent({ type: 'text', part: { text: 'OpenCode chunk' } }), { delta: 'OpenCode chunk' });
   assert.deepEqual(parseStreamEvent({ type: 'content', chunk: 'Qwen chunk' }), { delta: 'Qwen chunk' });
   assert.deepEqual(parseStreamEvent({ type: 'assistant', message: { content: [{ text: 'Cursor chunk' }] } }), { delta: 'Cursor chunk' });
   assert.deepEqual(parseStreamEvent({ type: 'error', data: { message: 'Auth failed' } }), { error: 'Auth failed' });
+  assert.deepEqual(parseStreamEvent({ type: 'error', error: { name: 'APIError', data: { message: 'You need to sign in to use this model.' } } }), { error: 'You need to sign in to use this model.' });
 
   assert.deepEqual(usageFromEvent('opencode', { type: 'step_finish', part: { usage: { input_tokens: 40, output_tokens: 12, cached_input_tokens: 5 } } }), {
     input: 40,
     output: 12,
     cached: 5,
+  });
+  assert.deepEqual(usageFromEvent('kilo', { type: 'step_finish', part: { tokens: { input: 256, output: 10, cache: { read: 11136, write: 0 } } } }), {
+    input: 256,
+    output: 10,
+    cached: 11136,
   });
 
   // Verify checkExtraSignIn isolated fixtures:

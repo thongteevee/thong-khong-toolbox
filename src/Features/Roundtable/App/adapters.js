@@ -6,9 +6,9 @@
 // models: suggestions shown in the UI ('default' = whatever the CLI picks). You can also type any model name.
 const opt = (flag, v) => (v && v !== 'default' ? [flag, v] : []);
 // Optional AIs, verified to answer read-only in chat (no shell, no file writes). Off until installed and turned on.
-// Cursor, OpenCode, Qwen, Kiro and Kilo can be installed from Settings but are not in chats until they are verified.
+// Cursor, OpenCode, Qwen and Kiro can be installed from Settings but are not in chats until they are verified.
 const { EXTRA_ADAPTERS } = require('./cli-adapters');
-const CHAT_EXTRAS = ['grok', 'copilot', 'ollama'];
+const CHAT_EXTRAS = ['grok', 'copilot', 'ollama', 'kilo'];
 
 module.exports = {
   claude: {
