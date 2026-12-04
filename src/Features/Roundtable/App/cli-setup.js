@@ -13,6 +13,7 @@ const CLI_TOOLS = {
     command: 'claude',
     installKind: 'package',
     installCommand: 'npm install -g @anthropic-ai/claude-code',
+    updateCommand: 'npm install -g @anthropic-ai/claude-code@latest',
     loginCommand: 'claude',
     docsUrl: 'https://docs.anthropic.com/en/docs/claude-code/setup',
     freeNote: 'Claude Pro/Max account login or Anthropic API key.',
@@ -22,6 +23,7 @@ const CLI_TOOLS = {
     command: 'codex',
     installKind: 'package',
     installCommand: 'npm install -g @openai/codex',
+    updateCommand: 'npm install -g @openai/codex@latest',
     loginCommand: 'codex login',
     docsUrl: 'https://developers.openai.com/codex/cli',
     freeNote: 'ChatGPT Plus/Pro login or OpenAI API key.',
@@ -31,6 +33,7 @@ const CLI_TOOLS = {
     command: 'agy',
     installKind: 'script',
     installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    updateCommand: 'agy update',
     loginCommand: 'agy',
     docsUrl: 'https://antigravity.google/docs/cli/install',
     freeNote: 'Google AI Pro/Ultra login or Gemini API key.',
@@ -40,6 +43,7 @@ const CLI_TOOLS = {
     command: 'grok',
     installKind: 'script',
     installCommand: 'irm https://x.ai/cli/install.ps1 | iex', // Verified: x.ai CLI docs (`https://x.ai/cli`), installed locally at ~/.grok/bin/grok.exe
+    updateCommand: 'grok update',
     loginCommand: 'grok',
     docsUrl: 'https://x.ai/cli',
     freeNote: 'Free xAI promotional account browser login or xAI API key.',
@@ -49,6 +53,7 @@ const CLI_TOOLS = {
     command: 'copilot',
     installKind: 'package',
     installCommand: 'npm install -g @github/copilot', // Verified: https://docs.github.com/en/copilot/get-started/cli-quickstart#installation (or `winget install GitHub.Copilot`)
+    updateCommand: 'npm install -g @github/copilot@latest',
     loginCommand: 'copilot',
     docsUrl: 'https://docs.github.com/en/copilot/get-started/cli-quickstart#installation',
     freeNote: 'GitHub Free / Student / Pro (/login) or GitHub token.',
@@ -67,6 +72,7 @@ const CLI_TOOLS = {
     command: 'ollama',
     installKind: 'package',
     installCommand: 'winget install Ollama.Ollama --accept-package-agreements --accept-source-agreements',
+    updateCommand: 'winget upgrade Ollama.Ollama --accept-package-agreements --accept-source-agreements',
     loginCommand: 'ollama pull llama3.2',
     docsUrl: 'https://ollama.com/download/windows',
     freeNote: '100% free local open models; no API key required.',
@@ -76,6 +82,7 @@ const CLI_TOOLS = {
     command: 'opencode',
     installKind: 'package',
     installCommand: 'npm install -g opencode-ai',
+    updateCommand: 'npm install -g opencode-ai@latest',
     loginCommand: 'opencode auth login',
     docsUrl: 'https://opencode.ai/docs',
     freeNote: 'Free OpenCode Zen models or local Ollama.',
@@ -85,6 +92,7 @@ const CLI_TOOLS = {
     command: 'qwen',
     installKind: 'package',
     installCommand: 'npm install -g @qwen-code/qwen-code@latest',
+    updateCommand: 'npm install -g @qwen-code/qwen-code@latest',
     loginCommand: 'qwen',
     docsUrl: 'https://github.com/QwenLM/qwen-code',
     freeNote: 'Qwen account or local/OpenAI-compatible endpoint.',
@@ -103,6 +111,7 @@ const CLI_TOOLS = {
     command: 'kilo',
     installKind: 'package',
     installCommand: 'npm install -g @kilocode/cli', // Verified: https://kilo.ai/docs/code-with-ai/platforms/cli
+    updateCommand: 'npm install -g @kilocode/cli@latest',
     loginCommand: 'kilo',
     docsUrl: 'https://kilo.ai/docs/code-with-ai/platforms/cli',
     freeNote: 'Open-source CLI; /connect or OpenRouter/BYOK.',
@@ -210,10 +219,11 @@ function buildPathPrefix(extraDirs = []) {
   return extraDirs.length ? `$env:PATH = '${extraDirs.map((d) => d.replace(/'/g, "''")).join(path.delimiter)}' + [IO.Path]::PathSeparator + $env:PATH\n` : '';
 }
 
-function buildInstallScript(id, extraDirs = []) {
+function buildInstallScript(id, extraDirs = [], action = 'install') {
   const tool = CLI_TOOLS[id];
   if (!tool) throw new Error(`Unknown CLI tool "${id}"`);
-  return `${buildPathPrefix(extraDirs)}$ErrorActionPreference = 'Stop'\n${tool.installCommand}\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n`;
+  const cmd = action === 'update' ? (tool.updateCommand || tool.installCommand) : tool.installCommand;
+  return `${buildPathPrefix(extraDirs)}$ErrorActionPreference = 'Stop'\n${cmd}\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n`;
 }
 
 function buildLoginScript(id, extraDirs = []) {
@@ -244,7 +254,9 @@ function getToolsStatus(keyStore, options = {}) {
         freeNote: meta.freeNote,
         installKind: meta.installKind || 'package',
         installCommand: meta.installCommand,
+        updateCommand: meta.updateCommand || meta.installCommand,
         canAutoInstall: Boolean(meta.installCommand),
+        canUpdate: Boolean(meta.updateCommand || meta.installCommand),
         canLogin: Boolean(meta.loginCommand),
         mode: ks.mode || connectionMode,
         explicitMode: ks.explicitMode || null,
@@ -295,35 +307,50 @@ async function callHostBridge(route, payload, { env = process.env, fetchImpl = f
   return data;
 }
 
-async function installTool(id, { onLog, signal, spawnFn = spawn, platform = process.platform, env = process.env, fetchImpl = fetch, confirmScript = false } = {}) {
+async function installTool(id, { action = 'install', onLog, onProgress, signal, spawnFn = spawn, platform = process.platform, env = process.env, fetchImpl = fetch, confirmScript = false } = {}) {
   const tool = CLI_TOOLS[id];
   if (!tool) throw new Error(`Unknown CLI tool "${id}"`);
+  const isUpdate = action === 'update';
+  const cmd = isUpdate ? (tool.updateCommand || tool.installCommand) : tool.installCommand;
+  const usesScript = tool.installKind === 'script' && (!isUpdate || !tool.updateCommand);
 
   // Security: remote script installers (`irm | iex`) must never run unattended unless explicitly confirmed.
-  if (tool.installKind === 'script' && !confirmScript) {
+  if (usesScript && !confirmScript) {
     throw new Error(`${tool.name} uses a vendor PowerShell installer script (${tool.docsUrl}). Confirm script installation before running.`);
   }
 
-  // When launched from the C# Windows Toolbox app, delegate installation to Toolbox's native Win32 process bridge.
-  const bridged = await callHostBridge('/install', { id, confirmScript: Boolean(confirmScript) }, { env, fetchImpl, signal });
-  if (bridged) {
-    if (Array.isArray(bridged.logs) && onLog) bridged.logs.forEach(onLog);
-    refreshWindowsPathSync({ env, platform });
-    return { ok: true, via: 'toolbox-host', path: bridged.path || findCliOnPath(tool.command, { env, platform }), logs: (bridged.logs || []).join('\n') };
+  onProgress?.({ stage: 'starting', percent: 10, message: `${isUpdate ? 'Updating' : 'Installing'} ${tool.name}…` });
+
+  // When launched from the C# Windows Toolbox app, delegate install to Toolbox's native Win32 process bridge.
+  if (!isUpdate) {
+    const bridged = await callHostBridge('/install', { id, confirmScript: Boolean(confirmScript) }, { env, fetchImpl, signal });
+    if (bridged) {
+      if (Array.isArray(bridged.logs) && onLog) bridged.logs.forEach(onLog);
+      onProgress?.({ stage: 'done', percent: 100, message: `${tool.name} installed ✓` });
+      refreshWindowsPathSync({ env, platform });
+      return { ok: true, via: 'toolbox-host', path: bridged.path || findCliOnPath(tool.command, { env, platform }), logs: (bridged.logs || []).join('\n') };
+    }
   }
 
   return new Promise((resolve, reject) => {
     const dirs = extraSearchDirs({ env, platform });
     const child = platform === 'win32'
-      ? spawnFn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShell(buildInstallScript(id, dirs))], { windowsHide: true })
-      : spawnFn('sh', ['-lc', tool.installCommand]);
+      ? spawnFn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShell(buildInstallScript(id, dirs, action))], { windowsHide: true })
+      : spawnFn('sh', ['-lc', cmd]);
     let logs = '';
+    let pct = 20;
+    onProgress?.({ stage: 'running', percent: pct, message: `Running: ${cmd}` });
     const emit = (chunk) => {
       const text = String(chunk || '');
       logs += text;
-      if (onLog) text.split(/\r?\n/).filter(Boolean).forEach(onLog);
+      const lines = text.split(/\r?\n/).filter(Boolean);
+      for (const line of lines) {
+        onLog?.(line);
+        pct = /added|installed|updated|successfully/i.test(line) ? Math.max(pct, 85) : Math.min(82, pct + 4);
+        onProgress?.({ stage: 'running', percent: pct, message: line.slice(0, 120) });
+      }
     };
-    const abort = () => { try { child.kill(); } catch {} reject(new Error('Install cancelled')); };
+    const abort = () => { try { child.kill(); } catch {} reject(new Error(isUpdate ? 'Update cancelled' : 'Install cancelled')); };
     signal?.addEventListener('abort', abort, { once: true });
     child.stdout?.on('data', emit);
     child.stderr?.on('data', emit);
@@ -332,9 +359,11 @@ async function installTool(id, { onLog, signal, spawnFn = spawn, platform = proc
       signal?.removeEventListener('abort', abort);
       if (signal?.aborted) return;
       if (code === 0) {
+        onProgress?.({ stage: 'verifying', percent: 94, message: 'Refreshing PATH & checking binary…' });
         refreshWindowsPathSync({ env, platform });
+        onProgress?.({ stage: 'done', percent: 100, message: `${tool.name} ${isUpdate ? 'updated' : 'installed'} ✓` });
         resolve({ ok: true, via: 'node', path: findCliOnPath(tool.command, { env, platform }), logs });
-      } else reject(new Error(`${tool.name} install exited with code ${code}`));
+      } else reject(new Error(`${tool.name} ${isUpdate ? 'update' : 'install'} exited with code ${code}`));
     });
   });
 }

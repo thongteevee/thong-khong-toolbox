@@ -105,6 +105,19 @@ function fakeSpawn(exitCode = 0, outLine = 'Installed OK\n') {
   assert.equal(fallbackRes.ok, true);
   assert.equal(fallbackRes.via, 'node');
 
+  // Verify update action uses updateCommand and emits live progress percentages:
+  assert.ok(buildInstallScript('claude', [], 'update').includes('@anthropic-ai/claude-code@latest'));
+  const progressEvents = [];
+  const updateRes = await installTool('claude', {
+    action: 'update',
+    spawnFn: fakeSpawn(0, 'added 1 package\n'),
+    onProgress: (p) => progressEvents.push(p),
+    platform: 'win32',
+  });
+  assert.equal(updateRes.ok, true);
+  assert.equal(progressEvents[0].percent, 10);
+  assert.equal(progressEvents.at(-1).percent, 100);
+
   console.log('Passed webapp CLI setup status, installer/login scripts, mock spawn install, and API key store merge.');
   console.log('Preserved fixture:', fixtureRoot);
 })();

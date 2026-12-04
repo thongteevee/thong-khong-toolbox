@@ -56,34 +56,118 @@ export function mount(root, { api, onStatusChange } = {}) {
     modeWrap.append(label, cliBtn, apiBtn);
   }
 
-  function buildActions(tool) {
+  async function runToolStream(tool, action, body, ui) {
+    const { box, label, pctEl, barFill, logEl } = ui;
+    box.hidden = false;
+    box.classList.remove('err');
+    label.textContent = `${action === 'update' ? 'Updating' : 'Installing'} ${tool.name}…`;
+    pctEl.textContent = '5%';
+    barFill.style.width = '5%';
+    logEl.textContent = '';
+
+    const canFetch = typeof window !== 'undefined' && typeof window.fetch === 'function';
+    if (!canFetch) {
+      await api(`/api/tools/${tool.id}/${action}`, { method: 'POST', body });
+      pctEl.textContent = '100%';
+      barFill.style.width = '100%';
+      return;
+    }
+
+    const res = await window.fetch(`/api/tools/${tool.id}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, stream: true }),
+    });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.error || res.statusText || 'Request failed');
+    }
+    if (!res.body) {
+      await res.json().catch(() => ({}));
+      pctEl.textContent = '100%';
+      barFill.style.width = '100%';
+      return;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const lines = [];
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const raw = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!raw) continue;
+        let ev;
+        try { ev = JSON.parse(raw); } catch { continue; }
+        if (ev.type === 'progress') {
+          if (typeof ev.percent === 'number') {
+            pctEl.textContent = `${Math.round(ev.percent)}%`;
+            barFill.style.width = `${Math.max(4, Math.min(100, ev.percent))}%`;
+          }
+          if (ev.message) label.textContent = ev.message;
+        } else if (ev.type === 'log' && ev.line) {
+          lines.push(ev.line);
+          if (lines.length > 30) lines.shift();
+          logEl.textContent = lines.join('\n');
+          logEl.scrollTop = logEl.scrollHeight;
+        } else if (ev.type === 'error') {
+          throw new Error(ev.error || 'Operation failed.');
+        }
+      }
+    }
+    pctEl.textContent = '100%';
+    barFill.style.width = '100%';
+  }
+
+  function buildActions(tool, progressUi) {
     const actions = el('div', 'tool-actions');
     if (local === false) return actions; // install, sign-in and keys are changed on this PC only
-    if (!tool.installed && tool.canAutoInstall) {
-      const isScript = tool.installKind === 'script';
-      const installBtn = el('button', 'btn-primary', tool.canLogin ? 'Install & Sign in' : 'Install');
-      installBtn.onclick = async () => {
-        if (isScript && typeof window !== 'undefined' && window.rtDialog) {
-          const ok = await window.rtDialog.confirm({
-            title: `Install ${tool.name}`,
-            message: `Run this official installer command? Docs: ${tool.docsUrl || ''}`,
-            detail: tool.installCommand || '',
-            confirmText: 'Run installer',
-          });
-          if (!ok) return;
-        }
-        installBtn.disabled = true;
-        await runAction(`Installing ${tool.name}…`, async () => {
-          await api(`/api/tools/${tool.id}/install`, { method: 'POST', body: isScript ? { confirmScript: true } : {} });
-          if (tool.canLogin) await api(`/api/tools/${tool.id}/login`, { method: 'POST' });
+    const runPackageAction = async (action, btn) => {
+      const isScript = tool.installKind === 'script' && (action === 'install' || tool.updateCommand === tool.installCommand);
+      if (isScript && typeof window !== 'undefined' && window.rtDialog) {
+        const ok = await window.rtDialog.confirm({
+          title: `${action === 'update' ? 'Update' : 'Install'} ${tool.name}`,
+          message: `Run this official command? Docs: ${tool.docsUrl || ''}`,
+          detail: (action === 'update' ? tool.updateCommand : tool.installCommand) || '',
+          confirmText: action === 'update' ? 'Run update' : 'Run installer',
         });
-        installBtn.disabled = false;
-      };
+        if (!ok) return;
+      }
+      btn.disabled = true;
+      stateEl.textContent = `${action === 'update' ? 'Updating' : 'Installing'} ${tool.name}…`;
+      try {
+        await runToolStream(tool, action, isScript ? { confirmScript: true } : {}, progressUi);
+        if (action === 'install' && tool.canLogin) await api(`/api/tools/${tool.id}/login`, { method: 'POST' });
+        await refresh();
+        onStatusChange?.();
+      } catch (error) {
+        progressUi.box.hidden = false;
+        progressUi.box.classList.add('err');
+        progressUi.label.textContent = error.message || `${action} failed.`;
+        stateEl.textContent = error.message || 'Action failed.';
+        btn.disabled = false;
+      }
+    };
+    if (!tool.installed && tool.canAutoInstall) {
+      const installBtn = el('button', 'btn-primary', tool.canLogin ? 'Install & Sign in' : 'Install');
+      installBtn.onclick = () => runPackageAction('install', installBtn);
       actions.append(installBtn);
-    } else if (tool.installed && tool.canLogin) {
-      const loginBtn = el('button', 'btn-secondary', 'Sign in');
-      loginBtn.onclick = () => runAction(`Opening sign-in for ${tool.name}…`, () => api(`/api/tools/${tool.id}/login`, { method: 'POST' }));
-      actions.append(loginBtn);
+    } else {
+      if (tool.installed && tool.canLogin) {
+        const loginBtn = el('button', 'btn-secondary', 'Sign in');
+        loginBtn.onclick = () => runAction(`Opening sign-in for ${tool.name}…`, () => api(`/api/tools/${tool.id}/login`, { method: 'POST' }));
+        actions.append(loginBtn);
+      }
+      if (tool.installed && tool.canAutoInstall) {
+        const updateBtn = el('button', 'btn-secondary', 'Update');
+        updateBtn.title = tool.updateCommand || tool.installCommand || 'Update CLI to latest';
+        updateBtn.onclick = () => runPackageAction('update', updateBtn);
+        actions.append(updateBtn);
+      }
     }
 
     const cliToggle = el('button', tool.mode === 'cli' ? 'btn-mini on' : 'btn-mini', 'Account');
@@ -137,6 +221,21 @@ export function mount(root, { api, onStatusChange } = {}) {
     return keyRow;
   }
 
+  function buildProgressBox() {
+    const box = el('div', 'tool-progress');
+    box.hidden = true;
+    const head = el('div', 'tool-progress-head');
+    const label = el('span', 'tool-progress-label', '');
+    const pctEl = el('span', 'tool-progress-pct', '');
+    head.append(label, pctEl);
+    const bar = el('div', 'tool-progress-bar');
+    const barFill = el('i');
+    bar.append(barFill);
+    const logEl = el('pre', 'tool-progress-log', '');
+    box.append(head, bar, logEl);
+    return { box, label, pctEl, barFill, logEl };
+  }
+
   function renderTools(tools) {
     listEl.replaceChildren();
     for (const tool of tools) {
@@ -149,7 +248,8 @@ export function mount(root, { api, onStatusChange } = {}) {
         soon.title = 'You can install and sign in now. It joins chats once Roundtable has checked it answers safely (read-only).';
         head.append(soon);
       }
-      card.append(head, el('div', 'tool-note small', tool.freeNote || ''), buildActions(tool));
+      const progressUi = buildProgressBox();
+      card.append(head, el('div', 'tool-note small', tool.freeNote || ''), buildActions(tool, progressUi), progressUi.box);
       if (local !== false) card.append(buildKeyRow(tool));
       listEl.append(card);
     }

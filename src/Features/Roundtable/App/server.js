@@ -1327,15 +1327,41 @@ const server = http.createServer(async (req, res) => {
       data.tools = data.tools.map((t) => ({ ...t, inChat: !!ADAPTERS[t.id], core: CORE_IDS.includes(t.id) }));
       return json(res, { ...data, local });
     }
-    const toolMatch = p.match(/^\/api\/tools\/([a-z]+)\/(install|login)$/);
+    const toolMatch = p.match(/^\/api\/tools\/([a-z]+)\/(install|update|login)$/);
     if (toolMatch && req.method === 'POST') {
       if (!local) return json(res, { error: 'Install and sign in from Roundtable on this PC.' }, 403);
       const [, id, what] = toolMatch;
       try {
         if (what === 'login') return json(res, await launchToolLogin(id));
         const b = await readBody(req).catch(() => ({}));
+        if (b.stream === true) {
+          const { CLI_TOOLS } = require('./cli-setup');
+          const tool = CLI_TOOLS[id];
+          if (!tool) return json(res, { error: `Unknown CLI tool "${id}"` }, 400);
+          const usesScript = tool.installKind === 'script' && (what === 'install' || !tool.updateCommand);
+          if (usesScript && b.confirmScript !== true) {
+            return json(res, { error: `${tool.name} uses a vendor PowerShell installer script (${tool.docsUrl}). Confirm script installation before running.` }, 400);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache' });
+          const emit = (obj) => { if (!res.writableEnded) res.write(JSON.stringify(obj) + '\n'); };
+          const logs = [];
+          try {
+            const result = await installTool(id, {
+              action: what,
+              confirmScript: b.confirmScript === true,
+              onLog: (line) => { const s = String(line); logs.push(s); emit({ type: 'log', line: s }); },
+              onProgress: (prog) => emit({ type: 'progress', ...prog }),
+            });
+            refreshWindowsPathSync();
+            if (ADAPTERS[id]) await checkSignIn(id).catch(() => {});
+            emit({ type: 'done', ok: true, via: result.via, path: result.path || null, installed: !!ADAPTERS[id] && installed(id), logs: logs.slice(-40).join('\n') });
+          } catch (e) {
+            emit({ type: 'error', error: e.message });
+          } finally { res.end(); }
+          return;
+        }
         const logs = [];
-        const result = await installTool(id, { confirmScript: b.confirmScript === true, onLog: (line) => logs.push(String(line)) });
+        const result = await installTool(id, { action: what, confirmScript: b.confirmScript === true, onLog: (line) => logs.push(String(line)) });
         refreshWindowsPathSync();
         if (ADAPTERS[id]) await checkSignIn(id).catch(() => {});
         return json(res, { ok: true, via: result.via, path: result.path || null, installed: !!ADAPTERS[id] && installed(id), logs: logs.slice(-40).join('\n') });

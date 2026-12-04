@@ -160,6 +160,24 @@ let server, browser;
   const hitText = await page.locator('#messageHits .hit .hit-s').first().textContent();
   assert(hitText.includes('a < b & c') && !hitText.includes('&lt;'), 'Search highlight corrupted HTML entities: ' + hitText);
   await search.press('Escape');
+  // Verify Settings -> AI tools shows Update button on installed CLI and renders streaming progress bar on action.
+  await page.locator('#openAppSettings').click();
+  await page.locator('#appSettings .app-nav [data-pane="signins"]').click();
+  await page.waitForSelector('#toolsPanel .tool-card');
+  const firstUpdateBtn = page.locator('#toolsPanel .tool-card button', { hasText: 'Update' }).first();
+  if (await firstUpdateBtn.count()) {
+    await page.route('**/api/tools/*/update', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/x-ndjson',
+      body: JSON.stringify({ type: 'progress', percent: 45, message: 'Downloading update…' }) + '\n' +
+        JSON.stringify({ type: 'log', line: 'updated 1 package' }) + '\n' +
+        JSON.stringify({ type: 'done', ok: true, installed: true }) + '\n',
+    }));
+    await firstUpdateBtn.click();
+    await page.waitForFunction(() => document.querySelector('#toolsPanel .tool-badge.ok'));
+    await page.unroute('**/api/tools/*/update');
+  }
+  await page.locator('#closeAppSettings').click();
   await page.screenshot({ path: path.join(root, 'clean-chat.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload({ waitUntil: 'networkidle' });
