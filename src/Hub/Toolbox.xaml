@@ -355,10 +355,8 @@
   <Grid x:Name="Pages" Grid.Row="2" Grid.Column="1" Margin="20,0">
     <ContentControl x:Name="WinOptPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <ContentControl x:Name="RoundtablePage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-    <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="760"/></Grid.ColumnDefinitions>
-        <StackPanel Margin="0,22,8,12">
+    <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <StackPanel Margin="0,22,0,12">
           <Grid x:Name="AppsHeader" Margin="0,0,0,12">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="AppsTitle" Text="Apps" FontSize="29" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,20,6"/>
@@ -444,7 +442,6 @@
             </StackPanel>
           </Border>
         </StackPanel>
-      </Grid>
     </ScrollViewer>
     <Border x:Name="WeekPage" Style="{StaticResource Surface}" Visibility="Collapsed">
       <Grid>

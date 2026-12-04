@@ -2,7 +2,9 @@ using System;
 using System.Diagnostics;
 using System.Reflection;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Markup;
 using System.Windows.Threading;
 using Toolbox.Roundtable;
 
@@ -24,6 +26,7 @@ namespace Toolbox.Tests
             Require(starts == 0 && opens == 0 && button.Content.ToString().Contains("Start"), "Opening the page started the server.");
             Invoke(view, "Launch");
             Require(starts == 1 && opens == 0 && button.Content.ToString().Contains("Launch"), "Start did not remain separate from Launch.");
+            CheckLayout(view, button);
             Invoke(view, "Launch");
             Require(starts == 1 && opens == 1, "Launch restarted the server or failed to open the window.");
             // A server stopped externally after polling must not restart on a stale Launch click.
@@ -41,6 +44,45 @@ namespace Toolbox.Tests
             var diagnostics = (Expander)typeof(RoundtableView).GetField("diagnostics", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(failed);
             Require(details.Text.Contains("Fixture startup failure") && diagnostics.IsExpanded, "Startup failure lost its inline reason or diagnostic log.");
             Console.WriteLine("Passed explicit Start, separate Launch, stale-state guard, Stop, and no automatic server startup.");
+        }
+
+        private static Border CardOf(FrameworkElement control)
+        {
+            while (control != null && !(control is Border)) control = control.Parent as FrameworkElement;
+            return (Border)control;
+        }
+
+        private static void CheckLayout(RoundtableView view, Button launch)
+        {
+            Grid hub;
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Toolbox.xaml"))
+                hub = (Grid)XamlReader.Load(stream);
+            var host = (ContentControl)hub.FindName("RoundtablePage");
+            ((ScrollViewer)hub.FindName("HomePage")).Visibility = Visibility.Collapsed;
+            host.Visibility = Visibility.Visible;
+            host.Content = view;
+            var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var folder = (Button)typeof(RoundtableView).GetField("openData", flags).GetValue(view);
+            var prefs = CardOf((TextBox)typeof(RoundtableView).GetField("userName", flags).GetValue(view));
+            var tools = CardOf((StackPanel)typeof(RoundtableView).GetField("requirements", flags).GetValue(view));
+            var hero = CardOf(launch);
+            var scroll = (ScrollViewer)view.Content;
+            foreach (var width in new[] { 1144, 425, 905 })
+            {
+                hub.Measure(new Size(width, 800));
+                hub.Arrange(new Rect(0, 0, width, 800));
+                hub.UpdateLayout();
+                Require(Math.Abs(hero.ActualWidth - scroll.ViewportWidth) <= 1 && hero.ActualWidth > host.ActualWidth - 32,
+                    "Launch card did not fill the visible page at width " + width);
+                var end = folder.TranslatePoint(new Point(folder.ActualWidth, folder.ActualHeight), hero);
+                Require(end.X <= hero.ActualWidth - hero.Padding.Right + 1 && end.Y <= hero.ActualHeight - hero.Padding.Bottom + 1,
+                    "Open chats folder overflowed the launch card at width " + width);
+                var toolsStart = tools.TranslatePoint(new Point(), prefs);
+                if (width == 425)
+                    Require(toolsStart.Y >= prefs.ActualHeight && folder.TranslatePoint(new Point(), launch).Y >= launch.ActualHeight, "Narrow launcher did not stack its cards and actions.");
+                else
+                    Require(toolsStart.X >= prefs.ActualWidth && Math.Abs(toolsStart.Y) < 1 && Math.Abs(folder.TranslatePoint(new Point(), launch).Y) < 1, "Wide launcher did not align its cards and actions.");
+            }
         }
 
         private static void Invoke(RoundtableView view, string method)

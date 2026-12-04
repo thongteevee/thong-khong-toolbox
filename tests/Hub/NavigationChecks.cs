@@ -17,14 +17,16 @@ namespace Toolbox.Tests
             var root = (Grid)((ScrollViewer)window.Content).Content;
             var catalog = (ItemsControl)root.FindName("AppCatalog");
             var search = (TextBox)root.FindName("AppSearch");
-            var header = (Grid)root.FindName("AppsHeader");
+            var home = (ScrollViewer)root.FindName("HomePage");
             var switcher = (Border)root.FindName("AppViewSwitch");
-            foreach (var width in new[] { 280, 720 })
+            foreach (var width in new[] { 320, 1040, 720 })
             {
-                header.Measure(new Size(width, double.PositiveInfinity));
-                header.Arrange(new Rect(0, 0, width, header.DesiredSize.Height));
-                Require(Math.Abs(switcher.TranslatePoint(new Point(switcher.ActualWidth, 0), header).X - width) < 1,
-                    "Grid/List should stay aligned to the right at both catalog widths.");
+                home.Measure(new Size(width, 760));
+                home.Arrange(new Rect(0, 0, width, 760));
+                home.UpdateLayout();
+                var right = switcher.TranslatePoint(new Point(switcher.ActualWidth, 0), home).X;
+                Require(home.ViewportWidth > width - 32 && Math.Abs(right - home.ViewportWidth) <= 1,
+                    "Grid/List should align to the right of the Home viewport at width " + width + ".");
             }
             Require(catalog.Items.Count == 3, "Home lost a tool.");
             search.Text = "  wInOpT  ";

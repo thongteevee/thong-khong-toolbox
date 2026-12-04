@@ -54,20 +54,37 @@ namespace Toolbox.Roundtable
             this.openWindow = openWindow ?? RoundtableLauncher.OpenWindow;
             this.stopServer = stopServer ?? (() => launcher.StopAsync());
 
-            var page = new StackPanel { Margin = new Thickness(0, 22, 8, 12), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
+            HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            VerticalContentAlignment = VerticalAlignment.Stretch;
+            var page = new StackPanel { Margin = new Thickness(0, 22, 0, 12) };
             page.Children.Add(new TextBlock { Text = "AI Roundtable", FontSize = 29, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
             page.Children.Add(Caption("Chat with Claude, GPT and Gemini using your connected accounts.", 0, 18));
 
             // Hero card: status + Launch / Stop
             var hero = Card();
-            var heroStack = new StackPanel();
+            var heroStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             heroStack.Children.Add(statusTitle);
             heroStack.Children.Add(statusDetail);
-            var actions = new WrapPanel();
+            var actions = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            for (var i = 0; i < 3; i++)
+            {
+                actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
             launch.SetResourceReference(StyleProperty, "PrimaryButton");
             actions.Children.Add(launch); actions.Children.Add(stop); actions.Children.Add(openData);
-            heroStack.Children.Add(actions);
-            hero.Child = heroStack;
+            Grid.SetColumn(stop, 1);
+            Grid.SetColumn(openData, 2);
+            var toolbar = new Grid();
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition());
+            var actionColumn = new ColumnDefinition { Width = GridLength.Auto };
+            toolbar.ColumnDefinitions.Add(actionColumn);
+            toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            toolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            toolbar.Children.Add(heroStack);
+            toolbar.Children.Add(actions);
+            Grid.SetRow(actions, 1);
+            hero.Child = toolbar;
             page.Children.Add(hero);
 
             // Requirements
@@ -80,7 +97,6 @@ namespace Toolbox.Roundtable
             reqStack.Children.Add(recheck);
             var tools = new Expander { Header = "Tools on this PC", Content = reqStack };
             req.Child = tools;
-            page.Children.Add(req);
 
             // Settings
             var prefs = Card();
@@ -95,7 +111,7 @@ namespace Toolbox.Roundtable
             stopOnClose.Click += delegate { SaveSettings(); };
             prefStack.Children.Add(stopOnClose);
             prefs.Child = prefStack;
-            page.Children.Add(prefs);
+            prefs.VerticalAlignment = VerticalAlignment.Top;
 
             // Version + log
             var about = Card();
@@ -115,9 +131,39 @@ namespace Toolbox.Roundtable
             aboutStack.Children.Add(logBox);
             diagnostics.Content = aboutStack;
             about.Child = diagnostics;
-            page.Children.Add(about);
+            var support = new StackPanel();
+            support.Children.Add(req);
+            support.Children.Add(about);
+            var options = new Grid();
+            options.ColumnDefinitions.Add(new ColumnDefinition());
+            var supportColumn = new ColumnDefinition { Width = new GridLength(0) };
+            options.ColumnDefinitions.Add(supportColumn);
+            options.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            options.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            options.Children.Add(prefs);
+            options.Children.Add(support);
+            Grid.SetRow(support, 1);
+            page.Children.Add(options);
 
-            Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            page.SizeChanged += delegate
+            {
+                var wide = page.ActualWidth >= 760;
+                var oneButtonPerRow = page.ActualWidth < 290;
+                var wrapFolder = page.ActualWidth < 480;
+                Grid.SetColumn(stop, oneButtonPerRow ? 0 : 1);
+                Grid.SetRow(stop, oneButtonPerRow ? 1 : 0);
+                Grid.SetColumn(openData, wrapFolder ? 0 : 2);
+                Grid.SetRow(openData, oneButtonPerRow ? 2 : wrapFolder ? 1 : 0);
+                Grid.SetRow(actions, wide ? 0 : 1);
+                Grid.SetColumn(actions, wide ? 1 : 0);
+                supportColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+                Grid.SetRow(support, wide ? 0 : 1);
+                Grid.SetColumn(support, wide ? 1 : 0);
+                support.Margin = new Thickness(wide ? 12 : 0, 0, 0, 0);
+            };
+
+            Content = new ScrollViewer { Content = page, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
             launch.Click += async delegate { await Launch(); };
             stop.Click += async delegate { await Run("Stopping…", () => this.stopServer()); };
