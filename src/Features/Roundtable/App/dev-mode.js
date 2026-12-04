@@ -578,6 +578,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
 function suggestTestCmd(folder) {
   try {
     if (!folder || !fs.existsSync(folder)) return '';
+    if (fs.existsSync(path.join(folder, 'Test-RoundtableBuild.ps1'))) return 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\Test-RoundtableBuild.ps1';
     if (fs.existsSync(path.join(folder, 'Test-Roundtable.ps1'))) return 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\Test-Roundtable.ps1';
     if (fs.existsSync(path.join(folder, 'package.json'))) {
       const pkg = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8'));

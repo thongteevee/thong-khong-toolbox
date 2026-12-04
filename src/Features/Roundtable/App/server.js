@@ -1468,8 +1468,9 @@ const server = http.createServer(async (req, res) => {
       const qFolder = String(new URL(req.url, 'http://x').searchParams.get('folder') || '').trim().replace(/^"(.*)"$/, '$1');
       if (!folderOk(qFolder)) return json(res, { error: 'Enter the full path to an existing folder on this PC.' }, 400);
       const resolved = path.resolve(qFolder);
-      const isGitRepo = await new Promise((resolve) => execFile('git', ['rev-parse', '--show-toplevel'], { cwd: resolved, windowsHide: true }, (err) => resolve(!err)));
-      return json(res, { folder: resolved, isGitRepo, suggestedTestCmd: suggestTestCmd(resolved) });
+      const root = await new Promise((resolve) => execFile('git', ['rev-parse', '--show-toplevel'], { cwd: resolved, windowsHide: true },
+        (err, stdout) => resolve(err ? null : path.resolve(stdout.trim()))));
+      return json(res, { folder: resolved, isGitRepo: !!root, suggestedTestCmd: suggestTestCmd(root || resolved) });
     }
     if (p === '/api/app-settings' && req.method === 'GET') return json(res, readAppSettings());
     if (p === '/api/app-settings' && req.method === 'PUT') return json(res, writeAppSettings(await readBody(req)));
