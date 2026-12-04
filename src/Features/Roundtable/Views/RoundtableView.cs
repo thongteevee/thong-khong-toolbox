@@ -23,6 +23,9 @@ namespace Toolbox.Roundtable
         private readonly Button openData = new Button { Content = "Open chats folder", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
         private readonly StackPanel requirements = new StackPanel();
         private readonly TextBlock versionText = new TextBlock();
+        private readonly Expander diagnostics = new Expander { Header = "Installation details" };
+        private readonly Button showLog = new Button { Content = "Show log" };
+        private readonly string bundledVersion = RoundtableLauncher.BundledVersion();
         private readonly TextBox userName = new TextBox { Padding = new Thickness(8, 6, 8, 6), MinWidth = 220 };
         private readonly CheckBox stopOnClose = new CheckBox { Content = "Stop the AI server when I close Toolbox", Margin = new Thickness(0, 10, 0, 0) };
         private readonly TextBox logBox = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Consolas"), FontSize = 12, Height = 160,
@@ -30,6 +33,7 @@ namespace Toolbox.Roundtable
         private readonly StringBuilder logText = new StringBuilder();
         private readonly DispatcherTimer poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         private bool busy;
+        private int stateRevision;
         private string lastError;
         private bool serverRunning;
         private readonly Func<bool> checkServer;
@@ -52,7 +56,7 @@ namespace Toolbox.Roundtable
 
             var page = new StackPanel { Margin = new Thickness(0, 22, 8, 12), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
             page.Children.Add(new TextBlock { Text = "AI Roundtable", FontSize = 29, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
-            page.Children.Add(Caption("Claude, GPT and Gemini in one group chat with projects, live debates and graphs. Runs on your own Claude, ChatGPT and Google AI plans.", 0, 18));
+            page.Children.Add(Caption("Chat with Claude, GPT and Gemini using your connected accounts.", 0, 18));
 
             // Hero card: status + Launch / Stop
             var hero = Card();
@@ -69,20 +73,20 @@ namespace Toolbox.Roundtable
             // Requirements
             var req = Card();
             var reqStack = new StackPanel();
-            reqStack.Children.Add(Title("What it needs"));
             reqStack.Children.Add(Caption("These checks find tools installed on this PC. After launch, open Chat settings → Tools → Check sign-ins to verify your AI accounts.", 0, 10));
             reqStack.Children.Add(requirements);
             var recheck = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
             recheck.Click += delegate { RenderRequirements(); };
             reqStack.Children.Add(recheck);
-            req.Child = reqStack;
+            var tools = new Expander { Header = "Tools on this PC", Content = reqStack };
+            req.Child = tools;
             page.Children.Add(req);
 
             // Settings
             var prefs = Card();
             var prefStack = new StackPanel();
             prefStack.Children.Add(Title("Settings"));
-            prefStack.Children.Add(new Label { Content = "Your name in chats" });
+            prefStack.Children.Add(new Label { Content = "Your name in chats", Target = userName });
             userName.Text = settings.UserName ?? "";
             userName.HorizontalAlignment = HorizontalAlignment.Left;
             userName.LostFocus += delegate { SaveSettings(); };
@@ -90,19 +94,16 @@ namespace Toolbox.Roundtable
             stopOnClose.IsChecked = settings.StopOnClose;
             stopOnClose.Click += delegate { SaveSettings(); };
             prefStack.Children.Add(stopOnClose);
-            prefStack.Children.Add(Caption("Like a game launcher, closing Toolbox leaves Roundtable running unless you tick this.", 4, 0));
             prefs.Child = prefStack;
             page.Children.Add(prefs);
 
             // Version + log
             var about = Card();
             var aboutStack = new StackPanel();
-            aboutStack.Children.Add(Title("Version"));
             aboutStack.Children.Add(versionText);
             var aboutActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             var reinstall = new Button { Content = "Repair install", Margin = new Thickness(0, 0, 8, 0) };
             reinstall.Click += async delegate { await Run("Repairing…", () => Task.Run(() => RoundtableLauncher.Install())); };
-            var showLog = new Button { Content = "Show log" };
             showLog.Click += delegate
             {
                 var visible = logBox.Visibility == Visibility.Visible;
@@ -112,7 +113,8 @@ namespace Toolbox.Roundtable
             aboutActions.Children.Add(reinstall); aboutActions.Children.Add(showLog);
             aboutStack.Children.Add(aboutActions);
             aboutStack.Children.Add(logBox);
-            about.Child = aboutStack;
+            diagnostics.Content = aboutStack;
+            about.Child = diagnostics;
             page.Children.Add(about);
 
             Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -122,7 +124,7 @@ namespace Toolbox.Roundtable
             openData.Click += delegate { Guard(RoundtableLauncher.OpenDataFolder); };
             poll.Tick += async delegate { if (!busy && IsVisible) await RefreshState(); };
             IsVisibleChanged += async delegate { if (IsVisible) { poll.Start(); await RefreshState(); } else poll.Stop(); };
-            RenderRequirements();
+            tools.IsExpanded = RenderRequirements();
         }
 
         private async Task Launch()
@@ -143,18 +145,21 @@ namespace Toolbox.Roundtable
         private async Task Run(string message, Func<Task> action)
         {
             if (busy) return;
+            stateRevision++;
             busy = true;
             lastError = null;
             launch.IsEnabled = stop.IsEnabled = false;
-            statusDetail.Text = message;
+            statusTitle.Text = message;
+            statusDetail.Text = "";
             try { await action(); }
             catch (Exception exception)
             {
                 var text = exception.GetBaseException().Message;
                 lastError = text;
                 logBox.Visibility = Visibility.Visible;
+                showLog.Content = "Hide log";
+                diagnostics.IsExpanded = true;
                 AppendLog("Error: " + text);
-                MessageBox.Show(Window.GetWindow(this), text, "AI Roundtable", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             finally { busy = false; }
             await RefreshState(); // C# 5: no await inside finally
@@ -163,24 +168,25 @@ namespace Toolbox.Roundtable
         private async Task RefreshState()
         {
             if (busy) return;
+            var revision = ++stateRevision;
             var up = await Task.Run(checkServer);
-            if (busy) return;
+            if (busy || revision != stateRevision) return;
             serverRunning = up;
             var installed = RoundtableLauncher.InstalledVersion();
-            var bundled = RoundtableLauncher.BundledVersion();
+            var bundled = bundledVersion;
             if (up)
             {
-                statusTitle.Text = "● Running";
+                statusTitle.Text = "Ready to launch";
                 statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
-                statusDetail.Text = "Server running at " + RoundtableLauncher.Url + " . Press Launch to open Roundtable.";
+                statusDetail.Text = "The server is running on this PC.";
             }
             else
             {
                 statusTitle.Text = bundled == null && installed == null ? "Not included in this build" : "Ready to start";
                 statusTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-                statusDetail.Text = "Press Start to start the server. Then press Launch to open Roundtable.";
-                if (lastError != null) { statusTitle.Text = "Action failed"; statusDetail.Text = lastError + " See the log below, then retry."; }
+                statusDetail.Text = bundled == null && installed == null ? "Install a Toolbox release that includes AI Roundtable." : "Start the local server, then choose Launch to open your chats.";
             }
+            if (lastError != null) { statusTitle.Text = "Action failed"; statusDetail.Text = lastError; }
             launch.Content = up ? "▶  Launch" : "▶  Start";
             launch.IsEnabled = !busy && (up || bundled != null || installed != null);
             stop.IsEnabled = !busy && up;
@@ -193,8 +199,9 @@ namespace Toolbox.Roundtable
             if (settings.StopOnClose && await Task.Run(checkServer)) await stopServer();
         }
 
-        private void RenderRequirements()
+        private bool RenderRequirements()
         {
+            bool missing = false;
             requirements.Children.Clear();
             foreach (var item in RoundtableLauncher.CheckRequirements())
             {
@@ -205,6 +212,7 @@ namespace Toolbox.Roundtable
                 row.Children.Add(mark);
                 if (!item.Ok)
                 {
+                    missing = true;
                     var get = new Button { Content = "How to install", MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Top };
                     var link = item.Link;
                     get.Click += delegate { Guard(() => Process.Start(new ProcessStartInfo(link) { UseShellExecute = true })); };
@@ -217,6 +225,7 @@ namespace Toolbox.Roundtable
                 row.Children.Add(text);
                 requirements.Children.Add(row);
             }
+            return missing;
         }
 
         private void SaveSettings()

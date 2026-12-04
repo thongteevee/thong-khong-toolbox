@@ -35,6 +35,11 @@ namespace Toolbox.Tests
             stop.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
             Pump(() => !view.IsWorking && button.Content.ToString().Contains("Start"));
             Require(stops == 1 && starts == 2 && opens == 1, "Stop did not restore Start.");
+            var failed = new RoundtableView(() => false, name => { throw new InvalidOperationException("Fixture startup failure"); });
+            Invoke(failed, "Launch");
+            var details = (TextBlock)typeof(RoundtableView).GetField("statusDetail", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(failed);
+            var diagnostics = (Expander)typeof(RoundtableView).GetField("diagnostics", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(failed);
+            Require(details.Text.Contains("Fixture startup failure") && diagnostics.IsExpanded, "Startup failure lost its inline reason or diagnostic log.");
             Console.WriteLine("Passed explicit Start, separate Launch, stale-state guard, Stop, and no automatic server startup.");
         }
 

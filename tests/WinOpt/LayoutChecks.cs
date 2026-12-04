@@ -201,10 +201,9 @@ internal static class LayoutChecks
         if (activated != 1) throw new Exception("App tile must activate exactly once.");
         grid.IsChecked = true; Layout(root, 1100, 800);
         if (!Children<WrapPanel>(catalog).Any(p => p.IsItemsHost)) throw new Exception("Returning to Grid must restore tiles.");
-        var header = (WrapPanel)root.FindName("AppsHeader");
-        var title = (TextBlock)root.FindName("AppsTitle");
+        var header = (Grid)root.FindName("AppsHeader");
         var toggle = (Border)root.FindName("AppViewSwitch");
-        if (toggle.TranslatePoint(new Point(0, 0), header).X - title.ActualWidth > 25)
-            throw new Exception("View switch should stay beside Apps.");
+        if (Math.Abs(toggle.TranslatePoint(new Point(toggle.ActualWidth, 0), header).X - header.ActualWidth) > 1)
+            throw new Exception("View switch should align with the right edge of the catalog.");
     }
 }

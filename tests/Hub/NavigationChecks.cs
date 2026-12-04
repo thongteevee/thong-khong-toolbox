@@ -17,6 +17,15 @@ namespace Toolbox.Tests
             var root = (Grid)((ScrollViewer)window.Content).Content;
             var catalog = (ItemsControl)root.FindName("AppCatalog");
             var search = (TextBox)root.FindName("AppSearch");
+            var header = (Grid)root.FindName("AppsHeader");
+            var switcher = (Border)root.FindName("AppViewSwitch");
+            foreach (var width in new[] { 280, 720 })
+            {
+                header.Measure(new Size(width, double.PositiveInfinity));
+                header.Arrange(new Rect(0, 0, width, header.DesiredSize.Height));
+                Require(Math.Abs(switcher.TranslatePoint(new Point(switcher.ActualWidth, 0), header).X - width) < 1,
+                    "Grid/List should stay aligned to the right at both catalog widths.");
+            }
             Require(catalog.Items.Count == 3, "Home lost a tool.");
             search.Text = "  wInOpT  ";
             Require(catalog.Items.Count == 1 && ((HomeApp)catalog.Items[0]).Name == "WinOpt", "App name search failed.");

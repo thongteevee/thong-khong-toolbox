@@ -359,9 +359,10 @@
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="760"/></Grid.ColumnDefinitions>
         <StackPanel Margin="0,22,8,12">
-<WrapPanel x:Name="AppsHeader" Margin="0,0,0,12" Orientation="Horizontal">
+          <Grid x:Name="AppsHeader" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="AppsTitle" Text="Apps" FontSize="29" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,20,6"/>
-            <Border x:Name="AppViewSwitch" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,0,6"
+            <Border x:Name="AppViewSwitch" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,6"
                     Background="{DynamicResource SurfaceFill}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="3">
               <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="AppGridView" Content="Grid" GroupName="AppView" IsChecked="True"
@@ -370,7 +371,7 @@
                              AutomationProperties.Name="List view" Style="{StaticResource Navigation}" Margin="0"/>
               </StackPanel>
             </Border>
-          </WrapPanel>
+          </Grid>
           <Border HorizontalAlignment="Left" MaxWidth="380" Margin="0,0,0,14" BorderBrush="{DynamicResource ControlLine}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource SurfaceFill}">
             <DockPanel>
               <Button x:Name="ClearAppSearch" DockPanel.Dock="Right" Content="×" Visibility="Collapsed" ToolTip="Clear search" AutomationProperties.Name="Clear app search" BorderThickness="0" Padding="10,5"/>
@@ -382,7 +383,7 @@
               </Grid>
             </DockPanel>
           </Border>
-          <TextBlock x:Name="NoAppsFound" Text="No apps found." Visibility="Collapsed" Style="{StaticResource Caption}" Margin="0,0,0,12"/>
+          <TextBlock x:Name="NoAppsFound" Text="No matching apps. Clear the search to see all apps." Visibility="Collapsed" Style="{StaticResource Caption}" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
           <ItemsControl x:Name="AppCatalog" Tag="{Binding IsChecked, ElementName=AppGridView}">
             <ItemsControl.Style>
               <Style TargetType="ItemsControl">
