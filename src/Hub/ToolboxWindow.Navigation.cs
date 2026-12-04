@@ -29,6 +29,13 @@ namespace Toolbox
                     Icon = "\uE716", Open = new ToolCommand(() => Get<RadioButton>("RoundtableNav").IsChecked = true) }
             };
             var search = Get<TextBox>("AppSearch");
+            var grid = Get<RadioButton>("AppGridView");
+            var list = Get<RadioButton>("AppListView");
+            const string viewKey = "home-view";
+            var savedView = LocalData.LoadPreferences(LocalData.SettingsPath(viewKey), "grid", null, null);
+            (savedView == "list" ? list : grid).IsChecked = true;
+            grid.Checked += delegate { Guard(() => LocalData.Save(viewKey, "grid")); };
+            list.Checked += delegate { Guard(() => LocalData.Save(viewKey, "list")); };
             search.TextChanged += delegate { FilterApps(); };
             Get<Button>("ClearAppSearch").Click += delegate { search.Clear(); search.Focus(); };
             search.KeyDown += delegate(object sender, KeyEventArgs args)

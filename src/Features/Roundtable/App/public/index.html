@@ -43,6 +43,10 @@
   .brand .logo span { width:12px; height:12px; border-radius:50%; margin-right:-3px; border:2px solid var(--side); }
   #newChat { margin:8px 12px; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--panel); display:flex; gap:8px; align-items:center; justify-content:center; font-weight:600; }
   #newChat:hover { border-color:var(--accent); }
+  #historySearch { margin:0 12px 6px; padding:6px 10px; min-width:0; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
+  #historySearch:focus-visible { outline:2px solid var(--accent); }
+  button.chat-title { background:none; border:0; color:inherit; text-align:left; padding:0; cursor:pointer; }
+  .history-empty { padding:8px; color:var(--muted); font-size:13px; }
   #chatList { flex:1; overflow-y:auto; padding:6px 8px 16px; }
   #usagePanel { padding:10px 12px; border-top:1px solid var(--line); font-size:11px; max-height:34vh; overflow:auto; }
   #usagePanel .usage-row { padding:6px 0; border-bottom:1px solid var(--line); }
@@ -54,7 +58,7 @@
   .chat-item.active { background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); }
   .chat-item .t { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; }
   .chat-item .acts { display:none; }
-  .chat-item:hover .acts { display:flex; }
+  .chat-item:hover .acts, .chat-item:focus-within .acts { display:flex; }
   .chat-item input { flex:1; background:var(--bg); border:1px solid var(--accent); border-radius:6px; padding:2px 6px; }
 
   /* Main */
@@ -221,11 +225,13 @@
   /* Keep chat controls prominent and secondary settings out of the way. */
   #usagePanel { padding:10px 14px; max-height:40vh; }
   #usagePanel > .head { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
-  #usagePanel > .small { display:none; }
+  #usagePanel [role=status]:not(:empty) { margin-top:5px; }
   #usagePanel .usage-row { padding:0; border:0; }
   #usagePanel summary { display:flex; align-items:center; justify-content:space-between; padding:7px 0; cursor:pointer; list-style:none; }
   #usagePanel summary::-webkit-details-marker { display:none; }
-  #usagePanel .usage-balance { color:var(--muted); font-variant-numeric:tabular-nums; }
+  #usagePanel .usage-balance { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #usagePanel summary::after { content:''; width:5px; height:5px; border-right:1px solid var(--muted); border-bottom:1px solid var(--muted); margin:0 3px 3px 9px; transform:rotate(45deg); }
+  #usagePanel details[open] summary::after { transform:rotate(225deg); margin-bottom:-2px; }
   #usagePanel .usage-details { padding:0 0 8px; font-size:11px; }
   #usagePanel .usage-row[open] summary { padding-bottom:4px; }
   #drawer { width:400px; }
@@ -279,8 +285,9 @@
   <div class="brand"><span class="logo"><span style="background:#d97757"></span><span style="background:#10a37f"></span><span style="background:#4285f4"></span></span>&nbsp; AI Roundtable</div>
   <button id="newChat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
   <div id="projArea"></div>
+  <input type="search" id="historySearch" aria-label="Search chat titles" placeholder="Search chats" title="Search chat titles (Ctrl+K)">
   <div id="chatList"></div>
-  <section id="usagePanel" aria-label="AI usage"><div class="head"><b>Usage</b><button class="icon-btn" id="refreshUsage" title="Refresh account limits" aria-label="Refresh account limits">↻</button></div><div id="usageRows">Loading usage…</div><div class="small">Roundtable totals include helper calls. Plan quotas are separate.</div></section>
+  <section id="usagePanel" aria-label="AI usage"><div class="head"><b>Usage</b><button class="icon-btn" id="refreshUsage" title="Refresh account limits" aria-label="Refresh account limits">↻</button></div><div id="usageRows">Loading usage…</div></section>
 </aside>
 
 <main id="main">
@@ -503,15 +510,27 @@ const isMobile = () => window.matchMedia('(max-width:800px)').matches;
 const MODE_ICON = { auto: '✦', best: '🎯', panel: '👥', everyone: '🔄', parallel: '⚡' };
 
 // ---------- Sidebar ----------
-async function refreshList() {
-  [chats, projects] = await Promise.all([api('/api/chats'), api('/api/projects')]);
+let listRequest = 0, previousList = '';
+async function refreshList(background = false) {
+  const request = ++listRequest;
+  const data = await Promise.all([api('/api/chats'), api('/api/projects')]);
+  if (request !== listRequest) return;
+  const signature = JSON.stringify([data, currentProject?.id, chat?.id, new Date().toDateString()]);
+  if (background && (signature === previousList || $('#chatList input'))) return;
+  previousList = signature;
+  [chats, projects] = data;
   const activeTitle = chats.find((item) => item.id === chat?.id)?.title;
   if (activeTitle && chat.title !== activeTitle) { chat.title = activeTitle; $('#title').textContent = (currentProject ? currentProject.name + ' / ' : '') + activeTitle; }
   if (currentProject) currentProject = projects.find((p) => p.id === currentProject.id) || null;
   renderProjArea();
+  renderHistory();
+}
+function renderHistory() {
   const el = $('#chatList'); el.innerHTML = '';
-  const visible = chats.filter((c) => (currentProject ? c.projectId === currentProject.id : !c.projectId));
-  if (!currentProject) {
+  const query = $('#historySearch').value.trim().toLocaleLowerCase();
+  const visible = chats.filter(c => (currentProject ? c.projectId === currentProject.id : query || !c.projectId)
+    && (c.title || 'New chat').toLocaleLowerCase().includes(query));
+  if (!currentProject && !query) {
     const g = document.createElement('div'); g.className = 'group-label'; g.textContent = 'Projects'; el.append(g);
     for (const pr of projects) {
       const d = document.createElement('div'); d.className = 'chat-item proj-item';
@@ -525,8 +544,12 @@ async function refreshList() {
     np.onclick = async () => { const name = prompt('Project name (e.g. ECE 321 Signals):'); if (!name?.trim()) return; const pr = await api('/api/projects', { method: 'POST', body: { name: name.trim() } }); await enterProject(pr.id); openProjDrawer(); };
     el.append(np);
   }
-  const day = 864e5, now = Date.now();
-  const groups = [['Today', (c) => now - c.updated < day], ['Previous 7 days', (c) => now - c.updated < 7 * day], ['Older', () => true]];
+  if (query && !visible.length) {
+    const empty = document.createElement('div'); empty.className = 'history-empty'; empty.textContent = 'No matching chat titles.'; el.append(empty);
+  }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const weekAgo = new Date(today); weekAgo.setDate(today.getDate() - 7);
+  const groups = [['Today', (c) => c.updated >= today], ['Previous 7 days', (c) => c.updated >= weekAgo], ['Older', () => true]];
   const used = new Set();
   for (const [label, test] of groups) {
     const items = visible.filter((c) => !used.has(c.id) && test(c));
@@ -535,6 +558,19 @@ async function refreshList() {
     for (const c of items) { used.add(c.id); el.append(chatItem(c)); }
   }
 }
+const historySearch = $('#historySearch');
+historySearch.oninput = renderHistory;
+historySearch.onkeydown = event => {
+  if (event.key === 'Escape') { event.preventDefault(); historySearch.value = ''; renderHistory(); }
+  if (event.key === 'Enter') {
+    const results = document.querySelectorAll('#chatList .chat-title');
+    if (results.length === 1) results[0].click();
+  }
+};
+document.addEventListener('keydown', event => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || activeDrawer) return;
+  event.preventDefault(); $('#side').classList.remove('hidden'); historySearch.focus(); historySearch.select();
+});
 function renderProjArea() {
   const el = $('#projArea'); el.innerHTML = '';
   if (!currentProject) return;
@@ -593,18 +629,34 @@ function chatItem(c) {
   const d = document.createElement('div');
   d.className = 'chat-item' + (chat?.id === c.id ? ' active' : '');
   d.innerHTML = `<span class="t"></span><span class="acts"><button class="icon-btn" data-a="rename" title="Rename"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button><button class="icon-btn" data-a="del" title="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button></span>`;
-  d.querySelector('.t').textContent = c.title || 'New chat';
+  const title = document.createElement('button'); title.className = 't chat-title';
+  const project = !currentProject && c.projectId && projects.find(p => p.id === c.projectId);
+  title.textContent = (project ? project.name + ' / ' : '') + (c.title || 'New chat');
+  title.title = title.textContent;
+  d.querySelector('.t').replaceWith(title);
   d.onclick = (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'del') { e.stopPropagation(); if (confirm(`Delete "${c.title}"?`)) api('/api/chats/' + c.id, { method: 'DELETE' }).then(async () => { if (chat?.id === c.id) await openChat(null); refreshList(); }); return; }
     if (a === 'rename') { e.stopPropagation(); return rename(d, c); }
+    if (project) { currentProject = project; store.set('project', project.id); }
+    historySearch.value = '';
     openChat(c.id);
   };
   return d;
 }
 function rename(el, c) {
   const t = el.querySelector('.t'); const inp = document.createElement('input'); inp.value = c.title; t.replaceWith(inp); inp.focus(); inp.select();
-  const done = async (save) => { if (save && inp.value.trim()) { await api('/api/chats/' + c.id, { method: 'PATCH', body: { title: inp.value.trim() } }); if (chat?.id === c.id) { chat.title = inp.value.trim(); $('#title').textContent = chat.title; } } refreshList(); };
+  let finished = false;
+  const done = async (save) => {
+    if (finished) return;
+    finished = true;
+    if (save && inp.value.trim() && inp.value.trim() !== c.title) {
+      try {
+        await api('/api/chats/' + c.id, { method: 'PATCH', body: { title: inp.value.trim() } });
+      } catch { finished = false; inp.setCustomValidity('Could not save the title. Try again.'); inp.reportValidity(); return; }
+    }
+    await refreshList();
+  };
   inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
   inp.onblur = () => done(true);
   inp.onclick = (e) => e.stopPropagation();
@@ -1052,11 +1104,10 @@ $('#closeProj').setAttribute('aria-label', 'Close project settings');
 RoundtableLayout.organize();
 (async () => {
   meta = await api('/api/meta');
-  RoundtableUsage.mount({ api, participants: meta.participants, refreshTopics: refreshList });
+  RoundtableUsage.mount({ api, participants: meta.participants, refreshTopics: () => refreshList(true) });
   await refreshList();
   const pid = store.get('project');
   if (pid) currentProject = projects.find((p) => p.id === pid) || null;
-  await refreshList();
   const last = store.get('lastChat');
   await openChat(last && chats.some((c) => c.id === last) ? last : null);
 })();

@@ -64,7 +64,9 @@ Each computer keeps its own account connections. Copying the EXE is enough to tr
 - Settings open with **Models** visible; Conversation, Memory, Voice, Moderator and Tools expand when needed. The compact usage rows expand to show quota windows, resets and token details. **Talk** beside the message box starts or stops voice conversation.
 - Builds bundle the app from `..\Multi-AI-Ochestra` automatically, or pass `-RoundtableDirectory` to `Build.ps1` / `Build-Release.ps1`. Without it the page says the app is not included.
 
-Search Home by app name or description. **Ctrl+F** opens search; **Ctrl+1/2/3/4** opens Home/Sling/WinOpt/Roundtable, and **Ctrl+,** opens Settings. Enter opens a single search match; Escape clears the search.
+Home remembers your Grid or List choice the next time you open Toolbox. Search by app name or description with **Ctrl+F**. **Ctrl+1/2/3/4** opens Home, Sling, WinOpt or Roundtable, and **Ctrl+,** opens Settings. Enter opens a single search match. Escape clears the search.
+
+In Roundtable, press **Ctrl+K** to search chat titles across your history. Inside a project, the search covers that project’s chats. Enter opens a single match in its project and Escape clears the search. Usage rows retain keyboard focus and stay expanded as counts refresh. If the connection drops, the last available figures stay visible.
 
 ## Set up live mode
 

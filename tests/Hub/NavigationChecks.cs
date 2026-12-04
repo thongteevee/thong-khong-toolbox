@@ -30,6 +30,13 @@ namespace Toolbox.Tests
             search.Text = "  wInOpT  ";
             Require(catalog.Items.Count == 1 && ((HomeApp)catalog.Items[0]).Name == "WinOpt", "App name search failed.");
             ((RadioButton)root.FindName("AppListView")).IsChecked = true;
+            var reopened = new ToolboxWindow(1, new HubAccounts(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "navigation-accounts")),
+                token => Task.FromResult(ToolboxReleases.CurrentVersion));
+            var reopenedRoot = (Grid)((ScrollViewer)reopened.Content).Content;
+            Require(((RadioButton)reopenedRoot.FindName("AppListView")).IsChecked == true, "Home lost the saved List view.");
+            ((RadioButton)reopenedRoot.FindName("AppGridView")).IsChecked = true;
+            Require(LocalData.Load("home-view", "") == "grid", "Switching back to Grid did not persist.");
+            reopened.Close();
             search.Text = "calendar";
             Require(catalog.Items.Count == 1 && ((HomeApp)catalog.Items[0]).Name.Contains("Sling"), "App description search failed in List view.");
             search.Text = "no matching app";
