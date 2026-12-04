@@ -21,6 +21,7 @@ function parseStreamEvent(o, fallbackError = 'CLI error') {
     if (typeof content === 'string') return { final: content };
   }
   if (o.type === 'content' && typeof o.chunk === 'string') return { delta: o.chunk };
+  if (o.type === 'text' && typeof o.data === 'string') return { delta: o.data }; // Grok streaming-json
   if (o.type === 'text' && typeof o.part?.text === 'string') return { delta: o.part.text };
   if (o.type === 'assistant' && Array.isArray(o.message?.content)) {
     const text = o.message.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('');
@@ -97,7 +98,7 @@ async function checkCopilotAuth({ runExec, env = process.env, homeDir = os.homed
 const EXTRA_SIGNIN_HINTS = {
   grok: 'grok',
   copilot: 'copilot (then /login)',
-  cursor: 'cursor agent login',
+  cursor: 'cursor-agent login',
   ollama: 'ollama pull llama3.2 (local, no sign-in needed)',
   opencode: 'opencode auth login (or pick a free/local model)',
   qwen: 'qwen (configure account or local provider in ~/.qwen/settings.json)',
@@ -148,10 +149,17 @@ const EXTRA_ADAPTERS = {
     listModels: ['models'],
     efforts: ['default', 'low', 'medium', 'high'],
     supportsSystem: false,
-    args: ({ model, workdir }) => [
+    // Grok's -p takes the prompt as an argument, so the prompt goes in a file instead.
+    // Its --sandbox is not enforced on Windows, so tools are limited to reading: no terminal, no writes, no web.
+    promptFile: true,
+    args: ({ model, workdir, promptFile }) => [
       '--no-auto-update',
-      '-p',
+      ...(promptFile ? ['--prompt-file', promptFile] : ['-p']),
       '--output-format', 'streaming-json',
+      '--permission-mode', 'plan',
+      '--tools', 'read_file,list_dir,grep',
+      '--disallowed-tools', 'use_tool,search_tool',
+      '--no-subagents', '--no-memory', '--disable-web-search',
       ...(workdir ? ['--cwd', workdir] : []),
       ...opt('-m', model),
     ],
@@ -168,10 +176,15 @@ const EXTRA_ADAPTERS = {
     models: ['default'],
     efforts: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
     supportsSystem: false,
-    args: ({ model, effort, folder, workdir }) => [
+    // Copilot needs -p <text>; a long prompt would not fit on a command line, so it reads prompt.md instead.
+    // No shell, no file writes, no built-in MCP servers.
+    promptFile: true,
+    args: ({ model, effort, folder, workdir, promptFile }) => [
+      ...(promptFile ? ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.'] : []),
       '--output-format', 'json',
       '-s',
       '--no-ask-user',
+      '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update',
       ...(workdir ? ['--add-dir', workdir] : folder ? ['--add-dir', folder] : []),
       ...opt('--model', model),
       ...opt('--reasoning-effort', effort),
@@ -185,12 +198,11 @@ const EXTRA_ADAPTERS = {
     color: '#0ea5e9',
     devTeam: false,
     strengths: 'codebase editing, multi-file diffs, quick bug triage, pragmatic reviews',
-    cmd: 'cursor',
+    cmd: 'cursor-agent', // `cursor` on PATH is usually the editor, which has no agent mode
     models: ['default'],
     efforts: ['default'],
     supportsSystem: false,
     args: ({ model }) => [
-      'agent',
       '-p',
       '--output-format', 'stream-json',
       '--stream-partial-output',

@@ -13,12 +13,14 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
   assert.equal(copilotAdapter.name, 'Copilot');
   assert.equal(copilotAdapter.short, 'Co');
 
-  const readOnlyArgs = copilotAdapter.args({ model: 'default', effort: 'default', folder: undefined, workdir: undefined, write: false });
-  assert.deepEqual(readOnlyArgs, ['--output-format', 'json', '-s', '--no-ask-user']);
+  // Verified live against Copilot CLI 1.0.120: it needs -p <text>, so the prompt goes in prompt.md; no shell, no writes.
+  assert.equal(copilotAdapter.promptFile, true);
+  const readOnlyArgs = copilotAdapter.args({ model: 'default', effort: 'default', folder: undefined, workdir: undefined, write: false, promptFile: 'prompt.md' });
+  assert.deepEqual(readOnlyArgs, ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.', '--output-format', 'json', '-s', '--no-ask-user', '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update']);
   assert.equal(copilotAdapter.devTeam, false, 'Copilot must remain off dev write teams.');
 
-  const devTurnArgs = copilotAdapter.args({ model: 'gpt-5', effort: 'high', workdir: 'C:\\worktree', write: true });
-  assert.deepEqual(devTurnArgs, ['--output-format', 'json', '-s', '--no-ask-user', '--add-dir', 'C:\\worktree', '--model', 'gpt-5', '--reasoning-effort', 'high']);
+  const devTurnArgs = copilotAdapter.args({ model: 'gpt-5', effort: 'high', workdir: 'C:\\worktree', write: true, promptFile: 'prompt.md' });
+  assert.deepEqual(devTurnArgs, ['-p', 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.', '--output-format', 'json', '-s', '--no-ask-user', '--deny-tool', 'shell', '--deny-tool', 'write', '--disable-builtin-mcps', '--no-auto-update', '--add-dir', 'C:\\worktree', '--model', 'gpt-5', '--reasoning-effort', 'high']);
   assert.ok(!devTurnArgs.includes('--allow-all-tools'), 'Copilot adapter must never pass --allow-all-tools.');
 
   assert.deepEqual(parseCopilotLine({ type: 'assistant.message_delta', data: { deltaContent: 'Hello ' } }), { delta: 'Hello ' });

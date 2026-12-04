@@ -31,7 +31,8 @@ const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metr
 
   // Verify specific CLI shapes and stream parsers:
   assert.ok(EXTRA_ADAPTERS.grok.models.includes('grok-4.7'));
-  assert.deepEqual(EXTRA_ADAPTERS.cursor.args({ model: 'default', write: true }), ['agent', '-p', '--output-format', 'stream-json', '--stream-partial-output']);
+  assert.equal(EXTRA_ADAPTERS.cursor.cmd, 'cursor-agent', '`cursor` on PATH is the editor; the agent CLI is cursor-agent');
+  assert.deepEqual(EXTRA_ADAPTERS.cursor.args({ model: 'default', write: true }), ['-p', '--output-format', 'stream-json', '--stream-partial-output']);
   assert.deepEqual(EXTRA_ADAPTERS.ollama.args({ model: 'default' }), ['run', 'llama3.2']);
   assert.deepEqual(EXTRA_ADAPTERS.ollama.args({ model: 'qwen2.5-coder:7b' }), ['run', 'qwen2.5-coder:7b']);
   assert.deepEqual(EXTRA_ADAPTERS.opencode.args({ model: 'default', workdir: 'C:\\repo' }), ['run', '--format', 'json', '--dir', 'C:\\repo']);

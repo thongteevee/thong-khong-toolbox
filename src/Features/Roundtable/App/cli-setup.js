@@ -55,12 +55,12 @@ const CLI_TOOLS = {
   },
   cursor: {
     name: 'Cursor (Cursor Agent CLI)',
-    command: 'cursor',
+    command: 'cursor-agent',
     installKind: 'script',
     installCommand: "irm 'https://cursor.com/install?win32=true' | iex", // Verified: https://cursor.com/docs/cli/overview (or Cursor Editor bundle `cursor.cmd`)
-    loginCommand: 'cursor agent login',
+    loginCommand: 'cursor-agent login',
     docsUrl: 'https://cursor.com/docs/cli/overview',
-    freeNote: 'Cursor account (`cursor agent`) or Cursor API key.',
+    freeNote: 'Cursor account (`cursor-agent`) or Cursor API key.',
   },
   ollama: {
     name: 'Ollama (Free Local Models)',

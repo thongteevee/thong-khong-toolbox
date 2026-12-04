@@ -15,6 +15,7 @@ export function mount(root, { api, onStatusChange } = {}) {
   const listEl = el('div', 'tools-list');
   root.replaceChildren(modeWrap, stateEl, listEl);
 
+  let local = true;
   async function runAction(statusMessage, fn) {
     stateEl.textContent = statusMessage;
     try {
@@ -30,19 +31,23 @@ export function mount(root, { api, onStatusChange } = {}) {
     stateEl.textContent = 'Checking AI tools and API settings…';
     try {
       const data = await api('/api/tools');
+      local = data.local;
       renderGlobalMode(data.connectionMode || 'cli');
       renderTools(data.tools || []);
-      stateEl.textContent = '';
+      stateEl.textContent = local === false ? 'Open Roundtable on this PC to install AIs, sign in or change API keys.' : '';
     } catch (error) {
       stateEl.textContent = error.message || 'Could not load tools status.';
     }
   }
 
+  // Switching every AI to API keys at once would stop the ones without a key, so this only shows while it is on.
+  // Per-AI CLI / API switches are on each card.
   function renderGlobalMode(mode) {
     modeWrap.replaceChildren();
-    const label = el('span', 'tools-mode-label', 'Default connection: ');
-    const cliBtn = el('button', mode === 'cli' ? 'btn-toggle on' : 'btn-toggle', 'CLI (Free accounts)');
-    const apiBtn = el('button', mode === 'api' ? 'btn-toggle on' : 'btn-toggle', 'API (BYOK keys)');
+    if (mode !== 'api') return;
+    const label = el('span', 'tools-mode-label', 'Every AI without its own setting uses an API key: ');
+    const cliBtn = el('button', mode === 'cli' ? 'btn-toggle on' : 'btn-toggle', 'Use sign-ins');
+    const apiBtn = el('button', mode === 'api' ? 'btn-toggle on' : 'btn-toggle', 'Use API keys');
     const setMode = (next) => {
       if (next !== mode) runAction(`Switching default mode to ${next.toUpperCase()}…`, () => api('/api/keys/mode', { method: 'PUT', body: { mode: next } }));
     };
@@ -53,6 +58,7 @@ export function mount(root, { api, onStatusChange } = {}) {
 
   function buildActions(tool) {
     const actions = el('div', 'tool-actions');
+    if (local === false) return actions; // install, sign-in and keys are changed on this PC only
     if (!tool.installed && tool.canAutoInstall) {
       const isScript = tool.installKind === 'script';
       const installBtn = el('button', 'btn-primary', tool.canLogin ? 'Install & Sign in' : 'Install');
@@ -73,8 +79,10 @@ export function mount(root, { api, onStatusChange } = {}) {
       actions.append(loginBtn);
     }
 
-    const cliToggle = el('button', tool.mode === 'cli' ? 'btn-mini on' : 'btn-mini', 'CLI');
-    const apiToggle = el('button', tool.mode === 'api' ? 'btn-mini on' : 'btn-mini', 'API');
+    const cliToggle = el('button', tool.mode === 'cli' ? 'btn-mini on' : 'btn-mini', 'Account');
+    const apiToggle = el('button', tool.mode === 'api' ? 'btn-mini on' : 'btn-mini', 'API key');
+    cliToggle.title = 'Use the AI\'s own command-line tool and your account sign-in';
+    apiToggle.title = 'Call the AI\'s API with your key instead (no file tools)';
     const switchMode = (next) => runAction(`Setting ${tool.name} to ${next.toUpperCase()}…`, () => api(`/api/keys/${tool.id}`, { method: 'PUT', body: { mode: next } }));
     cliToggle.onclick = () => switchMode('cli');
     apiToggle.onclick = () => switchMode('api');
@@ -127,9 +135,15 @@ export function mount(root, { api, onStatusChange } = {}) {
     for (const tool of tools) {
       const card = el('div', 'tool-card');
       const head = el('div', 'tool-head');
-      const badge = el('span', tool.installed ? 'tool-badge ok' : 'tool-badge missing', tool.installed ? '✓ Installed' : '✗ Missing');
+      const badge = el('span', tool.installed ? 'tool-badge ok' : 'tool-badge missing', tool.installed ? 'Installed' : 'Not installed');
       head.append(el('strong', 'tool-name', tool.name), badge);
-      card.append(head, el('div', 'tool-note small', tool.freeNote || ''), buildActions(tool), buildKeyRow(tool));
+      if (!tool.inChat) {
+        const soon = el('span', 'tool-badge soon', 'Not in chats yet');
+        soon.title = 'You can install and sign in now. It joins chats once Roundtable has checked it answers safely (read-only).';
+        head.append(soon);
+      }
+      card.append(head, el('div', 'tool-note small', tool.freeNote || ''), buildActions(tool));
+      if (local !== false) card.append(buildKeyRow(tool));
       listEl.append(card);
     }
   }

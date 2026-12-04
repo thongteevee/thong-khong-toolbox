@@ -14,12 +14,18 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
   assert.equal(grokAdapter.short, 'Gr');
   assert.deepEqual(grokAdapter.listModels, ['models']);
 
-  const readOnlyArgs = grokAdapter.args({ model: 'default', workdir: undefined, write: false });
-  assert.deepEqual(readOnlyArgs, ['--no-auto-update', '-p', '--output-format', 'streaming-json']);
+  // Verified live against Grok 1.0.100: -p takes the prompt as an argument, so Roundtable passes a prompt file;
+  // its --sandbox is not enforced on Windows, so tools are limited to reading.
+  assert.equal(grokAdapter.promptFile, true);
+  const readOnlyArgs = grokAdapter.args({ model: 'default', workdir: undefined, write: false, promptFile: 'C:\\tmp\\prompt.md' });
+  assert.deepEqual(readOnlyArgs, ['--no-auto-update', '--prompt-file', 'C:\\tmp\\prompt.md', '--output-format', 'streaming-json', '--permission-mode', 'plan', '--tools', 'read_file,list_dir,grep', '--disallowed-tools', 'use_tool,search_tool', '--no-subagents', '--no-memory', '--disable-web-search']);
+  assert.ok(!readOnlyArgs.join(' ').includes('run_terminal'), 'Grok must not get its terminal tool.');
   assert.equal(grokAdapter.devTeam, false, 'Grok must remain off dev write teams.');
 
-  const devTurnArgs = grokAdapter.args({ model: 'grok-4.7', workdir: 'C:\\worktree', write: true });
-  assert.deepEqual(devTurnArgs, ['--no-auto-update', '-p', '--output-format', 'streaming-json', '--cwd', 'C:\\worktree', '-m', 'grok-4.7']);
+  const devTurnArgs = grokAdapter.args({ model: 'grok-4.7', workdir: 'C:\\worktree', write: true, promptFile: 'p.md' });
+  assert.deepEqual(devTurnArgs, ['--no-auto-update', '--prompt-file', 'p.md', '--output-format', 'streaming-json', '--permission-mode', 'plan', '--tools', 'read_file,list_dir,grep', '--disallowed-tools', 'use_tool,search_tool', '--no-subagents', '--no-memory', '--disable-web-search', '--cwd', 'C:\\worktree', '-m', 'grok-4.7']);
+  assert.deepEqual(parseGrokLine({ type: 'text', data: 'Hi' }), { delta: 'Hi' }, 'Grok streaming-json text events');
+  assert.equal(parseGrokLine({ type: 'thought', data: 'thinking' }), undefined, 'Grok thoughts stay hidden');
   assert.ok(!devTurnArgs.includes('--always-approve'), 'Grok adapter must never pass --always-approve.');
 
   assert.deepEqual(parseGrokLine({ delta: 'Hello ' }), { delta: 'Hello ' });

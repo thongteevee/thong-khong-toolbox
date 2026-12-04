@@ -13,7 +13,11 @@ const { usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metr
 const { createScheduler, PRIORITY } = require('./process-scheduler');
 const { createAutomations } = require('./automations');
 const { createDevMode } = require('./dev-mode');
-const { readQuota } = require('./quota-reader');
+const { readQuota, readClaudeQuota } = require('./quota-reader');
+const { createApiKeyStore } = require('./api-keys-store');
+const { runApiPrompt } = require('./api-runner');
+const { getToolsStatus, installTool, launchToolLogin, refreshWindowsPathSync } = require('./cli-setup');
+const { checkExtraSignIn, EXTRA_SIGNIN_HINTS } = require('./cli-adapters');
 const { openLiveCall } = require('./live-call');
 const { readCodexCatalog } = require('./model-catalog');
 const { createFailover, untilText } = require('./failover');
@@ -48,6 +52,11 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const OUT_IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
 const IS_WIN = process.platform === 'win32';
 const IDS = Object.keys(ADAPTERS);
+const CORE_IDS = ['claude', 'gpt', 'gemini']; // the other AIs are optional: off by default, listed once installed
+const keyStore = createApiKeyStore(path.join(DATA_ROOT, 'api-keys.json'));
+const apiMode = (id) => { try { return keyStore.effectiveMode(id) === 'api'; } catch { return false; } };
+// AIs the app shows: the main three always, an optional one once its CLI is installed (or it has an API key set up)
+const shownIds = () => IDS.filter((id) => CORE_IDS.includes(id) || installed(id));
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(PROJECT_DIR, { recursive: true });
@@ -63,7 +72,7 @@ const DEFAULT_SETTINGS = () => ({
   callOn: true,   // an AI that asks another AI a question by name hands it the next turn
   maxReplies: 4,  // cap on AI replies per message (stops endless back-and-forth)
   moderator: { id: 'auto', model: 'default', effort: 'low' },
-  participants: Object.fromEntries(IDS.map((id) => [id, { enabled: true, model: 'default', effort: 'default' }])),
+  participants: Object.fromEntries(IDS.map((id) => [id, { enabled: CORE_IDS.includes(id), model: 'default', effort: 'default' }])),
 });
 
 const nameOf = (who) => (who === 'user' ? USER_NAME : who === 'report' ? 'Side chat report' : who === 'dev' ? 'Dev desk' : ADAPTERS[who]?.name || who);
@@ -80,6 +89,24 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
   let reportedUsage = null, firstTokenMs = null, completed = false;
   const a = ADAPTERS[id];
   if (!a) throw new Error(`Unknown model "${id}"`);
+  if (apiMode(id)) {
+    // API key mode: a plain chat call to the provider's API. It has no file tools, so dev mode builds stay on the CLI.
+    if (write) throw new Error(`${a.name} is set to use an API key, which cannot edit files. Switch it back to its CLI in Settings → AI tools.`);
+    const textFiles = files.filter((f) => !IMAGE_EXT.test(f.name));
+    if (textFiles.length) prompt += '\n\n(Attached files are not sent in API key mode.)';
+    try {
+      const { key, baseUrl } = keyStore.rawConfig(id);
+      const r = await runApiPrompt(id, prompt, { model, system, key, baseUrl, signal, onDelta: (d) => { if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt; onDelta?.(d); } });
+      if (r.usage) reportedUsage = { input: r.usage.input ?? null, output: r.usage.output ?? null, cached: r.usage.cached ?? null };
+      completed = true; failover.clear(id);
+      return r.text;
+    } catch (e) {
+      if (!signal?.aborted) failover.fromError(id, e.message);
+      throw e;
+    } finally {
+      try { usageLedger.record({ id, purpose, durationMs: Date.now() - startedAt, firstTokenMs, ...(reportedUsage || {}), failed: !completed }); } catch { }
+    }
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roundtable-')); // empty sandbox cwd
   const outFile = path.join(dir, 'answer.txt');
   // copy attachments into the sandbox folder so the AI can open them by name
@@ -88,13 +115,18 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
     try { fs.copyFileSync(f.path, abs); } catch {}
     return { name: f.name, abs, image: IMAGE_EXT.test(f.name) };
   });
-  const args = a.args({ model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write });
   if (!a.supportsSystem && system) prompt = system + '\n\n' + prompt;
+  // CLIs that take the prompt only as an argument read it from prompt.md in their folder instead
+  const promptFile = a.promptFile ? path.join(dir, 'prompt.md') : undefined;
+  if (promptFile) fs.writeFileSync(promptFile, prompt);
+  const args = a.args({ model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write, promptFile });
   let streamed = '', final, lineErr;
   try {
     const stdout = await new Promise((resolve, reject) => {
       const child = spawn(a.cmd, IS_WIN ? args.map(winArg) : args, {
-        cwd: workdir || dir, shell: IS_WIN, windowsHide: true, env: { ...process.env, NO_COLOR: '1' },
+        cwd: (promptFile ? dir : workdir) || dir, shell: IS_WIN, windowsHide: true,
+        // an extra CLI may read its saved key from the environment; the main three keep their own sign-ins
+        env: { ...process.env, ...(CORE_IDS.includes(id) ? {} : keyStore.envFor(id)), NO_COLOR: '1' },
       });
       let out = '', err = '', buf = '';
       const kill = (why) => { try { child.kill(); } catch {} reject(new Error(why)); };
@@ -137,7 +169,7 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
         else reject(new Error(lineErr || `${a.name} exited ${code}: ${stripAnsi(err || out).trim().slice(-400)}`));
       });
       child.stdin.on('error', () => {});
-      child.stdin.end(a.formatInput ? a.formatInput(prompt) : prompt);
+      child.stdin.end(promptFile ? '' : a.formatInput ? a.formatInput(prompt) : prompt);
     });
     let text = a.usesOutFile && fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8')
       : final !== undefined ? final : a.parseLine ? streamed : stdout;
@@ -148,7 +180,7 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
         for (const e of fs.readdirSync(d, { withFileTypes: true })) {
           const fp = path.join(d, e.name);
           if (e.isDirectory() && depth < 3) walk(fp, depth + 1);
-          else if (e.isFile() && e.name !== 'answer.txt' && !inputs.has(e.name) && !e.name.startsWith('.') && fs.statSync(fp).size < MAX_UPLOAD) made.push(fp);
+          else if (e.isFile() && e.name !== 'answer.txt' && e.name !== 'prompt.md' && !inputs.has(e.name) && !e.name.startsWith('.') && fs.statSync(fp).size < MAX_UPLOAD) made.push(fp);
         }
       })(dir, 0);
       if (made.length) onImages(made.slice(0, 6));
@@ -198,7 +230,7 @@ function speakerSystem(id, present, solo) {
   const me = ADAPTERS[id].name;
   const others = present.filter((x) => x !== id).map(nameOf);
   const room = solo
-    ? `You are ${me}, chatting with ${USER_NAME}. Other AIs (${IDS.filter((x) => x !== id).map(nameOf).join(', ')}) may appear in the history; you can reference what they said.`
+    ? `You are ${me}, chatting with ${USER_NAME}. Other AIs (${shownIds().filter((x) => x !== id).map(nameOf).join(', ')}) may appear in the history; you can reference what they said.`
     : `You are ${me} in a group chat with ${USER_NAME} (the human)${others.length ? ' and ' + others.join(', ') : ''}. Address others by name, build on or challenge their points, and do not repeat what was already said.`;
   return `${room} Write only your own message, never lines for anyone else, and no name prefix. Use Markdown when it helps. ${VISUALS} Be concise unless ${USER_NAME} asks for depth. Do not edit files or run commands.`;
 }
@@ -304,6 +336,7 @@ const automaticMemory = createMemoryStore(path.join(DATA_ROOT, 'memory-auto.json
 const usageLedger = createUsageLedger(path.join(DATA_ROOT, 'usage-roundtable.jsonl'));
 const quotaState = {};
 // Claude only reports limits during a reply, so keep the last reading across restarts.
+const CLAUDE_PROBE_MS = process.env.CLAUDE_QUOTA_PROBE_MS === undefined ? 30 * 60 * 1000 : Number(process.env.CLAUDE_QUOTA_PROBE_MS);
 const CLAUDE_QUOTA_FILE = path.join(DATA_ROOT, 'quota-claude.json');
 try { const saved = JSON.parse(fs.readFileSync(CLAUDE_QUOTA_FILE, 'utf8')); if (Array.isArray(saved?.windows) && saved.windows.length) quotaState.claude = saved; } catch { }
 function saveClaudeQuota(value) {
@@ -317,8 +350,17 @@ let quotaRefresh = null, quotaCheckedAt = 0;
 function refreshQuotas() {
   if (quotaRefresh) return quotaRefresh;
   quotaCheckedAt = Date.now();
-  quotaRefresh = Promise.all(IDS.map(async (id) => {
-    if (id === 'claude' && quotaState.claude?.windows?.length) return; // updated by replies, not by refresh
+  quotaRefresh = Promise.all(shownIds().map(async (id) => {
+    if (id === 'claude') {
+      // replies keep this current; probe only when there is no reading or it is over 30 minutes old
+      const c = quotaState.claude;
+      if (c?.windows?.length && Date.now() - (c.checkedAt || 0) < CLAUDE_PROBE_MS) return;
+      if (!(CLAUDE_PROBE_MS > 0) || !installed('claude')) return;
+      const r = await readClaudeQuota();
+      if (r.windows.length) saveClaudeQuota(r);
+      else if (!c?.windows?.length) quotaState.claude = r;
+      return;
+    }
     const result = await readQuota(id);
     quotaState[id] = result.windows.length || !quotaState[id]?.windows.length ? result : { ...quotaState[id], stale: true, status: result.status };
   })).finally(() => { quotaRefresh = null; });
@@ -473,6 +515,7 @@ async function planTurn(chat, cont, signal) {
 }
 
 function installed(id) {
+  if (apiMode(id)) return true; // API key mode needs no CLI
   const cmd = ADAPTERS[id].cmd;
   const extensions = IS_WIN ? ['', '.exe', '.cmd', '.bat'] : [''];
   return (process.env.PATH || '').split(path.delimiter).filter(Boolean).some(dir =>
@@ -997,9 +1040,18 @@ function listModels(id) {
 const signedOut = new Set();
 const signedIn = new Set();
 async function checkSignIn(id) {
-  if (!installed(id)) return { ok: false, info: 'CLI missing from PATH. Install it and restart Toolbox.' };
+  if (apiMode(id)) {
+    const ok = !!keyStore.rawConfig(id).key || id === 'ollama';
+    if (ok) { signedOut.delete(id); signedIn.add(id); } else { signedIn.delete(id); signedOut.add(id); }
+    return { ok, info: ok ? 'Uses your API key' : 'API key mode is on but no key is saved. Add one in Settings → AI tools.' };
+  }
+  if (!installed(id)) return { ok: false, info: 'Not installed. Install it in Settings → AI tools.' };
   let authenticated = null;
-  if (id === 'gemini') {
+  if (!CORE_IDS.includes(id)) {
+    const runExec = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { shell: IS_WIN, windowsHide: true, timeout: 8000, maxBuffer: 65536 }, (e, out) => e ? reject(e) : resolve(out)));
+    authenticated = await checkExtraSignIn(id, { runExec }).catch(() => null);
+    if (authenticated === undefined) authenticated = null;
+  } else if (id === 'gemini') {
     const quota = await readQuota(id);
     if (quota.windows.length) authenticated = true;
   } else {
@@ -1024,12 +1076,12 @@ async function checkSignIn(id) {
   }
   if (authenticated === false) signedOut.add(id); else signedOut.delete(id);
   if (authenticated === true) signedIn.add(id); else signedIn.delete(id);
-  const login = { claude: 'claude auth login', gpt: 'codex login', gemini: 'agy' }[id];
+  const login = { claude: 'claude auth login', gpt: 'codex login', gemini: 'agy' }[id] || EXTRA_SIGNIN_HINTS[id] || ADAPTERS[id].cmd;
   return { ok: authenticated === true, info: authenticated === true ? 'Signed in on this PC' :
     (authenticated === false ? 'Signed out' : 'Sign-in unconfirmed') + '. Open a terminal, run ' + login + ', then check again.' };
 }
 async function health() {
-  return Object.fromEntries(await Promise.all(IDS.map(async id => [id, await checkSignIn(id)])));
+  return Object.fromEntries(await Promise.all(shownIds().map(async id => [id, await checkSignIn(id)])));
 }
 
 // ---------- HTTP ----------
@@ -1084,7 +1136,7 @@ const automations = createAutomations({
     // Throttling: wait while every AI is at 95% or more of a usage window that has not reset yet.
     const hot = (id) => (quotaState[id]?.windows || []).some((w) => w.usedPercent >= 95 && !(w.resetsAt && w.resetsAt * 1000 <= Date.now()));
     // Failover: an AI out of its limit counts as hot too.
-    if (IDS.every((id) => hot(id) || isOut(id))) return { ok: false, retryMs: 15 * 60000 };
+    if (shownIds().every((id) => hot(id) || isOut(id))) return { ok: false, retryMs: 15 * 60000 };
     return { ok: true };
   },
 });
@@ -1201,7 +1253,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, [{ id: 'default', label: 'CLI default', efforts: ADAPTERS[id]?.efforts || ['default'] }, ...discovered]);
     }
     if (p === '/api/usage' && req.method === 'GET') {
-      return json(res, { totals: usageLedger.totals(IDS), quotas: quotaState, checkedAt: quotaCheckedAt, out: failover.list(IDS) });
+      const ids = shownIds();
+      return json(res, { ids, totals: usageLedger.totals(ids), quotas: Object.fromEntries(ids.map((id) => [id, quotaState[id]]).filter(([, q]) => q)), checkedAt: quotaCheckedAt, out: failover.list(IDS) });
     }
     if (p === '/api/usage/refresh' && req.method === 'POST') {
       if (Date.now() - quotaCheckedAt > 30000) refreshQuotas().catch(() => {});
@@ -1210,10 +1263,47 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/meta' && req.method === 'GET') {
       return json(res, {
         userName: USER_NAME, modes: MODES, defaults: DEFAULT_SETTINGS(),
-        participants: IDS.map((id) => ({ id, name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
+        participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
       });
     }
     if (p.startsWith('/api/models/') && req.method === 'GET') return json(res, await listModels(p.split('/').pop()));
+    // AI tools: install, sign in, API keys. Changing anything is allowed from this PC only, not from a phone.
+    if (p === '/api/tools' && req.method === 'GET') {
+      const data = getToolsStatus(keyStore);
+      data.tools = data.tools.map((t) => ({ ...t, inChat: !!ADAPTERS[t.id], core: CORE_IDS.includes(t.id) }));
+      return json(res, { ...data, local });
+    }
+    const toolMatch = p.match(/^\/api\/tools\/([a-z]+)\/(install|login)$/);
+    if (toolMatch && req.method === 'POST') {
+      if (!local) return json(res, { error: 'Install and sign in from Roundtable on this PC.' }, 403);
+      const [, id, what] = toolMatch;
+      try {
+        if (what === 'login') return json(res, await launchToolLogin(id));
+        const b = await readBody(req).catch(() => ({}));
+        const logs = [];
+        const result = await installTool(id, { confirmScript: b.confirmScript === true, onLog: (line) => logs.push(String(line)) });
+        refreshWindowsPathSync();
+        if (ADAPTERS[id]) await checkSignIn(id).catch(() => {});
+        return json(res, { ok: true, via: result.via, path: result.path || null, installed: !!ADAPTERS[id] && installed(id), logs: logs.slice(-40).join('\n') });
+      } catch (e) { return json(res, { error: e.message }, 400); }
+    }
+    if (p === '/api/keys/mode' && req.method === 'PUT') {
+      if (!local) return json(res, { error: 'Change API keys from Roundtable on this PC.' }, 403);
+      const b = await readBody(req).catch(() => ({}));
+      try { return json(res, { mode: keyStore.setConnectionMode(b.mode) }); } catch (e) { return json(res, { error: e.message }, 400); }
+    }
+    const keyMatch = p.match(/^\/api\/keys\/([a-z]+)$/);
+    if (keyMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (!local) return json(res, { error: 'Change API keys from Roundtable on this PC.' }, 403);
+      const id = keyMatch[1];
+      try {
+        if (req.method === 'DELETE') { keyStore.remove(id); return json(res, { ok: true }); }
+        const b = await readBody(req).catch(() => ({}));
+        const r = keyStore.set(id, { key: typeof b.key === 'string' ? b.key : undefined, baseUrl: typeof b.baseUrl === 'string' ? b.baseUrl : undefined, mode: b.mode });
+        if (ADAPTERS[id]) checkSignIn(id).catch(() => {});
+        return json(res, r);
+      } catch (e) { return json(res, { error: e.message }, 400); }
+    }
     if (p === '/api/health' && req.method === 'GET') return json(res, await health());
     if (p === '/api/chats' && req.method === 'GET') return json(res, listChats());
     if (p === '/api/search' && req.method === 'GET') return json(res, searchMessages(new URL(req.url, 'http://x').searchParams.get('q')));

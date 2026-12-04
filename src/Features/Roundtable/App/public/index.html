@@ -302,7 +302,9 @@
   .chip:hover { border-color:var(--line2); color:var(--text); }
   .chip[aria-pressed="true"] { color:var(--accent); border-color:var(--accent-line); background:var(--accent-soft); }
   .chip .dot { width:7px; height:7px; border-radius:50%; }
-  #podcastHost { background:transparent; color:inherit; border:0; font:inherit; padding:0; }
+  #podcastHost { -webkit-appearance:none; appearance:none; background:transparent url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%238b8f9c%27 stroke-width=%272.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M6 9l6 6 6-6%27/%3E%3C/svg%3E") no-repeat right center / 12px; color:var(--text); border:0; border-radius:999px; outline:none; font:inherit; padding:0 16px 0 0; cursor:pointer; }
+  #podcastHost option { background:var(--panel); color:var(--text); }
+  .chip:has(#podcastHost):focus-within { border-color:var(--line2); }
   #mentionChips { display:none; }
   #send, #stop { width:34px; height:34px; border-radius:var(--radius-sm); border:none; display:grid; place-items:center; transition:filter .12s, opacity .12s; }
   #send { background:var(--accent); color:var(--accent-ink); } #send:hover:not(:disabled) { filter:brightness(1.1); } #send:disabled { opacity:.3; cursor:default; }
@@ -375,6 +377,26 @@
   #appSettings .app-panes h3 { margin:10px 0 0; font-size:15px; font-weight:650; }
   #appSettings .app-panes h3:first-child { margin-top:0; }
   #appSettings .app-panes h3 + .small { margin-top:-6px; }
+  #toolsPanel { display:flex; flex-direction:column; gap:10px; }
+  #toolsPanel .tools-global-mode { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+  #toolsPanel .tools-global-mode:empty { display:none; }
+  #toolsPanel .tools-list { display:flex; flex-direction:column; gap:10px; }
+  #toolsPanel .tool-card { border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; display:flex; flex-direction:column; gap:8px; background:var(--panel); }
+  #toolsPanel .tool-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  #toolsPanel .tool-name { font-size:14px; }
+  #toolsPanel .tool-badge { font-size:11.5px; padding:2px 9px; border-radius:999px; border:1px solid var(--line2); color:var(--muted); }
+  #toolsPanel .tool-badge.ok { color:#4ade80; border-color:rgba(74,222,128,.35); }
+  #toolsPanel .tool-badge.soon { color:#fbbf24; border-color:rgba(251,191,36,.35); }
+  #toolsPanel .tool-actions, #toolsPanel .tool-key-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  #toolsPanel button { height:30px; padding:0 12px; border-radius:999px; border:1px solid var(--line2); background:var(--bg); color:var(--text); font:inherit; font-size:12.5px; cursor:pointer; }
+  #toolsPanel button:hover { background:var(--panel2); }
+  #toolsPanel button:disabled { opacity:.55; cursor:default; }
+  #toolsPanel .btn-primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  #toolsPanel .btn-primary:hover { filter:brightness(1.1); background:var(--accent); }
+  #toolsPanel .btn-mini.on, #toolsPanel .btn-toggle.on { background:var(--panel2); border-color:var(--accent); color:var(--text); font-weight:600; }
+  #toolsPanel .tool-docs { font-size:12.5px; color:var(--muted); margin-left:4px; }
+  #toolsPanel .tool-key-row input { flex:1 1 160px; min-width:0; height:32px; background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:0 10px; color:var(--text); font:inherit; font-size:12.5px; }
+  #toolsPanel .tools-status:empty { display:none; }
   #appSettings textarea#appInstr { width:100%; min-height:160px; background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:10px 12px; resize:vertical; font-size:14px; line-height:1.55; }
   .rt-modal .rt-body { overflow:auto; padding:18px 20px 20px; display:flex; flex-direction:column; gap:14px; }
   .rt-body label { display:flex; flex-direction:column; gap:6px; font-size:12.5px; color:var(--muted); }
@@ -521,7 +543,7 @@
   <nav class="side-foot" aria-label="Tools">
     <button id="openDev" type="button" title="The AIs plan, split the work, build at the same time, test and review each other in a copy of a git repository"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg>Build with AIs</button>
     <button id="openAuto" type="button" title="Prompts the AIs answer on a schedule. Read-only: nothing is sent, bought or deleted"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>Automations</button>
-    <button id="openAppSettings" type="button" title="Settings for every chat: instructions, memory, voice and sign-ins"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings<kbd>Ctrl ,</kbd></button>
+    <button id="openAppSettings" type="button" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</button>
   </nav>
 </aside>
 
@@ -651,7 +673,7 @@
       <nav class="app-nav" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" data-pane="you" aria-selected="true">Instructions &amp; memory</button>
         <button type="button" role="tab" data-pane="voice" aria-selected="false">Voice</button>
-        <button type="button" role="tab" data-pane="signins" aria-selected="false">AI sign-ins</button>
+        <button type="button" role="tab" data-pane="signins" aria-selected="false">AI tools</button>
       </nav>
       <div class="app-panes">
         <section data-pane="you" role="tabpanel">
@@ -688,10 +710,13 @@
       <div class="small">Each AI gets its own voice. Click 🔊 on any reply to hear it.</div></div>
         </section>
         <section data-pane="signins" role="tabpanel" hidden>
-          <h3>AI sign-ins</h3>
-          <div class="small">Checks the Claude, Codex and Antigravity command-line tools on this PC.</div>
+          <h3>Sign-ins</h3>
+          <div class="small">Checks that each installed AI is signed in on this PC.</div>
           <div><button class="btn" id="health">Check sign-ins</button></div>
           <div id="healthOut" role="status"></div>
+          <h3>Add an AI</h3>
+          <div class="small">Install an AI's command-line tool with one click, then sign in in the window that opens. New AIs show up in the seat bar, turned off until you click them. You can also use an API key instead of signing in.</div>
+          <div id="toolsPanel"></div>
         </section>
       </div>
     </div>
@@ -1890,7 +1915,27 @@ function showAppPane(name) {
   for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.setAttribute('aria-selected', String(tab.dataset.pane === name));
   for (const pane of document.querySelectorAll('#appSettings .app-panes > section')) pane.hidden = pane.dataset.pane !== name;
 }
-const openAppSettings = (pane = 'you') => { showAppPane(pane); renderAppSettings(); showDrawer($('#appSettings')); };
+let toolsPanel = null;
+async function mountToolsPanel() {
+  try {
+    if (!toolsPanel) {
+      const mod = await import('/tools-panel.js');
+      toolsPanel = mod.mount($('#toolsPanel'), { api, onStatusChange: refreshMeta });
+    }
+    toolsPanel.refresh();
+  } catch { $('#toolsPanel').textContent = 'AI tools could not be loaded.'; }
+}
+// a newly installed AI joins the seat bar without a restart
+async function refreshMeta() {
+  try {
+    const next = await api('/api/meta');
+    if (next.participants.map((p) => p.id).join() === meta.participants.map((p) => p.id).join()) return;
+    meta = next;
+    window.dispatchEvent(new CustomEvent('rt-participants', { detail: meta.participants }));
+    if (chat) renderHeader();
+  } catch { }
+}
+const openAppSettings = (pane = 'you') => { showAppPane(pane); renderAppSettings(); showDrawer($('#appSettings')); if (pane === 'signins') mountToolsPanel(); };
 $('#openAppSettings').onclick = () => openAppSettings();
 $('#openDev').onclick = () => openDevStart(null);
 let automationsPage = null;
@@ -1921,7 +1966,7 @@ $('#devGo').onclick = async () => {
 $('#chatToAppSettings').onclick = () => openAppSettings();
 $('#closeAppSettings').onclick = () => hideDrawer();
 $('#appSettings').addEventListener('mousedown', (e) => { if (e.target === $('#appSettings')) hideDrawer(); });
-for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.onclick = () => showAppPane(tab.dataset.pane);
+for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.onclick = () => { showAppPane(tab.dataset.pane); if (tab.dataset.pane === 'signins') mountToolsPanel(); };
 $('#appInstrSave').onclick = async () => {
   try { await api('/api/app-settings', { method: 'PUT', body: { instructions: $('#appInstr').value } }); $('#appInstrMsg').textContent = 'Saved ✓'; }
   catch (e) { $('#appInstrMsg').textContent = 'Not saved: ' + e.message; }

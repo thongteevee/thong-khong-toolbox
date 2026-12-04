@@ -14,6 +14,7 @@ const API_KEY_PROVIDERS = {
   kiro: { label: 'AWS Kiro API Key', env: ['KIRO_API_KEY'], placeholder: 'kiro-...' },
   kilo: { label: 'Kilo Code / OpenRouter', env: ['KILO_API_KEY', 'OPENROUTER_API_KEY'], placeholder: 'sk-or-...' },
   opencode: { label: 'OpenCode / OpenRouter', env: ['OPENROUTER_API_KEY'], placeholder: 'sk-or-...' },
+  ollama: { label: 'Ollama (local, key optional)', env: ['OLLAMA_API_KEY'], placeholder: 'Optional for a local server' },
 };
 
 const normalizeMode = (value) => (value === 'api' ? 'api' : 'cli');

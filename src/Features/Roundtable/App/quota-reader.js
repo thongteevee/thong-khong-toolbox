@@ -1,5 +1,6 @@
 const { spawn } = require('child_process');
-const { codexWindows, codexCredits, geminiWindows } = require('./usage-metrics');
+const os = require('os');
+const { codexWindows, codexCredits, geminiWindows, claudeQuota } = require('./usage-metrics');
 const LOCAL_OR_MANUAL_QUOTAS = {
   claude: 'Claude reports its limits while answering. They appear after its next reply.',
   grok: 'Run /usage inside Grok CLI to view free promotional window limits.',
@@ -55,4 +56,29 @@ function readQuota(id, launch = spawn) {
     else child.stdin.end();
   });
 }
-module.exports = { readQuota };
+// Claude only reports its limits during a reply, so ask Haiku for a one-word reply and keep the
+// rate_limit_event that comes with it. Costs one tiny call; the server only does this when the reading is missing or old.
+function readClaudeQuota(launch = spawn) {
+  return new Promise((resolve) => {
+    let done = false, buffer = '';
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', 'haiku', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
+    const win = process.platform === 'win32';
+    const child = launch('claude', win ? args.map((a) => '"' + a + '"') : args, { cwd: os.tmpdir(), shell: process.platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const finish = (value) => { if (done) return; done = true; clearTimeout(timer); try { child.kill(); } catch { } resolve({ ...value, checkedAt: Date.now() }); };
+    const timer = setTimeout(() => finish({ windows: [], status: 'Claude did not report its limits in time; retry refresh.' }), 45000);
+    child.stdin.on('error', () => {}); child.stderr.on('data', () => {});
+    child.on('error', () => finish({ windows: [], status: 'Claude CLI unavailable or not signed in.' }));
+    child.stdout.on('data', (data) => {
+      buffer += data; let i;
+      while ((i = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, i).trim(); buffer = buffer.slice(i + 1);
+        let event; try { event = JSON.parse(line); } catch { continue; }
+        const found = event.type === 'rate_limit_event' && claudeQuota(event.rate_limit_info || event.rateLimitInfo);
+        if (found) return finish({ ...found, status: 'Reported by Claude CLI' });
+      }
+    });
+    child.on('close', () => finish({ windows: [], status: 'Claude did not report its limits; check its sign-in.' }));
+    child.stdin.end('Reply with OK only.');
+  });
+}
+module.exports = { readQuota, readClaudeQuota };
