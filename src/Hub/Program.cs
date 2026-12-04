@@ -11,6 +11,9 @@ namespace Toolbox
         [STAThread]
         private static void Main(string[] args)
         {
+            // The manifest declares per-monitor DPI. WPF only rescales on DPI changes when this compatibility switch
+            // is off; csc builds carry no target-framework setting, so set it before any WPF window is created.
+            AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", false);
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             if (args.Length > 0 && args[0] == "--finish-update")
             {

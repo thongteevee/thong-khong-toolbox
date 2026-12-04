@@ -239,6 +239,32 @@
   .btn:hover { border-color:var(--accent); }
   #healthOut { font-size:13px; display:flex; flex-direction:column; gap:4px; }
   .ok { color:#4caf7d; } .bad { color:var(--err); }
+  #appSettings { position:fixed; inset:0; z-index:10; display:none; align-items:center; justify-content:center; padding:24px; pointer-events:none; }
+  #appSettings.open { display:flex; }
+  #appSettings .app-box { pointer-events:auto; width:min(880px, 100%); height:min(660px, 100%); background:var(--side); border:1px solid var(--line); border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,.4); display:flex; flex-direction:column; overflow:hidden; }
+  #appSettings header { display:flex; align-items:center; padding:14px 18px; border-bottom:1px solid var(--line); font-weight:700; font-size:16px; }
+  #appSettings .app-cols { flex:1; min-height:0; display:grid; grid-template-columns:210px minmax(0,1fr); }
+  #appSettings .app-nav { border-right:1px solid var(--line); padding:12px 10px; display:flex; flex-direction:column; gap:2px; }
+  #appSettings .app-nav button { text-align:left; background:none; border:1px solid transparent; color:var(--text); padding:9px 12px; border-radius:9px; cursor:pointer; font-size:14px; }
+  #appSettings .app-nav button:hover { background:var(--panel2); }
+  #appSettings .app-nav button[aria-selected="true"] { background:var(--panel); border-color:var(--line); font-weight:600; }
+  #appSettings .app-panes { overflow-y:auto; padding:20px 24px 28px; }
+  #appSettings .app-panes section { display:flex; flex-direction:column; gap:12px; }
+  #appSettings .app-panes h3 { margin:6px 0 0; font-size:16px; }
+  #appSettings .app-panes h3 + .small { margin-top:-6px; }
+  #appSettings textarea#appInstr { width:100%; min-height:160px; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; resize:vertical; font-size:14px; line-height:1.5; }
+  #appSettings textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  #openAppSettings { margin:0 12px 10px; padding:8px 10px; border-radius:9px; border:1px solid var(--line); background:none; color:var(--text); display:flex; gap:8px; align-items:center; cursor:pointer; font-size:13px; }
+  #openAppSettings:hover { border-color:var(--accent); }
+  #openAppSettings svg { width:16px; height:16px; }
+  .linkish { background:none; border:0; padding:0; color:var(--accent); cursor:pointer; font:inherit; text-decoration:underline; }
+  @media (max-width:700px) {
+    #appSettings { padding:0; }
+    #appSettings .app-box { border-radius:0; height:100%; }
+    #appSettings .app-cols { grid-template-columns:1fr; grid-template-rows:auto 1fr; }
+    #appSettings .app-nav { flex-direction:row; overflow-x:auto; border-right:0; border-bottom:1px solid var(--line); }
+    #appSettings .app-nav button { white-space:nowrap; }
+  }
   #scrim { position:fixed; inset:0; background:rgba(0,0,0,.25); display:none; z-index:9; } #scrim.on { display:block; }
   body { height:100dvh; }
   /* Keep chat controls prominent and secondary settings out of the way. */
@@ -310,6 +336,7 @@
   <input type="search" id="historySearch" aria-label="Search chats and messages" placeholder="Search chats" title="Search chat titles and messages (Ctrl+K)">
   <div id="chatList"></div>
   <section id="usagePanel" aria-label="AI usage"><div class="head"><b>Usage</b><button class="icon-btn" id="refreshUsage" title="Refresh account limits" aria-label="Refresh account limits">↻</button></div><div id="usageRows">Loading usage…</div></section>
+  <button id="openAppSettings" type="button" title="Settings for every chat (Ctrl+,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>Settings · instructions &amp; memory</button>
 </aside>
 
 <main id="main">
@@ -323,7 +350,7 @@
       <div id="modeMenu"></div>
     </div>
     <button class="icon-btn" id="exportChat" title="Export chat as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
-    <button class="icon-btn" id="openSettings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button class="icon-btn" id="openSettings" title="Chat settings (this chat only)" aria-label="Chat settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
   <div id="sessionBar" style="position:relative">
     <span class="live"></span><b id="sbKind">Live debate</b>
@@ -360,7 +387,7 @@
 
 <div id="scrim"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="Chat settings" inert>
-  <header>Chat settings<div class="spacer"></div><button class="icon-btn" id="closeSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <header>Chat settings<span class="small" style="font-weight:400;margin-left:10px">This chat only</span><div class="spacer"></div><button class="icon-btn" id="closeSettings" aria-label="Close chat settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
   <div class="body">
     <div class="sec"><h4>Mode</h4><div class="modes" id="modes"></div></div>
     <div class="sec" id="seatsSec"><h4>Seats at the table</h4>
@@ -382,32 +409,68 @@
       </div><div class="fields moderator-model"></div><div class="small" id="moderatorHint"></div></div>
     </div>
     <div class="sec"><h4>AIs</h4><div id="cards" style="display:flex;flex-direction:column;gap:10px"></div></div>
-    <div class="sec"><h4>Shared memory</h4>
+    <div class="sec"><h4>Memory in this chat</h4>
       <div class="card">
         <div class="head"><b>Use memory in this chat</b><label class="switch"><input type="checkbox" id="useMem"><span></span></label></div>
-        <div class="head"><b>Remember useful details automatically</b><label class="switch"><input type="checkbox" id="autoMem"><span></span></label></div>
-        <div class="small">An AI saves lasting facts and preferences in the background using your moderator model. This uses an extra AI call. Turn off either memory switch to pause learning in this chat.</div>
-        <div id="autoMemList" class="small" style="margin:12px 0"></div>
-        <div class="small">Optional notes (you do not need to fill this in):</div>
-        <textarea id="memText" placeholder="- I'm Thong, Computer Engineering student at NJIT&#10;- Prefer concise answers…"></textarea>
-        <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="memSave">Save optional notes</button><span class="small" id="memMsg"></span></div>
-        <div class="small">Every AI can read shared memory when enabled. Review remembered facts above or click Forget to stop using one. Existing notes stay intact. Roundtable memory is separate from ChatGPT and Claude website memories.</div>
+        <div class="head"><b>Learn from this chat</b><label class="switch"><input type="checkbox" id="autoMem"><span></span></label></div>
+        <div class="small">Your instructions, what Roundtable remembers, and voice apply to every chat. Change them in <button type="button" class="linkish" id="chatToAppSettings">Settings</button>.</div>
       </div>
     </div>
-    <div class="sec"><h4>Voice</h4>
-      <div class="card"><div class="head"><b>Hands-free voice typing</b><button class="btn" id="conversationToggle">Start conversation</button></div>
+    <div class="sec"><h4>New chats</h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveDefault">Use for new chats</button></div>
+      <div class="small" style="margin-top:6px">Start new chats with this chat's mode, AIs and moderator.</div>
+    </div>
+  </div>
+</aside>
+
+<div id="appSettings" role="dialog" aria-modal="true" aria-label="Settings" inert>
+  <div class="app-box">
+    <header>Settings<span class="small" style="font-weight:400;margin-left:10px">Applies to every chat</span><div class="spacer"></div><button class="icon-btn" id="closeAppSettings" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div class="app-cols">
+      <nav class="app-nav" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" data-pane="you" aria-selected="true">Instructions &amp; memory</button>
+        <button type="button" role="tab" data-pane="voice" aria-selected="false">Voice</button>
+        <button type="button" role="tab" data-pane="signins" aria-selected="false">AI sign-ins</button>
+      </nav>
+      <div class="app-panes">
+        <section data-pane="you" role="tabpanel">
+          <h3>Instructions</h3>
+          <div class="small">Every AI follows these in every chat. Project instructions are added on top.</div>
+          <textarea id="appInstr" aria-label="Instructions for every chat" placeholder="e.g. Call me Thong. Keep answers short. Explain math step by step and check my work."></textarea>
+          <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="appInstrSave">Save instructions</button><span class="small" id="appInstrMsg" role="status"></span></div>
+          <h3>Memory</h3>
+          <div class="card">
+            <div class="head"><b>Learn from chats automatically</b><label class="switch"><input type="checkbox" id="appAutoMem"><span></span></label></div>
+            <div class="small">An AI saves lasting facts and preferences in the background using each chat's moderator. This uses an extra AI call. A chat can also opt out under Chat settings → Memory.</div>
+          </div>
+          <div class="card">
+            <b>Remembered facts</b>
+            <div id="autoMemList" class="small" style="margin:12px 0"></div>
+            <div class="small">Optional notes (you do not need to fill this in):</div>
+        <textarea id="memText" placeholder="- I'm Thong, Computer Engineering student at NJIT&#10;- Prefer concise answers…"></textarea>
+        <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="memSave">Save optional notes</button><span class="small" id="memMsg"></span></div>
+            <div class="small">Every AI can read memory in chats that use it. Click Forget to stop using a fact. Roundtable memory is separate from ChatGPT and Claude website memories.</div>
+          </div>
+        </section>
+        <section data-pane="voice" role="tabpanel" hidden>
+          <h3>Voice</h3>
+          <div class="card"><div class="head"><b>Hands-free voice typing</b><button class="btn" id="conversationToggle">Start conversation</button></div>
       <div id="conversationStatus" class="small" role="status" aria-live="polite">Off — start when you want to talk.</div>
       <div class="small">AI replies speak one at a time, then the microphone listens. Pause after speaking to send automatically. Stop conversation ends listening and playback. Your browser may send audio to its speech provider; Roundtable does not store recordings.</div>
       <div id="voiceChoices" style="display:grid;gap:8px;margin-top:12px"></div></div>
       <div class="card"><div class="head"><b>Read replies aloud</b><label class="switch"><input type="checkbox" id="autoSpeak"><span></span></label></div>
       <div class="small">Each AI gets its own voice. Click 🔊 on any reply to hear it.</div></div>
-    </div>
-    <div class="sec"><h4>Tools</h4>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveDefault">Use for new chats</button><button class="btn" id="health">Check sign-ins</button></div>
-      <div id="healthOut" role="status" style="margin-top:8px"></div>
+        </section>
+        <section data-pane="signins" role="tabpanel" hidden>
+          <h3>AI sign-ins</h3>
+          <div class="small">Checks the Claude, Codex and Antigravity command-line tools on this PC.</div>
+          <div><button class="btn" id="health">Check sign-ins</button></div>
+          <div id="healthOut" role="status"></div>
+        </section>
+      </div>
     </div>
   </div>
-</aside>
+</div>
 
 <aside id="projDrawer" class="drawerLike" role="dialog" aria-modal="true" aria-label="Project settings" inert>
   <header>Project<div class="spacer"></div><button class="icon-btn" id="closeProj"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
@@ -1295,6 +1358,35 @@ function hideDrawer() {
   $('#main').inert = $('#side').inert = false;
   (drawerOpener?.isConnected && drawerOpener.offsetWidth ? drawerOpener : $('#openSettings')).focus();
 }
+async function renderAppSettings() {
+  $('#autoSpeak').checked = !!store.get('autoSpeak');
+  renderVoiceChoices();
+  refreshMemory();
+  try {
+    const app = await api('/api/app-settings');
+    if (document.activeElement !== $('#appInstr')) $('#appInstr').value = app.instructions || '';
+    $('#appAutoMem').checked = app.autoMemory !== false;
+  } catch { $('#appInstrMsg').textContent = 'Settings could not be loaded.'; }
+}
+function showAppPane(name) {
+  for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.setAttribute('aria-selected', String(tab.dataset.pane === name));
+  for (const pane of document.querySelectorAll('#appSettings .app-panes > section')) pane.hidden = pane.dataset.pane !== name;
+}
+const openAppSettings = (pane = 'you') => { showAppPane(pane); renderAppSettings(); showDrawer($('#appSettings')); };
+$('#openAppSettings').onclick = () => openAppSettings();
+$('#chatToAppSettings').onclick = () => openAppSettings();
+$('#closeAppSettings').onclick = () => hideDrawer();
+$('#appSettings').addEventListener('mousedown', (e) => { if (e.target === $('#appSettings')) hideDrawer(); });
+for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.onclick = () => showAppPane(tab.dataset.pane);
+$('#appInstrSave').onclick = async () => {
+  try { await api('/api/app-settings', { method: 'PUT', body: { instructions: $('#appInstr').value } }); $('#appInstrMsg').textContent = 'Saved ✓'; }
+  catch (e) { $('#appInstrMsg').textContent = 'Not saved: ' + e.message; }
+  setTimeout(() => ($('#appInstrMsg').textContent = ''), 2000);
+};
+$('#appAutoMem').onchange = (e) => api('/api/app-settings', { method: 'PUT', body: { autoMemory: e.target.checked } }).catch(() => { e.target.checked = !e.target.checked; });
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === ',' && !e.altKey) { e.preventDefault(); if (activeDrawer?.id === 'appSettings') hideDrawer(); else openAppSettings(); }
+});
 const openDrawer = (on) => { if (on) { renderSettings(); showDrawer($('#drawer')); } else hideDrawer(); };
 $('#openSettings').onclick = () => openDrawer(true);
 $('#modeBtn').onclick = (e) => { e.stopPropagation(); $('#modeMenu').classList.toggle('open'); };
