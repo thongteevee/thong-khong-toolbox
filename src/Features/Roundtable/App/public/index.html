@@ -352,7 +352,7 @@
     <div class="sec" id="modSec"><h4>Moderator</h4>
       <div class="card"><div class="fields">
         <label>AI<select id="modId"></select></label>
-      </div><div class="fields moderator-model"></div><div class="small">A fast moderator model keeps background tasks and AI routing quick.</div></div>
+      </div><div class="fields moderator-model"></div><div class="small" id="moderatorHint"></div></div>
     </div>
     <div class="sec"><h4>AIs</h4><div id="cards" style="display:flex;flex-direction:column;gap:10px"></div></div>
     <div class="sec"><h4>Shared memory</h4>
@@ -422,6 +422,11 @@ const MODE_INFO = {
   parallel: ['Parallel', 'All enabled AIs answer at once. Fastest.'],
 };
 const P = (id) => meta.participants.find((p) => p.id === id);
+function fillModeratorSelect(select, id) {
+  select.replaceChildren(new Option('Auto', 'auto'), ...meta.participants.map(p => new Option(p.name, p.id)));
+  select.value = id;
+  select.onchange = () => patch({ moderator: { id: select.value, model: select.value === 'claude' ? 'haiku' : 'default', effort: 'low' } });
+}
 const api = async (path, opts = {}) => {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body && JSON.stringify(opts.body) });
   if (r.status === 401) { location.reload(); throw new Error('login required'); }
@@ -711,7 +716,7 @@ function renderHeader() {
   });
   const usesMod = (s.mode === 'best' && s.fastReplies === false) || s.mode === 'panel';
   $('#modeLabel').innerHTML = `${MODE_ICON[s.mode]} <b>${MODE_INFO[s.mode][0]}</b>` +
-    (usesMod ? ` <span class="sub">· mod ${escapeHtml(P(s.moderator.id)?.name || '')}</span>` : s.mode !== 'best' ? ` <span class="sub">· ${s.seats} seats</span>` : '');
+    (usesMod ? ` <span class="sub">· mod ${escapeHtml(P(s.moderator.id)?.name || 'Auto')}</span>` : s.mode !== 'best' ? ` <span class="sub">· ${s.seats} seats</span>` : '');
   const menu = $('#modeMenu'); menu.innerHTML = '';
   for (const [k, [b, d]] of Object.entries(MODE_INFO)) {
     const it = document.createElement('button'); it.className = 'mi' + (s.mode === k ? ' on' : '');
@@ -720,8 +725,8 @@ function renderHeader() {
     menu.append(it);
   }
   const foot = document.createElement('div'); foot.className = 'menuFoot';
-  foot.innerHTML = `Moderator <select>${meta.participants.map((p) => `<option value="${p.id}" ${p.id === s.moderator.id ? 'selected' : ''}>${p.name}</option>`).join('')}</select><span style="margin-left:auto;cursor:pointer;text-decoration:underline">More settings</span>`;
-  foot.querySelector('select').onchange = (e) => patch({ moderator: { id: e.target.value, model: e.target.value === 'claude' ? 'haiku' : 'default', effort: 'low' } });
+  foot.innerHTML = 'Moderator <select aria-label="Moderator AI"></select><span style="margin-left:auto;cursor:pointer;text-decoration:underline">More settings</span>';
+  fillModeratorSelect(foot.querySelector('select'), s.moderator.id);
   foot.querySelector('span').onclick = () => { menu.classList.remove('open'); openDrawer(true); };
   menu.append(foot);
   const chips = $('#mentionChips'); chips.innerHTML = '';
@@ -1029,9 +1034,14 @@ function renderSettings() {
   $('#seatsSec').style.display = s.mode === 'best' ? 'none' : '';
   $('#modSec').style.display = '';
   $('#seats').max = meta.participants.length; $('#seats').value = s.seats; $('#seatsVal').textContent = s.seats;
-  $('#modId').innerHTML = meta.participants.map((p) => `<option value="${p.id}" ${p.id === s.moderator.id ? 'selected' : ''}>${p.name}</option>`).join('');
-  const moderatorHost = $('#modId').closest('.card').querySelector('.moderator-model');
-  RoundtableModels.mount({ host: moderatorHost, catalog: catalog(s.moderator.id), savedModel: s.moderator.model || 'default', savedEffort: s.moderator.effort || 'default',
+  fillModeratorSelect($('#modId'), s.moderator.id);
+  const autoModerator = s.moderator.id === 'auto';
+  $('#moderatorHint').textContent = autoModerator ? 'Auto picks an enabled AI on this PC and prefers a confirmed sign-in.' : 'This AI handles routing and background tasks.';
+  const moderatorHost = document.createElement('div');
+  moderatorHost.className = 'fields moderator-model';
+  moderatorHost.style.display = autoModerator ? 'none' : '';
+  $('#modSec .moderator-model').replaceWith(moderatorHost);
+  if (!autoModerator) RoundtableModels.mount({ host: moderatorHost, catalog: catalog(s.moderator.id), savedModel: s.moderator.model || 'default', savedEffort: s.moderator.effort || 'default',
     onChange: (value) => patch({ moderator: value }) });
   $('#callOn').checked = s.callOn !== false;
   $('#maxReplies').value = s.maxReplies || 4; $('#maxRepliesVal').textContent = s.maxReplies || 4;
@@ -1059,7 +1069,6 @@ function renderSettings() {
 }
 $('#seats').oninput = () => ($('#seatsVal').textContent = $('#seats').value);
 $('#seats').onchange = () => patch({ seats: Number($('#seats').value) });
-$('#modId').onchange = () => patch({ moderator: { id: $('#modId').value, model: $('#modId').value === 'claude' ? 'haiku' : 'default', effort: 'low' } });
 $('#fastReplies').onchange = (event) => patch({ fastReplies: event.target.checked });
 $('#autoTopic').onchange = (event) => patch({ autoTopic: event.target.checked });
 let activeDrawer = null, drawerOpener = null;

@@ -29,7 +29,10 @@ if (model==='login') {
 let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
   if (input.includes('Select up to 3 durable facts')) console.log('["User prefers concise explanations."]');
   else if (input.includes('Create a concise 3-7 word chat topic')) console.log('{"title":"Concise Explanation Preferences"}');
-  else if (input.includes('Route the task.')) console.log(JSON.stringify({mode:'single',plan:[{id:'gpt',model:'fixture-fast',effort:'low'}]}));
+  else if (input.includes('Route the task.')) {
+    require('fs').writeFileSync(require('path').join(__dirname,'last-router.json'), JSON.stringify({id,model,effort}));
+    console.log(JSON.stringify({mode:'single',plan:[{id:'gpt',model:'fixture-fast',effort:'low'}]}));
+  }
   else if (input.includes('Independently solve') && input.includes('Fixture reply.')) console.log('Reviewed the draft.');
   else console.log('Fixture reply. '+model+' '+effort);
 });`);
@@ -77,19 +80,26 @@ let server;
   assert((await api('/api/health')).gpt.ok);
   const auto = await api('/api/chats', 'POST', { settings: { autoMemory: false, autoTopic: false } });
   assert.equal(auto.settings.mode, 'auto');
+  assert.equal(auto.settings.moderator.id, 'auto');
+  const lastRouter = () => JSON.parse(fs.readFileSync(path.join(fixture, 'last-router.json'), 'utf8'));
   const turn = async text => {
     const response = await fetch(url + '/api/chats/' + auto.id + '/send', { method: 'POST', body: JSON.stringify({ text }) });
     return (await response.text()).trim().split('\n').map(JSON.parse).filter(event => event.type === 'end').map(event => event.message);
   };
   const simple = await turn('Hello!');
+  assert.deepEqual(lastRouter(), { id: 'claude', model: 'haiku', effort: 'low' });
   assert.equal(simple.length, 1); assert.equal(simple[0].who, 'gpt'); assert.equal(simple[0].text, 'Fixture reply. fixture-fast low');
   const checked = await turn('Please cross-check this homework.');
   assert.equal(checked.length, 2); assert.equal(checked[0].who, 'gpt'); assert.equal(checked[1].who, 'claude');
   assert.equal(checked[1].reviewOf, checked[0].id); assert.equal(checked[1].text, 'Reviewed the draft.');
   await api('/api/chats/' + auto.id, 'PATCH', { settings: { participants: { gpt: { model: 'my-pinned-model', effort: 'high' }, claude: { enabled: false } } } });
   const alone = await turn('Check this research.');
+  assert.deepEqual(lastRouter(), { id: 'gpt', model: 'default', effort: 'low' });
   assert.equal(alone.length, 1); assert.equal(alone[0].reviewOf, undefined);
   assert.equal(alone[0].text, 'Fixture reply. my-pinned-model high');
+  await api('/api/chats/' + auto.id, 'PATCH', { settings: { moderator: { id: 'gpt', model: 'fixture-fast', effort: 'high' }, participants: { claude: { enabled: true } } } });
+  await turn('Hello again!');
+  assert.deepEqual(lastRouter(), { id: 'gpt', model: 'fixture-fast', effort: 'high' });
   await api('/api/shutdown', 'POST');
   console.log('Passed automatic memory and topics, account status before and after sign-in, Auto single response, two-provider homework review, and pinned model/effort with one provider. All providers were simulated.');
   console.log('Preserved fixture: ' + fixture);

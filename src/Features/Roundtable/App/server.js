@@ -52,7 +52,7 @@ const DEFAULT_SETTINGS = () => ({
   fastReplies: true,
   callOn: true,   // an AI that asks another AI a question by name hands it the next turn
   maxReplies: 4,  // cap on AI replies per message (stops endless back-and-forth)
-  moderator: { id: 'claude', model: 'haiku', effort: 'low' },
+  moderator: { id: 'auto', model: 'default', effort: 'low' },
   participants: Object.fromEntries(IDS.map((id) => [id, { enabled: true, model: 'default', effort: 'default' }])),
 });
 
@@ -361,8 +361,9 @@ async function planTurn(chat, cont, signal) {
   if (enabled.length === 1) return { plan: enabled, reason: 'only one AI enabled' };
   const max = s.mode === 'best' ? 1 : seats;
   try {
-    const mod = s.moderator || {};
-    const raw = await runCLI(mod.id || 'claude', moderatorPrompt(chat.messages, enabled, s.mode, max, cont),
+    const mod = availableModerator(s);
+    if (!mod) return { plan: enabled.slice(0, max), reason: 'no available moderator, using default order' };
+    const raw = await runCLI(mod.id, moderatorPrompt(chat.messages, enabled, s.mode, max, cont),
       { model: mod.model, effort: mod.effort, signal, purpose: 'routing', system: 'You are a message router. Reply with only the JSON object requested, nothing else.' });
     const json = JSON.parse((raw.match(/\{[\s\S]*\}/) || ['{}'])[0]);
     const plan = [...new Set((json.plan || []).map((x) => String(x).toLowerCase()))].filter((x) => enabled.includes(x)).slice(0, max);
@@ -391,11 +392,13 @@ async function catalogFor(id) {
     .map(model => ({ id: model, label: model, efforts: ADAPTERS[id]?.efforts || ['default'] }));
 }
 
-function availableModerator(settings) {
+function availableModerator(settings, allowed = IDS) {
   const preferred = settings.moderator;
-  if (preferred && IDS.includes(preferred.id) && installed(preferred.id) && !signedOut.has(preferred.id)) return preferred;
-  const id = IDS.find(id => settings.participants[id]?.enabled && installed(id) && !signedOut.has(id));
-  return id ? { id } : null;
+  const usable = allowed.filter(id => installed(id) && !signedOut.has(id));
+  if (usable.includes(preferred?.id)) return preferred;
+  const candidates = usable.filter(id => settings.participants[id]?.enabled);
+  const id = candidates.find(id => signedIn.has(id)) || candidates[0];
+  return id ? { id, model: id === 'claude' ? 'haiku' : 'default', effort: 'low' } : null;
 }
 
 async function autoTurn(chat, mentioned, signal) {
@@ -407,8 +410,7 @@ async function autoTurn(chat, mentioned, signal) {
   const question = [...chat.messages].reverse().find(m => m.who === 'user')?.text || '';
   const needsReview = /\b(research|homework|prove|proof|derivation|cross[- ]?check|fact[- ]?check)\b/i.test(question);
   const cap = mentioned.length || Math.max(1, Math.min(2, Number(s.seats) || 2));
-  const configured = s.moderator || {};
-  const moderator = available.includes(configured.id) ? configured : { id: ids[0] };
+  const moderator = availableModerator(s, available);
   let route = {};
   const choices = ids.map(id => ({ id, strengths: ADAPTERS[id].strengths, models: catalogs[id].map(m => [m.id, m.efforts]),
     settings: s.participants[id] }));
@@ -604,7 +606,8 @@ const fmtLeft = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `
 const WORK_ROLES = ['lead: break the goal into steps and drive decisions', 'builder: produce the concrete output (code, explanations, diagrams)', 'reviewer: check for errors, gaps and edge cases, then suggest fixes'];
 async function setupDebate(chat, topic, enabled, signal, kind = 'debate') {
   const fallback = { motion: topic, roles: Object.fromEntries(enabled.map((id, i) => [id, (kind === 'debate' ? DEFAULT_ROLES : WORK_ROLES)[i] || DEFAULT_ROLES[2]])) };
-  const mod = chat.settings.moderator || {};
+  const mod = availableModerator(chat.settings);
+  if (!mod) return fallback;
   const people = enabled.map((id) => `"${id}" (${ADAPTERS[id].name}, good at ${ADAPTERS[id].strengths})`).join('; ');
   const prompt = kind === 'debate'
     ? `Set up a lively debate for ${USER_NAME} on this topic: ${topic}
@@ -616,7 +619,7 @@ Team: ${people}.
 Write the session goal as one concrete sentence, and give each AI a distinct, complementary role that fits the task and their strengths (for example lead, builder and reviewer for building; teacher, examiner and explainer for studying; ideator, critic and synthesizer for brainstorming).
 Reply with ONLY JSON: {"motion": "<the goal>", "roles": {"<id>": "<role in under 15 words>", ...}}`;
   try {
-    const raw = await runCLI(mod.id || 'claude', prompt, { model: mod.model, effort: mod.effort, signal, system: 'You are a session organizer. Reply with only the JSON object requested.' });
+    const raw = await runCLI(mod.id, prompt, { model: mod.model, effort: mod.effort, signal, system: 'You are a session organizer. Reply with only the JSON object requested.' });
     const j = JSON.parse((raw.match(/\{[\s\S]*\}/) || ['{}'])[0]);
     const roles = Object.fromEntries(enabled.map((id, i) => [id, String(j.roles?.[id] || fallback.roles[id]).slice(0, 140)]));
     return { motion: String(j.motion || topic).slice(0, 200), roles };
@@ -690,7 +693,7 @@ async function runSession(chat, { minutes, topic, kind = 'debate' }, send, signa
 
     if (!signal.aborted) {
       send({ type: 'note', text: "🔔 Time's up" });
-      const judge = s.moderator?.id && enabled.includes(s.moderator.id) ? s.moderator.id : enabled[0];
+      const judge = availableModerator(s, enabled)?.id || enabled[0];
       await speak(judge, chat.messages, kind === 'debate'
         ? `You are ${nameOf(judge)}. The timed debate on: ${sess.motion} just ended. Step out of your debate role and write a neutral wrap-up for ${USER_NAME} in Markdown: the strongest point from each side, where they agreed, what was left unresolved, and which case was better supported and why. Under 200 words. No tools.`
         : `You are ${nameOf(judge)}. The working session (goal: ${sess.motion}) just ended. Write the final summary for ${USER_NAME} in Markdown: what was produced (link to the key parts), decisions made, open questions, and the next 3 steps. Include a diagram if it helps. Under 300 words. ${VISUALS} No tools.`);
@@ -729,6 +732,7 @@ function listModels(id) {
 }
 
 const signedOut = new Set();
+const signedIn = new Set();
 async function checkSignIn(id) {
   if (!installed(id)) return { ok: false, info: 'CLI missing from PATH. Install it and restart Toolbox.' };
   let authenticated = null;
@@ -756,6 +760,7 @@ async function checkSignIn(id) {
     });
   }
   if (authenticated === false) signedOut.add(id); else signedOut.delete(id);
+  if (authenticated === true) signedIn.add(id); else signedIn.delete(id);
   const login = { claude: 'claude auth login', gpt: 'codex login', gemini: 'agy' }[id];
   return { ok: authenticated === true, info: authenticated === true ? 'Signed in on this PC' :
     (authenticated === false ? 'Signed out' : 'Sign-in unconfirmed') + '. Open a terminal, run ' + login + ', then check again.' };
