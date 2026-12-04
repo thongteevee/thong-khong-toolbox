@@ -64,28 +64,51 @@
       controls.set(participant.id, fields);
       return fields;
     }
+    const lastSignatures = new Map();
     async function refresh() {
       if (updating || document.visibilityState !== 'visible') return;
       updating = true;
       try {
         const usage = await api('/api/usage');
         status.textContent = '';
+        // failover: tell the page who is out of their limit
+        root.dispatchEvent?.(new CustomEvent('rt-out', { detail: usage.out || {} }));
+        const now = Date.now();
         for (const participant of participants) {
           const totals = usage.totals[participant.id] || {};
           const { summary, balance, details } = rowFor(participant);
           const quota = usage.quotas[participant.id];
-          const first = quota?.windows?.[0], firstPassed = typeof first?.resetsAt === 'number' && first.resetsAt > 0 && first.resetsAt * 1000 <= Date.now();
-          balance.textContent = first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : (totals.calls || 0) + ' calls';
-          summary.title = formatQuota(quota);
+          const first = quota?.windows?.[0], firstPassed = typeof first?.resetsAt === 'number' && first.resetsAt > 0 && first.resetsAt * 1000 <= now;
+          const out = usage.out?.[participant.id];
+          const balanceText = out ? 'out until ' + new Date(out.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+            : first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : (totals.calls || 0) + ' calls';
+          const summaryTitle = formatQuota(quota);
           const tokens = totals.input == null && totals.output == null ? 'Tokens not reported'
             : (totals.input == null ? '?' : Number(totals.input).toLocaleString()) + ' in / '
               + (totals.output == null ? '?' : Number(totals.output).toLocaleString()) + ' out'
               + (totals.cached ? ' · ' + Number(totals.cached).toLocaleString() + ' cached' : '')
               + (totals.reportedCalls < totals.calls ? ' (partial)' : '');
           const time = typeof totals.lastDurationMs === 'number' ? ' · last ' + (totals.lastDurationMs / 1000).toFixed(1) + 's' : '';
+          const noteText = (totals.calls || 0) + ' calls (' + (totals.helperCalls || 0) + ' helpers) · ' + tokens + time;
+          // Optimization: cache rendered signature (including minute-rounded reset countdowns) per participant so
+          // 5-second background polls skip full details.replaceChildren() DOM reconstruction when nothing visually changed.
+          /* Old unconditional DOM rebuild on every 5s poll:
+          balance.textContent = first ? (firstPassed ? 0 : Math.round(first.usedPercent)) + '% used' : (totals.calls || 0) + ' calls';
+          summary.title = formatQuota(quota);
+          ...
           details.replaceChildren();
           renderLimits(details, quota);
           details.append(el('div', 'usage-note', (totals.calls || 0) + ' calls (' + (totals.helperCalls || 0) + ' helpers) · ' + tokens + time));
+          */
+          const resetBuckets = (quota?.windows || []).map((w) => [w.label, w.usedPercent, w.resetsAt, typeof w.resetsAt === 'number' ? Math.max(0, Math.round((w.resetsAt * 1000 - now) / 60000)) : null]);
+          const sig = JSON.stringify([balanceText, summaryTitle, noteText, quota?.plan, quota?.credits, quota?.note, resetBuckets]);
+          if (lastSignatures.get(participant.id) === sig) continue;
+          lastSignatures.set(participant.id, sig);
+          balance.textContent = balanceText;
+          summary.title = summaryTitle;
+          details.replaceChildren();
+          renderLimits(details, quota);
+          details.append(el('div', 'usage-note', noteText));
         }
       } catch {
         if (!controls.size) rows.replaceChildren();

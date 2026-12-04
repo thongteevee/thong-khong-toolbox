@@ -10,9 +10,13 @@ const ADAPTERS = require('./adapters');
 const { createMemoryStore, learnMemory } = require('./automatic-memory');
 const { updateTopic } = require('./automatic-topic');
 const { usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metrics');
+const { createScheduler, PRIORITY } = require('./process-scheduler');
+const { createAutomations } = require('./automations');
+const { createDevMode } = require('./dev-mode');
 const { readQuota } = require('./quota-reader');
 const { openLiveCall } = require('./live-call');
 const { readCodexCatalog } = require('./model-catalog');
+const { createFailover, untilText } = require('./failover');
 
 const PORT = Number(process.env.PORT) || 3737;
 const HOST = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 to allow your phone on the same Wi-Fi
@@ -62,7 +66,7 @@ const DEFAULT_SETTINGS = () => ({
   participants: Object.fromEntries(IDS.map((id) => [id, { enabled: true, model: 'default', effort: 'default' }])),
 });
 
-const nameOf = (who) => (who === 'user' ? USER_NAME : who === 'report' ? 'Side chat report' : ADAPTERS[who]?.name || who);
+const nameOf = (who) => (who === 'user' ? USER_NAME : who === 'report' ? 'Side chat report' : who === 'dev' ? 'Dev desk' : ADAPTERS[who]?.name || who);
 const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const newId = () => crypto.randomBytes(6).toString('hex');
@@ -70,7 +74,8 @@ const newId = () => crypto.randomBytes(6).toString('hex');
 const winArg = (a) => `"${String(a).replace(/[\r\n]+/g, ' ').replace(/["%^&|<>]/g, '')}"`;
 
 // ---------- Run one CLI call. Streams deltas via onDelta, resolves with final text ----------
-async function runCLI(id, prompt, { model, effort, system, signal, onDelta, files = [], onImages, folder, purpose = 'reply' } = {}) {
+// workdir + write: dev mode runs the AI inside a git worktree, with file-edit tools when write is true.
+async function runCLI(id, prompt, { model, effort, system, signal, onDelta, files = [], onImages, folder, workdir, write = false, timeoutMs, purpose = 'reply' } = {}) {
   const startedAt = Date.now();
   let reportedUsage = null, firstTokenMs = null, completed = false;
   const a = ADAPTERS[id];
@@ -83,17 +88,18 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
     try { fs.copyFileSync(f.path, abs); } catch {}
     return { name: f.name, abs, image: IMAGE_EXT.test(f.name) };
   });
-  const args = a.args({ model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder });
+  const args = a.args({ model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write });
   if (!a.supportsSystem && system) prompt = system + '\n\n' + prompt;
   let streamed = '', final, lineErr;
   try {
     const stdout = await new Promise((resolve, reject) => {
       const child = spawn(a.cmd, IS_WIN ? args.map(winArg) : args, {
-        cwd: dir, shell: IS_WIN, windowsHide: true, env: { ...process.env, NO_COLOR: '1' },
+        cwd: workdir || dir, shell: IS_WIN, windowsHide: true, env: { ...process.env, NO_COLOR: '1' },
       });
       let out = '', err = '', buf = '';
       const kill = (why) => { try { child.kill(); } catch {} reject(new Error(why)); };
-      const timer = setTimeout(() => kill(`${a.name} timed out after ${TIMEOUT_MS / 1000}s`), TIMEOUT_MS);
+      const limit = timeoutMs || TIMEOUT_MS;
+      const timer = setTimeout(() => kill(`${a.name} timed out after ${limit / 1000}s`), limit);
       const onAbort = () => kill('stopped');
       signal?.addEventListener('abort', onAbort, { once: true });
       child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
@@ -148,7 +154,11 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, file
       if (made.length) onImages(made.slice(0, 6));
     }
     completed = true;
+    failover.clear(id);
     return stripAnsi(text);
+  } catch (e) {
+    if (!signal?.aborted) failover.fromError(id, e.message);
+    throw e;
   } finally {
     try { usageLedger.record({ id, purpose, durationMs: Date.now() - startedAt, firstTokenMs, ...(reportedUsage || {}), failed: !completed }); }
     catch { console.warn('Usage could not be recorded; existing history preserved.'); }
@@ -254,35 +264,41 @@ function extractSideRequest(text) {
 }
 const pendingSide = new Map(); // main chat id -> [{ title, question, by, afterId }]
 const autoSide = new Map();    // running side chat id -> main chat id
-const MAX_AUTO_SIDE = 2;
 const sideChatsAllowed = (chat) => readAppSettings().autoSideChats !== false && !chat.parentId && !sessions.has(chat.id);
 function startQueuedSideChats(chatId, send) {
   const queue = pendingSide.get(chatId) || []; pendingSide.delete(chatId);
-  for (const request of queue.slice(0, 1)) { // one per turn
-    if (autoSide.size >= MAX_AUTO_SIDE) { send({ type: 'note', text: `${nameOf(request.by)} suggested a side chat ("${request.title}"), but two are already running.` }); continue; }
+  for (const request of queue.slice(0, 1)) { // one per turn; the kernel queues it if two side chats are already running
     const main = loadChat(chatId); if (!main) return;
     const at = main.messages.findIndex((x) => x.id === request.afterId);
     const side = branchChat(main, at < 0 ? main.messages.length - 1 : at, true, request.title);
     side.openedBy = request.by;
-    side.settings = mergeSettings(side.settings, { autoMemory: false }); // the question is from an AI, not something to learn about the user
+    // The question is from an AI, not something to learn about the user; keep the AI's title too.
+    side.settings = mergeSettings(side.settings, { autoMemory: false, autoTopic: false });
     saveChat(side);
     autoSide.set(side.id, chatId);
     send({ type: 'side', chatId: side.id, title: side.title, by: request.by, question: request.question });
-    runSideChat(side, request).catch(() => {}).finally(() => autoSide.delete(side.id));
+    runSideChat(side, request, chatId).catch(() => {}).finally(() => autoSide.delete(side.id));
   }
 }
-async function runSideChat(side, request) {
-  const controller = new AbortController();
-  running.set(side.id, controller);
-  try { await runTurn(side, `(Side question from ${nameOf(request.by)}) ${request.question}`, [], () => {}, controller.signal); }
-  finally { running.delete(side.id); }
-  // Report back once the main chat is free (it may be busy with the user's next question).
-  for (let tries = 0; tries < 450; tries++) {
-    const current = loadChat(side.id); if (!current) return;
-    const result = reportSideChat(current);
-    if (result.status !== 409) return result;
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-  }
+function runSideChat(side, request, mainId) {
+  const proc = kernel.spawn({ kind: 'side', chatId: side.id, parentChatId: mainId, purpose: request.title,
+    task: async ({ signal, deliverIpc }) => {
+      await runTurn(side, `(Side question from ${nameOf(request.by)}) ${request.question}`, [], () => {}, signal);
+      if (signal.aborted) return null; // stopped: never report a half answer
+      // IPC: the kernel holds the report until the main chat has no running turn.
+      return deliverIpc(mainId, async () => {
+        for (let tries = 0; tries < 30; tries++) { // a debate between turns can still hold the chat briefly
+          if (signal.aborted) return null;
+          const current = loadChat(side.id); if (!current) return null;
+          const result = reportSideChat(current);
+          if (result.status !== 409) return result;
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        return null;
+      });
+    } });
+  running.set(side.id, { abort: () => kernel.kill(proc.pid, 'stopped') });
+  return proc.promise.finally(() => running.delete(side.id));
 }
 const automaticMemory = createMemoryStore(path.join(DATA_ROOT, 'memory-auto.jsonl'));
 const usageLedger = createUsageLedger(path.join(DATA_ROOT, 'usage-roundtable.jsonl'));
@@ -294,6 +310,9 @@ function saveClaudeQuota(value) {
   quotaState.claude = value;
   try { fs.writeFileSync(CLAUDE_QUOTA_FILE, JSON.stringify(value)); } catch { }
 }
+const failover = createFailover({ quotaState });
+const isOut = (id) => failover.isOut(id);
+const outText = (id) => { const s = failover.status(id); return s ? `${nameOf(id)} is out of its usage limit until ${untilText(s.until)}` : ''; };
 let quotaRefresh = null, quotaCheckedAt = 0;
 function refreshQuotas() {
   if (quotaRefresh) return quotaRefresh;
@@ -416,10 +435,15 @@ const mentionsIn = (text) => {
 
 async function planTurn(chat, cont, signal) {
   const s = chat.settings;
-  const enabled = IDS.filter((id) => s.participants[id]?.enabled);
-  if (!enabled.length) return { plan: [], reason: 'no AIs enabled' };
+  const seated = IDS.filter((id) => s.participants[id]?.enabled);
+  if (!seated.length) return { plan: [], reason: 'no AIs enabled' };
+  const enabled = seated.filter((id) => !isOut(id));
+  if (!enabled.length) return { plan: [], reason: 'Every AI at the table is out of its usage limit. ' + seated.map(outText).join('. ') + '.' };
   const last = chat.messages.at(-1);
-  const mentioned = last?.who === 'user' ? mentionsIn(last.text) : [];
+  const asked = last?.who === 'user' ? mentionsIn(last.text) : [];
+  // An @mentioned AI that is out hands its turn to the others.
+  const mentioned = asked.filter((id) => !isOut(id));
+  if (asked.length && !mentioned.length) mentioned.push(...enabled.filter((id) => !asked.includes(id)).slice(0, asked.length));
   if (s.mode === 'auto') return autoTurn(chat, mentioned, signal);
   if (mentioned.length) return { plan: mentioned, reason: 'you @mentioned them' };
   if (s.mode === 'best' && s.fastReplies !== false) {
@@ -467,7 +491,7 @@ async function catalogFor(id) {
 
 function availableModerator(settings, allowed = IDS) {
   const preferred = settings.moderator;
-  const usable = allowed.filter(id => installed(id) && !signedOut.has(id));
+  const usable = allowed.filter(id => installed(id) && !signedOut.has(id) && !isOut(id));
   if (usable.includes(preferred?.id)) return preferred;
   const candidates = usable.filter(id => settings.participants[id]?.enabled);
   const id = candidates.find(id => signedIn.has(id)) || candidates[0];
@@ -476,7 +500,7 @@ function availableModerator(settings, allowed = IDS) {
 
 async function autoTurn(chat, mentioned, signal) {
   const s = chat.settings;
-  const available = IDS.filter(id => s.participants[id]?.enabled && installed(id) && !signedOut.has(id));
+  const available = IDS.filter(id => s.participants[id]?.enabled && installed(id) && !signedOut.has(id) && !isOut(id));
   const ids = mentioned.length ? mentioned.filter(id => available.includes(id)) : available;
   if (!ids.length) return { plan: [], reason: 'Enable an installed AI, sign in and use Check sign-ins in Chat settings → Tools.' };
   const catalogs = Object.fromEntries(await Promise.all(ids.map(async id => [id, await catalogFor(id)])));
@@ -666,6 +690,8 @@ function makeSpeaker(chat, send, signal) {
     } catch (e) {
       if (signal.aborted) throw e;
       msg.text = e.message; msg.error = true;
+      const out = failover.status(id);
+      if (out) { msg.limit = true; msg.outUntil = out.until; msg.text = `${outText(id)}. The others take its seat.\n\n${e.message.slice(0, 400)}`; }
     }
     msg.ms = Date.now() - msg.t;
     chat.messages.push(msg);
@@ -698,6 +724,31 @@ function detectSession(text) {
   return { minutes, topic, kind };
 }
 
+// Tell the chat when an AI at the table runs out or comes back, and who takes over the moderator role.
+const announced = new Map(); // chatId -> { id: until }
+function announceFailover(chat, send) {
+  const s = chat.settings, seen = announced.get(chat.id) || {};
+  const notes = [];
+  for (const id of IDS.filter((x) => s.participants[x]?.enabled)) {
+    const st = failover.status(id);
+    if (st && seen[id] !== st.until) {
+      seen[id] = st.until;
+      let line = outText(id);
+      if (s.moderator?.id === id) { const mod = availableModerator(s); if (mod) line += `; ${nameOf(mod.id)} takes over as moderator`; }
+      notes.push(line + '. The others take its seat.');
+    } else if (!st && seen[id]) { delete seen[id]; notes.push(`${nameOf(id)} is back from its usage limit.`); }
+  }
+  announced.set(chat.id, seen);
+  for (const text of notes) send({ type: 'note', text, failover: true });
+  if (notes.length) send({ type: 'failover', out: failover.list(IDS) });
+  return notes.length > 0;
+}
+
+// Someone ran out mid-turn: the next free AI at the table takes the seat.
+function replacementFor(chat, taken) {
+  return IDS.find((id) => chat.settings.participants[id]?.enabled && installed(id) && !signedOut.has(id) && !isOut(id) && !taken.includes(id)) || null;
+}
+
 async function runTurn(chat, text, attachments, send, signal) {
   const rem = text.match(/^\/remember\s+([\s\S]+)/i);
   if (rem) { appendMemory(rem[1]); send({ type: 'note', text: `🧠 Saved to shared memory: ${rem[1].trim()}` }); return; }
@@ -706,6 +757,7 @@ async function runTurn(chat, text, attachments, send, signal) {
   const session = !cont && detectSession(text);
   if (session) return runSession(chat, session, send, signal);
 
+  announceFailover(chat, send);
   send({ type: 'status', text: 'Moderator is choosing...' });
   const { plan, reason, parallel, crosscheck, selections = {}, needsReviewer } = await planTurn(chat, cont, signal);
   if (signal.aborted) return;
@@ -717,7 +769,16 @@ async function runTurn(chat, text, attachments, send, signal) {
   const sys = (id) => speakerSystem(id, plan, plan.length === 1);
   if (parallel) {
     const history = chat.messages.slice();
-    await Promise.all(plan.map((id) => speak(id, history, sys(id), selections[id])));
+    const results = await Promise.all(plan.map((id) => speak(id, history, sys(id), selections[id])));
+    const taken = [...plan], subs = [];
+    for (const r of results.filter((m) => m.limit)) {
+      const sub = replacementFor(chat, taken);
+      announceFailover(chat, send);
+      if (!sub) continue;
+      taken.push(sub); subs.push(sub);
+      send({ type: 'note', text: `${nameOf(sub)} takes ${nameOf(r.who)}'s seat`, failover: true });
+    }
+    if (subs.length && !signal.aborted) await Promise.all(subs.map((id) => speak(id, history, speakerSystem(id, [...plan, ...subs], false))));
   } else {
     const queue = plan.slice();
     const enabled = IDS.filter((id) => s.participants[id]?.enabled);
@@ -730,6 +791,12 @@ async function runTurn(chat, text, attachments, send, signal) {
       const system = review ? 'Independently solve the original task, then compare the preceding answer. Check assumptions, arithmetic and supporting evidence. Give a corrected final answer. Identify unresolved claims and distinguish sources actually inspected from unverified citations.' : sys(id);
       const last = await speak(id, chat.messages, system, selections[id], review ? draft.id : undefined);
       if (crosscheck && last.error) send({ type: 'note', text: 'Cross-check incomplete. ' + nameOf(id) + ' could not produce a reply.' });
+      if (last.limit) {
+        announceFailover(chat, send);
+        const sub = replacementFor(chat, [...plan, ...queue]);
+        if (sub) { plan.push(sub); queue.unshift(sub); send({ type: 'note', text: `${nameOf(sub)} takes ${nameOf(id)}'s seat`, failover: true }); }
+        continue; // the failed reply does not use up a turn
+      }
       draft = last;
       count++;
       if (s.mode !== 'auto' && s.callOn !== false && !last.error && !queue.length && count < cap) {
@@ -777,6 +844,31 @@ Reply with ONLY JSON: {"motion": "<the goal>", "roles": {"<id>": "<role in under
   }
 }
 
+// The table changed mid-session. Ask the moderator (the first available AI) to redraw the roles for who is left.
+async function redrawRoles(chat, sess, live, gone, back, signal) {
+  const free = gone.map((id) => sess.roles[id]).filter(Boolean);
+  const fallback = Object.fromEntries(live.map((id, i) => [id, sess.roles[id] || free.shift() || (sess.kind === 'debate' ? DEFAULT_ROLES : WORK_ROLES)[i] || DEFAULT_ROLES[2]]));
+  const mod = availableModerator(chat.settings, live);
+  if (!mod) return { roles: fallback, by: null };
+  const people = live.map((id) => `"${id}" (${ADAPTERS[id].name}, now: ${sess.roles[id] || 'just joined'})`).join('; ');
+  const changes = [...gone.map((id) => `${ADAPTERS[id].name} left (out of its usage limit; its role was: ${sess.roles[id]})`), ...back.map((id) => `${ADAPTERS[id].name} is back`)].join('. ');
+  const prompt = `A live ${sess.kind === 'debate' ? 'debate' : 'working session'} is under way. ${sess.kind === 'debate' ? 'Motion' : 'Goal'}: ${sess.motion}
+${changes}.
+The table now: ${people}.
+Redraw the roles so the session can go on without losing anything important: if a key role was left empty, give it to someone, and keep everyone's role distinct.${live.length === 2 && sess.kind === 'debate' ? ' With 2 debaters: one for, one against.' : ''}
+Recent conversation:
+${transcript(chat.messages).slice(-3000)}
+Reply with ONLY JSON: {"roles": {"<id>": "<role in under 15 words>", ...}}`;
+  try {
+    const raw = await runCLI(mod.id, prompt, { model: mod.model, effort: mod.effort, signal, purpose: 'routing', system: 'You are the session moderator. Reply with only the JSON object requested.' });
+    const j = JSON.parse((raw.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    return { roles: Object.fromEntries(live.map((id) => [id, String(j.roles?.[id] || fallback[id]).slice(0, 140)])), by: mod.id };
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return { roles: fallback, by: null };
+  }
+}
+
 function debateSystem(id, sess, phase, left, addressUser) {
   const others = sess.order.filter((x) => x !== id).map((x) => `${nameOf(x)} (${sess.roles[x]})`).join(', ');
   const interrupt = addressUser ? ` ${USER_NAME} just jumped in: answer ${USER_NAME} first, directly, then continue.` : '';
@@ -794,8 +886,10 @@ function debateSystem(id, sess, phase, left, addressUser) {
 
 async function runSession(chat, { minutes, topic, kind = 'debate' }, send, signal) {
   const s = chat.settings;
-  const enabled = IDS.filter((id) => s.participants[id]?.enabled);
-  if (enabled.length < 2) { send({ type: 'note', text: '⚠️ A live session needs at least 2 AIs at the table.' }); return; }
+  const table = IDS.filter((id) => s.participants[id]?.enabled);
+  announceFailover(chat, send);
+  const enabled = table.filter((id) => !isOut(id));
+  if (enabled.length < 2) { send({ type: 'note', text: '⚠️ A live session needs at least 2 AIs at the table' + (table.length >= 2 ? ' that are within their usage limits.' : '.') }); return; }
   const sess = { deadline: Date.now() + minutes * 60000, send, order: enabled, roles: {}, motion: topic, handledUser: chat.messages.at(-1).id, chat, kind };
   sessions.set(chat.id, sess);
   const speak = makeSpeaker(chat, send, signal);
@@ -809,6 +903,25 @@ async function runSession(chat, { minutes, topic, kind = 'debate' }, send, signa
     const opened = new Set(), closed = new Set();
     let rot = 0, last = null, turns = 0;
     while (!signal.aborted && turns < MAX_SESSION_TURNS) {
+      // failover: someone ran out or came back, so the seats and roles change
+      const live = table.filter((id) => !isOut(id) && (sess.order.includes(id) || installed(id)));
+      if (live.join() !== sess.order.join()) {
+        const gone = sess.order.filter((id) => !live.includes(id)), back = live.filter((id) => !sess.order.includes(id));
+        announceFailover(chat, send);
+        if (live.length < 2 && sess.kind === 'debate' || !live.length) {
+          send({ type: 'note', text: live.length ? `⚠️ Only ${nameOf(live[0])} is left within its usage limit, so the debate ends early.` : '⚠️ Every AI at the table is out of its usage limit. The session stops here.', failover: true });
+          sess.order = live; break;
+        }
+        send({ type: 'status', text: 'Redrawing roles...' });
+        const { roles, by } = await redrawRoles(chat, sess, live, gone, back, signal);
+        if (signal.aborted) break;
+        for (const id of gone) { opened.delete(id); closed.delete(id); }
+        sess.order = live; sess.roles = roles;
+        send({ type: 'session', state: 'roles', roles, motion: sess.motion, by, gone, back });
+        send({ type: 'plan', plan: live, reason: 'Roles redrawn' + (by ? ' by ' + nameOf(by) : '') });
+        if (last && !live.includes(last)) last = null;
+      }
+      const order = sess.order;
       const left = sess.deadline - Date.now();
       const closing = left <= CLOSING_MS;
       if (closing && !closed.size) send({ type: 'note', text: kind === 'debate' ? '⏳ Closing statements' : '⏳ Wrapping up' });
@@ -821,27 +934,29 @@ async function runSession(chat, { minutes, topic, kind = 'debate' }, send, signa
         addressUser = true;
         next = mentionsIn(lastUser.text)[0] || null;
       }
+      if (next && !order.includes(next)) next = null; // an @mentioned AI that is out
       if (closing) {
-        if (closed.size >= enabled.length) break;
-        if (!next || closed.has(next)) next = enabled.find((id) => !closed.has(id));
+        if (order.every((id) => closed.has(id))) break;
+        if (!next || closed.has(next)) next = order.find((id) => !closed.has(id));
         phase = 'closing';
         closed.add(next);
-      } else if (!next && opened.size < enabled.length) {
-        next = enabled.find((id) => !opened.has(id)); phase = 'opening';
+      } else if (!next && order.some((id) => !opened.has(id))) {
+        next = order.find((id) => !opened.has(id)); phase = 'opening';
       } else if (!next) {
-        next = (last && calledOn(chat.messages.at(-1).text, last, enabled)) || null;
-        if (!next) { do { next = enabled[rot++ % enabled.length]; } while (next === last && enabled.length > 1); }
+        next = (last && calledOn(chat.messages.at(-1).text, last, order)) || null;
+        if (!next) { do { next = order[rot++ % order.length]; } while (next === last && order.length > 1); }
       }
       if (left <= 0 && !closing) break;
       opened.add(next);
-      await speak(next, chat.messages, debateSystem(next, sess, phase, left, addressUser));
+      const said = await speak(next, chat.messages, debateSystem(next, sess, phase, left, addressUser));
+      if (said.limit) { opened.delete(next); closed.delete(next); if (addressUser) sess.handledUser = null; continue; } // seats get redrawn next loop
       last = next; turns++;
-      if (phase === 'closing' && closed.size >= enabled.length) break;
+      if (phase === 'closing' && order.every((id) => closed.has(id))) break;
     }
 
-    if (!signal.aborted) {
+    const judge = availableModerator(s, sess.order)?.id || sess.order[0];
+    if (!signal.aborted && judge) {
       send({ type: 'note', text: "🔔 Time's up" });
-      const judge = availableModerator(s, enabled)?.id || enabled[0];
       await speak(judge, chat.messages, kind === 'debate'
         ? `You are ${nameOf(judge)}. The timed debate on: ${sess.motion} just ended. Step out of your debate role and write a neutral wrap-up for ${USER_NAME} in Markdown: the strongest point from each side, where they agreed, what was left unresolved, and which case was better supported and why. Under 200 words. No tools.`
         : `You are ${nameOf(judge)}. The working session (goal: ${sess.motion}) just ended. Write the final summary for ${USER_NAME} in Markdown: what was produced (link to the key parts), decisions made, open questions, and the next 3 steps. Include a diagram if it helps. Under 300 words. ${VISUALS} No tools.`);
@@ -924,7 +1039,55 @@ const readBody = (req) => new Promise((res, rej) => {
   req.on('end', () => { try { res(JSON.parse(b || '{}')); } catch (e) { rej(e); } });
 });
 const json = (res, obj, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-const running = new Map(); // chatId -> AbortController
+const running = new Map(); // chatId -> { abort() } for the chat's running process
+// The kernel (process-scheduler.js) decides what may run: your turns first, then side chats, then automations.
+const kernel = createScheduler({ maxSide: 2, maxBackground: 1 });
+
+// ---------- Automations: scheduled jobs run as BACKGROUND processes ----------
+// A job's runs go into one chat in the "Automations" project. Jobs wait while you are using a chat and while
+// every AI is near its usage limit. They only read and answer: nothing is sent, bought or deleted.
+function automationsProject() {
+  const existing = listProjects().find((pr) => pr.automations);
+  if (existing) return existing;
+  const pr = { id: newId(), name: 'Automations', automations: true, created: Date.now(),
+    instructions: 'Scheduled jobs post their results here. Answer for someone reading later: lead with what changed or what needs attention.' };
+  saveProject(pr);
+  return pr;
+}
+async function runJob(job, { signal, late }) {
+  let chat = job.chatId && loadChat(job.chatId);
+  if (!chat) {
+    chat = { id: newId(), title: job.name, titleManual: true, created: Date.now(), messages: [], projectId: automationsProject().id, jobId: job.id,
+      settings: mergeSettings(DEFAULT_SETTINGS(), { mode: job.mode, autoMemory: false, autoTopic: false }) };
+    saveChat(chat);
+  } else { chat.settings = mergeSettings(chat.settings, { mode: job.mode }); }
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  const text = (late ? '(Scheduled run, late: Roundtable was not running at the scheduled time.)\n' : '(Scheduled run)\n')
+    + job.prompt.replace(/\{today\}/g, today);
+  const proc = kernel.spawn({ kind: 'job', priority: PRIORITY.BACKGROUND, chatId: chat.id, purpose: job.name,
+    task: ({ signal: own }) => runTurn(chat, text, [], () => {}, own) });
+  running.set(chat.id, { abort: () => kernel.kill(proc.pid, 'stopped') });
+  const stop = () => kernel.kill(proc.pid, 'stopped');
+  signal.addEventListener('abort', stop);
+  try { await proc.promise; }
+  finally { running.delete(chat.id); signal.removeEventListener('abort', stop); pendingSide.delete(chat.id); }
+  const last = [...(loadChat(chat.id)?.messages || [])].reverse().find((x) => x.who !== 'user');
+  return { chatId: chat.id, note: last?.error ? 'An AI failed: ' + String(last.text).slice(0, 160) : undefined };
+}
+// Dev mode: AIs plan, build in parallel, test and review each other's work in a git worktree (dev-mode.js).
+const devMode = createDevMode({ dataRoot: DATA_ROOT, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText });
+const automations = createAutomations({
+  file: path.join(DATA_ROOT, 'jobs.json'), runsFile: path.join(DATA_ROOT, 'job-runs.jsonl'), runJob,
+  canRun: () => {
+    // Priority: a job yields to any turn you are waiting on.
+    if (kernel.ps().active.some((pcb) => pcb.state === 'RUNNING' && pcb.priority <= PRIORITY.FOREGROUND)) return { ok: false, retryMs: 20000 };
+    // Throttling: wait while every AI is at 95% or more of a usage window that has not reset yet.
+    const hot = (id) => (quotaState[id]?.windows || []).some((w) => w.usedPercent >= 95 && !(w.resetsAt && w.resetsAt * 1000 <= Date.now()));
+    // Failover: an AI out of its limit counts as hot too.
+    if (IDS.every((id) => hot(id) || isOut(id))) return { ok: false, retryMs: 15 * 60000 };
+    return { ok: true };
+  },
+});
 const calls = new Map();
 
 // ---------- Access code (only when reached from another device) ----------
@@ -982,6 +1145,7 @@ const server = http.createServer(async (req, res) => {
     backgroundQueue.length = 0; clearTimeout(backgroundTimer);
     for (const job of memoryJobs) job.abort();
     for (const ac of running.values()) ac.abort(); // kills running AI CLIs
+    automations.stop(); kernel.shutdown();
     for (const call of calls.values()) call.stop();
     json(res, { ok: true });
     console.log('Shutting down (requested by launcher)');
@@ -1005,7 +1169,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.sdp !== 'string' || !body.sdp.startsWith('v=0') || body.sdp.length > 65536) return json(res, { error: 'Invalid audio offer.' }, 400);
         if (calls.size) return json(res, { error: 'Another live call is already open. End it before starting a new one.' }, 409);
         const id = crypto.randomUUID();
-        const guests = ['claude', 'gemini'].filter(who => chat.settings.participants[who]?.enabled && installed(who) && !signedOut.has(who));
+        const guests = ['claude', 'gemini'].filter(who => chat.settings.participants[who]?.enabled && installed(who) && !signedOut.has(who) && !isOut(who));
         if (!['gpt', 'you', ...guests].includes(body.host)) return json(res, { error: 'The selected host must be enabled, installed and signed in.' }, 400);
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
         const send = event => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + '\n'); };
@@ -1037,7 +1201,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, [{ id: 'default', label: 'CLI default', efforts: ADAPTERS[id]?.efforts || ['default'] }, ...discovered]);
     }
     if (p === '/api/usage' && req.method === 'GET') {
-      return json(res, { totals: usageLedger.totals(IDS), quotas: quotaState, checkedAt: quotaCheckedAt });
+      return json(res, { totals: usageLedger.totals(IDS), quotas: quotaState, checkedAt: quotaCheckedAt, out: failover.list(IDS) });
     }
     if (p === '/api/usage/refresh' && req.method === 'POST') {
       if (Date.now() - quotaCheckedAt > 30000) refreshQuotas().catch(() => {});
@@ -1097,6 +1261,20 @@ const server = http.createServer(async (req, res) => {
         return fs.createReadStream(f).pipe(res);
       }
     }
+    if (p === '/api/ps' && req.method === 'GET') return json(res, kernel.ps());
+    if (p === '/api/automations' && req.method === 'GET') return json(res, { ...automations.list(), processes: kernel.ps() });
+    if (p === '/api/automations' && req.method === 'PUT') return json(res, { paused: automations.setPaused((await readBody(req)).paused === true) });
+    if (p === '/api/automations/jobs' && req.method === 'POST') {
+      try { return json(res, automations.create(await readBody(req))); }
+      catch (e) { return json(res, { error: e.message }, e.status || 500); }
+    }
+    const jm = p.match(/^\/api\/automations\/jobs\/([a-f0-9]+)(\/run)?$/i);
+    if (jm && jm[2] && req.method === 'POST') return automations.runNow(jm[1]) ? json(res, { queued: true }) : json(res, { error: 'Not found or already queued' }, 409);
+    if (jm && !jm[2] && req.method === 'PATCH') {
+      try { const job = automations.update(jm[1], await readBody(req)); return job ? json(res, job) : json(res, { error: 'not found' }, 404); }
+      catch (e) { return json(res, { error: e.message }, e.status || 500); }
+    }
+    if (jm && !jm[2] && req.method === 'DELETE') return automations.remove(jm[1]) ? json(res, { ok: true }) : json(res, { error: 'not found' }, 404);
     if (p === '/api/app-settings' && req.method === 'GET') return json(res, readAppSettings());
     if (p === '/api/app-settings' && req.method === 'PUT') return json(res, writeAppSettings(await readBody(req)));
     if (p === '/api/memory' && req.method === 'GET') return json(res, { text: readMemory(), manual: readManualMemory(), automatic: automaticMemory.list() });
@@ -1110,6 +1288,42 @@ const server = http.createServer(async (req, res) => {
       const ct = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf' }[path.extname(f).toLowerCase()];
       if (ct) res.setHeader('Content-Type', ct);
       return fs.createReadStream(f).pipe(res);
+    }
+    if (p === '/api/dev' && req.method === 'POST') { // start a dev session: a worktree on a new branch, and its chat
+      const b = await readBody(req);
+      let dev;
+      try { dev = await devMode.start(b); } catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      const chat = { id: newId(), title: 'Dev: ' + path.basename(dev.repo), titleManual: true, created: Date.now(), messages: [], dev,
+        settings: mergeSettings(DEFAULT_SETTINGS(), { ...(b.settings || {}), autoMemory: false, autoTopic: false }),
+        ...(b.projectId && loadProject(b.projectId) ? { projectId: b.projectId } : {}) };
+      saveChat(chat);
+      return json(res, chat);
+    }
+    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|discard))?$/i);
+    if (dm) {
+      const chat = loadChat(dm[1]);
+      if (!chat?.dev) return json(res, { error: 'not a dev session' }, 404);
+      const busy = running.has(chat.id);
+      if (dm[2] === 'stop' && req.method === 'POST') { running.get(chat.id)?.abort(); devMode.stop(chat.id); return json(res, { ok: true }); }
+      if (dm[2] === 'diff' && req.method === 'GET') return json(res, await devMode.diff(chat.dev));
+      if (busy && req.method !== 'GET') return json(res, { error: 'The AIs are still working. Stop them first.' }, 409);
+      if (!dm[2] && req.method === 'PATCH') { devMode.update(chat.dev, await readBody(req)); saveChat(chat, false); return json(res, chat.dev); }
+      if (dm[2] === 'run' && req.method === 'POST') {
+        const goal = String((await readBody(req)).text || '').trim().slice(0, 8000);
+        if (!goal) return json(res, { error: 'Write what the team should do.' }, 400);
+        chat.messages.push({ id: newId(), who: 'user', text: goal, t: Date.now() });
+        saveChat(chat);
+        const ac = new AbortController();
+        running.set(chat.id, { abort: () => { ac.abort(); devMode.stop(chat.id); } });
+        devMode.run(chat, goal, USER_NAME, ac.signal).catch(() => {}).finally(() => running.delete(chat.id));
+        return json(res, { ok: true, running: true }, 202);
+      }
+      if (dm[2] === 'commit' && req.method === 'POST') {
+        try { const r = await devMode.commit(chat.dev, (await readBody(req)).message); saveChat(chat); return json(res, { ...r, dev: chat.dev }); }
+        catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      }
+      if (dm[2] === 'discard' && req.method === 'POST') { await devMode.discard(chat.dev); saveChat(chat, false); return json(res, chat.dev); }
+      return json(res, { error: 'not found' }, 404);
     }
     if (p === '/api/chats' && req.method === 'POST') {
       const body = await readBody(req);
@@ -1180,6 +1394,7 @@ const server = http.createServer(async (req, res) => {
     if (m && m[2] === '/send' && req.method === 'POST') {
       const chat = loadChat(m[1]);
       if (!chat) return json(res, { error: 'not found' }, 404);
+      if (chat.dev) return json(res, { error: 'This is a dev session: goals go to /dev/run.' }, 400);
       const body = await readBody(req);
       const live = sessions.get(chat.id);
       if (live) { // interrupt a running debate: drop the message in, the next speaker answers it
@@ -1192,20 +1407,21 @@ const server = http.createServer(async (req, res) => {
         if (/^(wrap(\s*it)?\s*up|end( the)? debate|time'?s up|finish)\b/i.test(text)) { live.deadline = Math.min(live.deadline, Date.now() + CLOSING_MS - 1000); live.send({ type: 'session', state: 'update', deadline: live.deadline }); }
         return json(res, { queued: true });
       }
-      if (running.has(chat.id)) return json(res, { error: 'This chat is already running' }, 409);
-      const ac = new AbortController();
-      running.set(chat.id, ac);
-      res.on('close', () => ac.abort());
+      if (running.has(chat.id) || kernel.isForegroundBusy(chat.id)) return json(res, { error: 'This chat is already running' }, 409);
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache' });
       const send = (o) => { if (!res.writableEnded) res.write(JSON.stringify(o) + '\n'); };
       const dir = chatUploads(chat.id);
       const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
         .filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir, path.basename(f.file))))
         .map((f) => ({ name: String(f.name), file: path.basename(f.file), type: String(f.type || ''), size: Number(f.size) || 0, url: f.url }));
-      try { await runTurn(chat, String(body.text || '').trim(), attachments, send, ac.signal); }
-      catch (e) { if (!ac.signal.aborted) send({ type: 'error', text: e.message }); }
+      const proc = kernel.spawn({ kind: 'turn', chatId: chat.id, purpose: 'reply',
+        task: ({ signal }) => runTurn(chat, String(body.text || '').trim(), attachments, send, signal) });
+      running.set(chat.id, { abort: () => kernel.kill(proc.pid, 'stopped') });
+      res.on('close', () => kernel.kill(proc.pid, 'disconnected'));
+      try { await proc.promise; }
+      catch (e) { if (!proc.signal.aborted) send({ type: 'error', text: e.message }); }
       finally { running.delete(chat.id); }
-      if (!ac.signal.aborted) startQueuedSideChats(chat.id, send); else pendingSide.delete(chat.id);
+      if (!proc.signal.aborted) startQueuedSideChats(chat.id, send); else pendingSide.delete(chat.id);
       send({ type: 'done' });
       return res.end();
     }
@@ -1225,6 +1441,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`AI Roundtable running at http://localhost:${PORT}`);
+  automations.start(Number(process.env.ROUNDTABLE_JOB_TICK_MS) || 30000);
   if (!IS_LOCAL_ONLY) {
     const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
     for (const ip of ips) console.log(`  On your phone (same Wi-Fi or Tailscale): http://${ip}:${PORT}`);

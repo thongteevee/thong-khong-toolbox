@@ -16,10 +16,13 @@ module.exports = {
     models: ['default', 'haiku', 'sonnet', 'opus', 'fable'],
     efforts: ['default', 'low', 'medium', 'high'],
     supportsSystem: true, // replaces Claude Code's long coding prompt = faster, more chat-like
-    args: ({ model, effort, system, files = [], folder }) => [
+    args: ({ model, effort, system, files = [], folder, workdir, write }) => [
       '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+      // dev mode: file tools in the worktree (cwd) only, no shell; edits auto-approved inside it
+      ...(write ? ['--tools', 'Read,Glob,Grep,Edit,Write', '--allowedTools', 'Read,Glob,Grep,Edit,Write', '--permission-mode', 'acceptEdits']
+        : workdir ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep']
       // no tools, unless there are attachments: then only Read (images, PDFs), auto-approved
-      ...(folder ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--add-dir', folder]
+        : folder ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--add-dir', folder]
         : files.length ? ['--tools', 'Read', '--allowedTools', 'Read'] : ['--tools', '']),
       '--strict-mcp-config', '--no-session-persistence',
       ...opt('--system-prompt', system), ...opt('--model', model), ...opt('--effort', effort),
@@ -38,8 +41,10 @@ module.exports = {
     cmd: 'codex',
     models: ['default'], // current account models are read from the CLI's model catalog cache
     efforts: ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    args: ({ model, effort, outFile, files = [] }) => [ // read-only sandbox: can read the linked folder, cannot write
-      'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '--ephemeral',
+    // read-only sandbox: can read the linked folder, cannot write. Dev mode build steps: workspace-write in the worktree only.
+    args: ({ model, effort, outFile, files = [], workdir, write }) => [
+      'exec', '--json', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '--ephemeral',
+      ...(workdir ? ['-C', workdir] : []),
       ...opt('-m', model), ...(effort && effort !== 'default' ? ['-c', `model_reasoning_effort=${effort}`] : []),
       ...files.filter((f) => f.image).flatMap((f) => ['-i', f.abs]), // images attached natively
       '-o', outFile, '-',
@@ -63,11 +68,12 @@ module.exports = {
     models: ['default'], // filled from `agy models` at runtime
     listModels: ['models'],
     efforts: ['default', 'low', 'medium', 'high'],
-    args: ({ model, effort }) => [
+    args: ({ model, effort, write }) => [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
       // agy has no read-only flag: plan mode makes no edits, the sandbox restricts its terminal,
       // and slash commands in a prompt are not expanded into skills.
-      '--mode', 'plan', '--sandbox', '--disable-slash-commands',
+      // dev mode build steps use accept-edits in the worktree (cwd); the sandbox still restricts its terminal.
+      '--mode', write ? 'accept-edits' : 'plan', '--sandbox', '--disable-slash-commands',
       ...opt('--model', model), ...opt('--effort', effort),
     ],
     formatInput: (prompt) => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',

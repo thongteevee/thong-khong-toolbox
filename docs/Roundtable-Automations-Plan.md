@@ -84,3 +84,72 @@ Each phase ships with fake-AI tests, like the current suites.
 - **Gmail:** read-only Gmail through your own Google OAuth client. OK?
 - **Stock desk:** which tickers, and is the debate after market close the right time?
 - **Spend limit:** a default monthly limit per job, for example 60 AI calls.
+
+## 5. Dev mode: Roundtable builds Roundtable (priority 1, IN PROGRESS 2026-12-04)
+The flow Claude and Gemini use on this repo, inside the app: parallel AIs, file claims, waiting on turns, cross-review.
+
+**Built (uncommitted):**
+- `App/dev-mode.js` + routes in `server.js`: `POST /api/dev` creates a git worktree on branch `roundtable/dev-<id>` under
+  `data/worktrees/`; `POST /api/chats/:id/dev/run|stop|commit|discard`, `GET .../dev/diff`, `PATCH .../dev`.
+- Run = plan (lead, read-only, JSON tasks with owner + files, no file in two tasks) → build (all owners at once, write access
+  to the worktree only) → test (your command) → review (a different AI, VERDICT APPROVE/CHANGES) → fix rounds → summary.
+  "@Name:" lines become notes passed to that AI. Unclaimed changed files are flagged. A canary warns if your own checkout
+  changed during a run. Commit goes to the session branch only; nothing is merged or pushed.
+- `adapters.js`: `write`/`workdir` → Claude Edit/Write tools + acceptEdits (no shell), Codex `workspace-write -C`,
+  agy `--mode accept-edits --sandbox`. `runCLI` takes `workdir`, `write`, `timeoutMs`.
+- `tests/Roundtable/DevModeChecks.js`: passes (plan, parallel build, test, review, fix, commit, stop, discard).
+- UI in `public/index.html` (patched, syntax OK, NOT yet browser-checked): sidebar "Build with AIs · dev mode", setup modal,
+  sticky task board (status, waiting-for, tasks, last test, merge hint), diff viewer, commit/discard, `who:'dev'` notes.
+
+**Done (2026-12-04, later):**
+- Task kinds + track record: the planner tags each task with a kind (ui, server, tests, docs, refactor, bugfix, research,
+  other). After a run reaches the summary, one line per task goes to `data/dev-record.jsonl`
+  {ai, kind, firstPass, approved, testsOk, fixRounds, picked, repo}; `dev.record` holds the per AI + kind summary.
+  The lead's plan prompt (lead mode) and every bid (claim mode) include the record.
+- Claim mode (`pick: 'claim'`): lead writes tasks without owners; every AI bids read-only and in parallel
+  ({"claims":[{task, confidence, why}]}); the server assigns: highest confidence, ties to the better record, one task per
+  AI while one is free; unclaimed tasks go to the free AI with the best record for that kind. Posts a `dev:'claim'` note.
+- Only Claude, GPT and Gemini can be on a dev team (`DEV_BUILDERS`): their write modes are limited to the worktree.
+- UI redesign (one design system, line icons, stage track on the dev board, track record table with bars).
+- DevModeChecks covers claim mode, the record file and assignment tie-breaks. All Roundtable suites pass.
+
+**Done (2026-12-04, evening):**
+- AI failover (section 6), in chats, live sessions and dev mode. `FailoverChecks.js` covers it.
+- Automations page (`public/automations.js`): job list, editor (schedule, mode, time limit, monthly cap), Run now,
+  on/off, delete (keeps chat and log), Pause all, recent runs with links to results. Sidebar: "Automations".
+- Gemini note 3: no empty group headers in the history list; side chats of side chats show, indented per level.
+- `Test-Roundtable.ps1` runs every JS suite after the C# checks. BrowserChecks and PodcastChecks need
+  `-PlaywrightModule <node_modules\playwright>` (or `ROUNDTABLE_PLAYWRIGHT`); without it they are skipped. `-SkipJs` skips all.
+- Rounder corners: radius tokens 16/10px, pills fully round.
+
+**Next (in order):**
+1. Wire Gemini's staged handoffs (Grok, Copilot, 6 more CLIs, API keys, tools panel). Before that: verify each CLI's real
+   flags, and keep them off dev teams until their write mode is proven to stay inside the worktree.
+2. Automations phase 2: web search and fetch syscalls with a domain allowlist; flight watch and stock desk templates.
+
+## 6. AI failover in long sessions (priority 2, BUILT 2026-12-04, uncommitted)
+When an AI hits its limit (5-hour/week window, or a rate-limit error) mid-session, the others take over its seat and the
+moderator role, with the full chat as context, and the role chart is redrawn.
+
+**How it works (`App/failover.js`):**
+- **Out:** a call fails with a limit error ("usage limit", "rate limit", 429, RESOURCE_EXHAUSTED, ...), or a quota window is at
+  100% and not reset. The reset time comes from the error ("try again in 2 hours", "resets 3pm", a Unix time); otherwise one hour.
+  A successful call clears the mark.
+- **Chats:** an out AI has no seat. If it fails mid-turn, the next free AI at the table takes its seat ("Gemini takes Claude's
+  seat"); an @mention of an out AI goes to another. Notes: "Claude is out of its usage limit until 3:10 PM; GPT takes over as
+  moderator", and "Claude is back from its usage limit." If every AI is out, the turn says so and calls nothing.
+- **Live sessions:** each loop checks the table. When someone leaves or comes back, the moderator redraws the roles for who is
+  there (`redrawRoles`, fallback: keep roles, hand the empty role over), and the UI appends a "Roles redrawn" chart. A debate
+  that drops to one AI ends early with a wrap-up.
+- **Dev mode:** `callSwap` hands planning, a task, a review or a fix to another builder, with a `dev:'failover'` note. The task
+  owner (and the track record) is whoever did the work.
+- **Automations** wait when every AI is hot or out.
+- **UI:** `/api/usage` returns `out`; the seat gets a dashed border and "out · 3:10 PM", the usage row says "out until 3:10 PM",
+  a failed limit reply offers "Ask GPT instead".
+
+Original plan:
+- Detect: error text/quota windows ≥100% → mark the AI "out until <reset>" in `quotaState`.
+- Seats: skip it in speaker selection; if it was the moderator (`moderator.id`), promote the next available AI.
+- Roles: ask the new moderator to reassign roles for the remaining AIs; post a note "Claude is out until 3:10 PM; GPT
+  takes over as moderator". Bring it back automatically after reset.
+- Context already lives in the chat file, so the replacement reads the same transcript and attachments.
