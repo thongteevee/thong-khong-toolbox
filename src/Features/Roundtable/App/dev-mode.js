@@ -162,6 +162,46 @@ function notesFrom(who, text, names) {
   return out;
 }
 
+// ---------- sub-chats: each AI's own thread on a dev run ----------
+// Everything about one AI's work: what it posted (plan, build, fix, reviews it gave, check), the reviews of its work,
+// hand-overs that involve it, and what the user wrote to it. Thinking progress is shown live but kept out of memory.
+function subChatFor(messages, id) {
+  return (messages || []).filter((m) => m && m.dev && (
+    (m.dev === 'steer' ? m.to === id : m.who === id) ||
+    (m.dev === 'review' && m.owner === id && m.who !== id) ||
+    ((m.dev === 'handover' || m.dev === 'failover') && (m.from === id || m.to === id))));
+}
+
+// Keep the newest entries that fit in budget characters, oldest first. An entry that only partly fits is cut from its start.
+const SUB_CHAT_BUDGET = 6000;
+function trimHistory(entries, budget = SUB_CHAT_BUDGET) {
+  const out = [];
+  let used = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = String(entries[i] ?? '');
+    if (used + e.length + 1 <= budget) { out.push(e); used += e.length + 1; continue; }
+    const room = budget - used - 2;
+    if (room >= 200) out.push('…' + e.slice(-room));
+    break;
+  }
+  return out.reverse();
+}
+
+// The AI's sub-chat as short lines for its own prompts. skip: message ids already given another way (pending user notes).
+function subChatMemory(messages, id, names, { budget = SUB_CHAT_BUDGET, skip = [] } = {}) {
+  const name = (x) => names[x] || x;
+  const lines = subChatFor(messages, id).filter((m) => m.dev !== 'thinking' && !skip.includes(m.id)).map((m) => {
+    const text = String(m.text || '').replace(/\s+\n/g, '\n').trim().slice(0, 1500);
+    const task = m.task ? ` "${m.task}"` : '';
+    if (m.dev === 'steer') return `The user to you: ${text}`;
+    if (m.dev === 'review' && m.who !== id) return `${name(m.who)} reviewed your work${task}: ${text}`;
+    if (m.dev === 'review') return `You reviewed ${name(m.owner)}'s work${task}: ${text}`;
+    if (m.dev === 'handover' || m.dev === 'failover') return `Note: ${text}`;
+    return `You (${m.dev}${task}): ${text}`;
+  });
+  return trimHistory(lines, budget);
+}
+
 function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, nameOf, adapters, outText = () => '' }) {
   const worktreeRoot = path.join(dataRoot, 'worktrees');
   // Failover: outText(id) is non-empty while that AI is out of its usage limit.
@@ -224,8 +264,11 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   }
 
   // ---------- one AI call, as a kernel process with access to the worktree ----------
-  function call(chat, id, prompt, { write, purpose, signal }) {
+  function call(chat, id, basePrompt, { write, purpose, signal }) {
     const settings = chat.settings?.participants?.[id] || {};
+    // The AI's sub-chat goes with every prompt: its own history (trimmed), and what the user wrote to it since its last step.
+    const taken = purpose === 'claim' ? [] : takeSteer(chat, id);
+    const prompt = withSubChat(chat, id, basePrompt, taken, purpose);
     let progress, lastSaved = 0;
     const onThinking = ({ text, tokens }) => {
       if (!text && !tokens) return;
@@ -240,7 +283,14 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     procs.get(chat.id).add(proc.pid);
     const onAbort = () => kernel.kill(proc.pid, 'stopped');
     signal.addEventListener('abort', onAbort, { once: true });
-    return proc.promise.finally(() => {
+    return proc.promise.then((reply) => {
+      if (taken.length) chat.dev.answering = { ...(chat.dev.answering || {}), [id]: taken.map((m) => m.id) };
+      return reply;
+    }, (e) => {
+      for (const m of taken) m.delivered = 0; // not seen after all: it goes with the next step
+      if (taken.length) saveChat(chat, false);
+      throw e;
+    }).finally(() => {
       if (progress) saveChat(chat, false);
       procs.get(chat.id)?.delete(proc.pid); signal.removeEventListener('abort', onAbort); });
   }
@@ -263,8 +313,40 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     }
   }
 
+  // Steering: the user writes to one AI. The note waits in its sub-chat and goes into that AI's next prompt.
+  const ANSWER_KINDS = ['plan', 'build', 'fix', 'review', 'check'];
+  const pendingSteer = (chat, id) => chat.messages.filter((m) => m.dev === 'steer' && m.to === id && !m.delivered);
+  function takeSteer(chat, id) {
+    const list = pendingSteer(chat, id);
+    for (const m of list) m.delivered = Date.now();
+    if (list.length) saveChat(chat, false);
+    return list;
+  }
+  // The AI's thread goes first, as context (it may quote earlier steps); the current step and its reply format come after
+  // it, and the user's new notes last, so the step's own instructions stay the ones to follow.
+  const THREAD_END = '(End of your thread. Your current step follows.)';
+  function withSubChat(chat, id, basePrompt, taken, purpose) {
+    const memory = subChatMemory(chat.messages, id, names, { skip: taken.map((m) => m.id) });
+    const verdictFirst = purpose === 'review' || purpose === 'check';
+    return (memory.length ? `Your own thread on this dev session so far (oldest first, trimmed):\n${memory.join('\n')}\n${THREAD_END}\n\n` : '') + basePrompt +
+      (taken.length ? `\n\nThe user wrote to you directly:\n${taken.map((m) => '- ' + m.text).join('\n')}\n` +
+        `Take this into account in this step, and answer it in your reply${verdictFirst ? ' after the VERDICT line' : ', first'}.` : '');
+  }
+  const live = new Map(); // chatId -> the chat object a run is working on, so steering reaches it
+  function steer(chat, to, text) {
+    const target = live.get(chat.id) || chat, dev = target.dev;
+    const team = [...new Set([...(dev.builders || []), ...(dev.reviewers || [])])];
+    const body = String(text || '').trim().slice(0, 4000);
+    if (!team.includes(to)) throw Object.assign(new Error('That AI is not on this dev team.'), { status: 400 });
+    if (!body) throw Object.assign(new Error('Write a message first.'), { status: 400 });
+    const msg = post(target, 'user', body, { dev: 'steer', to, delivered: 0 });
+    return { message: msg, running: live.has(chat.id) };
+  }
+
   function post(chat, who, text, extra = {}) {
     const msg = { id: newId(), who, text: String(text || '').trim() || '(no reply)', t: Date.now(), ...extra };
+    const answering = chat.dev?.answering?.[who];
+    if (answering && ANSWER_KINDS.includes(extra.dev)) { msg.answers = answering; delete chat.dev.answering[who]; }
     chat.messages.push(msg); saveChat(chat);
     return msg;
   }
@@ -309,7 +391,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   const rules = 'Follow the repository\'s own rule files (AGENTS.md, CLAUDE.md, README) if present. Never delete files unless your task says so. ' +
     'Do not run git commands, commit, push, install packages, or touch anything outside your current folder. ' +
     'Do not run tests, builds or scripts (the server runs the test command) and do not create files outside the ones you own: logs, notes and scratch files there are left out.';
-  const history = (chat) => chat.messages.filter((m) => m.who === 'user' || m.dev === 'summary').slice(-6, -1)
+  const history = (chat) => chat.messages.filter((m) => (m.who === 'user' && !m.dev) || m.dev === 'summary').slice(-6, -1)
     .map((m) => `${m.who === 'user' ? 'Earlier goal' : 'Result'}: ${String(m.text).slice(0, 800)}`).join('\n');
 
   function planPrompt(chat, user) {
@@ -530,6 +612,8 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
   // ---------- one run: plan, build, test, review, check, fix ----------
   async function run(chat, goal, user, signal) {
     const dev = chat.dev;
+    live.set(chat.id, chat);
+    dev.answering = {};
     const before = await git(dev.repo, ['status', '--porcelain']);
     set(chat, { goal, status: 'planning', round: 0, tasks: [], waiting: [dev.lead], lastTest: null, started: Date.now(), error: null });
     const stopped = () => signal.aborted;
@@ -705,6 +789,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
       if (!stopped()) { post(chat, 'dev', 'Dev run failed: ' + e.message, { dev: 'note', error: true }); set(chat, { status: 'failed', error: e.message, waiting: [] }); }
     } finally {
       if (stopped()) { set(chat, { status: 'stopped', waiting: [] }); post(chat, 'dev', 'Stopped. Changes so far stay in the worktree.', { dev: 'note' }); }
+      live.delete(chat.id);
       // Canary: the AIs work in the worktree only. If your checkout changed during the run, say so.
       const after = await git(dev.repo, ['status', '--porcelain']);
       if (!before.code && !after.code && before.out !== after.out) {
@@ -772,7 +857,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     return result;
   }
 
-  return { start, update, run, stop, diff, commit, merge, test, discard };
+  return { start, update, run, stop, steer, diff, commit, merge, test, discard };
 }
 
 function suggestTestCmd(folder) {
@@ -790,4 +875,4 @@ function suggestTestCmd(folder) {
   return '';
 }
 
-module.exports = { createDevMode, MAX_ROUNDS, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };
+module.exports = { createDevMode, subChatFor, trimHistory, subChatMemory, SUB_CHAT_BUDGET, MAX_ROUNDS, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };

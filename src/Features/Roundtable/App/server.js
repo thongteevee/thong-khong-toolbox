@@ -1571,13 +1571,19 @@ const server = http.createServer(async (req, res) => {
       saveChat(chat);
       return json(res, chat);
     }
-    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard))?$/i);
+    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard|steer))?$/i);
     if (dm) {
       const chat = loadChat(dm[1]);
       if (!chat?.dev) return json(res, { error: 'not a dev session' }, 404);
       const busy = running.has(chat.id);
       if (dm[2] === 'stop' && req.method === 'POST') { running.get(chat.id)?.abort(); devMode.stop(chat.id); return json(res, { ok: true }); }
       if (dm[2] === 'diff' && req.method === 'GET') return json(res, await devMode.diff(chat.dev));
+      // Steering works while the AIs run: the note waits in that AI's sub-chat and goes into its next prompt.
+      if (dm[2] === 'steer' && req.method === 'POST') {
+        const b = await readBody(req);
+        try { return json(res, devMode.steer(chat, String(b.to || ''), String(b.text || '')), 201); }
+        catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      }
       if (busy && req.method !== 'GET') return json(res, { error: 'The AIs are still working. Stop them first.' }, 409);
       if (!dm[2] && req.method === 'PATCH') {
         const b = await readBody(req);

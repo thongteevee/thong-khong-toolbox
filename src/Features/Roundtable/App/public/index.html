@@ -538,6 +538,51 @@
   .dev-board > details > summary::before { content:''; width:5px; height:5px; border-right:1.5px solid var(--dim); border-bottom:1.5px solid var(--dim); transform:rotate(-45deg); margin:0 8px 2px 2px; display:inline-block; vertical-align:middle; transition:transform .15s; }
   .dev-board > details[open] > summary::before { transform:rotate(45deg); }
   .dev-board code { font-size:11.5px; }
+  /* Team chats: one sub-chat per AI */
+  .dev-team { padding:2px 10px 12px; display:flex; flex-direction:column; gap:2px; }
+  .dev-team .lbl { font:600 10px/1 var(--mono); text-transform:uppercase; letter-spacing:.08em; color:var(--dim); padding:6px 6px 8px; }
+  .team-row { display:flex; align-items:center; gap:8px; width:100%; background:none; border:0; color:var(--text); padding:8px 8px; border-radius:999px; cursor:pointer; font:inherit; font-size:13px; text-align:left; }
+  .team-row:hover { background:var(--panel2); }
+  .team-row .dot, .dev-sub .dot, .dev-brief .dot { width:9px; height:9px; border-radius:999px; flex-shrink:0; }
+  .team-row .nm { font-weight:600; }
+  .team-row .role { color:var(--dim); font-size:11.5px; }
+  .team-row .live { color:var(--accent); font-size:11.5px; } .team-row .live::before { content:'● '; animation:pulse 1.6s ease-in-out infinite; }
+  .team-row .pend { color:var(--accent); font-size:11.5px; }
+  .team-row .cnt { margin-left:auto; color:var(--muted); font:550 11px/1 var(--mono); background:var(--panel2); border-radius:999px; padding:4px 7px; }
+  .team-row svg { width:14px; height:14px; color:var(--dim); flex-shrink:0; }
+  .dev-sub { display:flex; flex-direction:column; height:100%; min-height:0; }
+  .dev-sub .sub-head { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); flex-shrink:0; }
+  .dev-sub .sub-head .back { width:30px; height:30px; border-radius:999px; }
+  .dev-sub .sub-head .nm { font-weight:650; }
+  .dev-sub .sub-head .st { color:var(--muted); font-size:12px; margin-left:auto; }
+  .dev-sub .sub-head .st.live { color:var(--accent); }
+  .dev-sub .sub-log { flex:1; min-height:0; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px; font-size:13px; }
+  .dev-sub .sub-empty { color:var(--muted); padding:8px 4px; }
+  .sub-msg .bubble { border-radius:16px; padding:9px 12px; background:var(--panel2); border:1px solid var(--line); min-width:0; overflow-wrap:anywhere; }
+  .sub-msg.me { display:flex; justify-content:flex-end; }
+  .sub-msg.me .bubble { background:var(--you); border-radius:16px 16px 4px 16px; max-width:88%; white-space:pre-wrap; }
+  .sub-msg.ai .bubble { border-radius:16px 16px 16px 4px; }
+  .sub-msg.other .bubble { background:none; border-style:dashed; }
+  .sub-msg.err .bubble { border-color:color-mix(in srgb, var(--err) 45%, var(--line2)); }
+  .sub-msg .sub-meta { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); margin-bottom:4px; }
+  .sub-msg.me .sub-meta { margin:4px 0 0; justify-content:flex-end; }
+  .sub-msg .md { font-size:13px; } .sub-msg .md > :first-child { margin-top:0; } .sub-msg .md > :last-child { margin-bottom:0; }
+  .sub-msg .md pre { max-width:100%; overflow-x:auto; }
+  .sub-note { color:var(--muted); font-size:12px; text-align:center; padding:2px 8px; }
+  .dev-sub .sub-compose { display:flex; align-items:flex-end; gap:6px; margin:8px 10px 10px; padding:5px 5px 5px 14px; border:1px solid var(--line2); border-radius:22px; background:var(--panel2); flex-shrink:0; }
+  .dev-sub .sub-compose:focus-within { border-color:var(--accent-line); }
+  .dev-sub .sub-compose textarea { flex:1; resize:none; border:0; outline:0; background:none; color:var(--text); font:inherit; font-size:13px; padding:7px 0; max-height:140px; }
+  .dev-sub .sub-compose .send { width:32px; height:32px; border-radius:999px; border:0; background:var(--accent); color:var(--accent-ink); cursor:pointer; display:grid; place-items:center; flex-shrink:0; }
+  .dev-sub .sub-compose .send svg { width:16px; height:16px; }
+  /* Main chat during a dev run: one short line per AI step, the full text is in that AI's sub-chat */
+  .row.dev-brief { align-items:center; gap:8px; font-size:13px; color:var(--muted); padding:0 2px; min-width:0; }
+  #log .row.dev-brief + .row.dev-brief { margin-top:-14px; }
+  .row.dev-brief .who { font-weight:600; flex-shrink:0; }
+  .row.dev-brief .tag { flex-shrink:0; }
+  .row.dev-brief .ex { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row.dev-brief.err .ex { color:var(--err); }
+  .row.dev-brief .open { flex-shrink:0; background:none; border:1px solid var(--line2); color:var(--text); border-radius:999px; height:26px; padding:0 11px; cursor:pointer; font-size:12px; font-weight:550; }
+  .row.dev-brief .open:hover { border-color:var(--accent-line); background:var(--panel2); }
   .dev-body { padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; }
   .dev-facts { flex-direction:column; }
   .dev-tasks { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:var(--radius-sm); overflow:hidden; }
@@ -1250,6 +1295,7 @@ async function openChat(id) {
   podcast.stop();
   voiceConversation.stop();
   if (controller) controller.abort();
+  if (chat?.id !== id) devSub = null;
   chat = id ? await api('/api/chats/' + id) : null;
   pending = []; renderPending();
   store.set('lastChat', id);
@@ -1288,6 +1334,8 @@ async function pollWatched() {
   Object.assign(chat, { running: fresh.running, sideRunning: fresh.sideRunning, reportedAt: fresh.reportedAt, title: fresh.title, dev: fresh.dev });
   if (retitled) $('#title').textContent = (currentProject ? currentProject.name + ' / ' : '') + (chat.title || 'New chat');
   for (const m of added) { chat.messages.push(m); renderMsg(m); }
+  // A note to an AI changes once that AI's next step picks it up.
+  for (const m of fresh.messages.filter((x) => x.dev === 'steer' && known.has(x.id))) Object.assign(chat.messages.find((old) => old.id === m.id), m);
   for (const m of fresh.messages.filter(m => m.dev === 'thinking' && known.has(m.id))) {
     const previous = chat.messages.find(old => old.id === m.id);
     if (previous.thinking === m.thinking && previous.thinkingTokens === m.thinkingTokens) continue;
@@ -1470,8 +1518,11 @@ function renderDevBoard() {
   $('#devBoard')?.remove();
   document.body.classList.toggle('dev', !!chat?.dev); // dev sessions hide chat-only controls
   $('#input').placeholder = chat?.dev ? 'Tell the team what to build or fix…' : 'Message the roundtable…';
-  if (!chat?.dev) return;
+  if (!chat?.dev) { $('#devSub')?.remove(); devSub = null; return; }
   log.querySelector('.empty')?.remove();
+  if (devSub && !devTeamIds(chat.dev).includes(devSub)) devSub = null;
+  if (devSub) return renderSubChat();
+  $('#devSub')?.remove();
   const d = chat.dev, busy = !!chat.running;
   const keep = $('#devPanelBody').scrollTop;
   const el = document.createElement('div'); el.id = 'devBoard'; el.className = 'dev-board';
@@ -1504,6 +1555,15 @@ function renderDevBoard() {
     `branch <code>${escapeHtml(d.branch)}</code>`, d.testCmd ? `tests <code>${escapeHtml(d.testCmd)}</code>` : 'no test command',
     d.lastTest ? `last test <b class="${d.lastTest.ok ? 'ok' : 'bad'}">${d.lastTest.ok ? 'passed' : 'failed'}</b>` : '',
   ].filter(Boolean).map((f) => `<span>${f}</span>`).join('');
+  const team = devTeamIds(d).map((id) => {
+    const n = subChatOf(chat.messages, id).filter((m) => m.dev !== 'thinking').length;
+    const pend = chat.messages.filter((m) => m.dev === 'steer' && m.to === id && !m.delivered).length;
+    return `<button type="button" class="team-row" data-sub="${escapeHtml(id)}" title="Open ${escapeHtml(P(id)?.name || id)}'s chat"><span class="dot" style="background:${P(id)?.color || '#888'}"></span>` +
+      `<span class="nm">${escapeHtml(P(id)?.name || id)}</span><span class="role">${devRole(d, id)}</span>` +
+      (busy && d.waiting?.includes(id) ? '<span class="live">working</span>' : '') +
+      (pend ? `<span class="pend">${pend} note${pend > 1 ? 's' : ''} waiting</span>` : '') +
+      `<span class="cnt">${n}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  }).join('');
   const open = true; // the side panel has room: tasks stay visible
   el.innerHTML = `<div class="dev-head"><span class="led ${busy ? 'live' : halted ? '' : 'on'}"></span><span class="status">${escapeHtml(devStatusText[d.status] || d.status)}</span><span class="waiting">${waiting}</span>` +
     `<div class="acts"><button type="button" class="stop" data-act="stop" ${busy ? '' : 'hidden'}>Stop</button><button type="button" data-act="diff">View changes</button>` +
@@ -1513,13 +1573,125 @@ function renderDevBoard() {
     `<button type="button" data-act="discard" ${busy ? 'disabled' : ''}>Discard</button>` +
     `<button type="button" data-act="setup" ${busy ? 'disabled' : ''} title="Team, lead, task picking, tests and fix rounds">Setup</button></div></div>` +
     `<div class="stages" aria-label="Run stages">${stages}</div>` +
+    `<div class="dev-team" aria-label="Team chats"><div class="lbl">Team chats</div>${team}</div>` +
     `<details ${open ? 'open' : ''}><summary>${d.tasks?.length ? d.tasks.length + ' task' + (d.tasks.length > 1 ? 's' : '') : 'Tasks'} · ${d.builders.map(devWho).join(', ')}</summary><div class="dev-body">` +
     `<div class="dev-tasks">${tasks || '<div class="dev-task"><span></span><span class="small">Describe what you want built or fixed. The work happens in <code>' + escapeHtml(d.worktree) + '</code>, not in your folder.</span></div>'}</div>` +
     `<div class="dev-facts">${facts}</div>` +
     (last ? `<div class="small">Last commit <code>${last.sha.slice(0, 8)}</code> on <code>${escapeHtml(d.branch)}</code>${d.mergedSha ? ` · merged into <code>${escapeHtml(d.mergedBranch || 'main')}</code> (<code>${d.mergedSha.slice(0, 8)}</code>)` : ''}. <button type="button" class="linkish" data-act="copymerge">Copy git merge</button></div>` : '') +
     (record ? `<details><summary class="small">Track record: what each AI does best</summary>${record}</details>` : '') + '</div></details>';
-  el.onclick = (e) => { const act = e.target.closest('[data-act]')?.dataset.act; if (act) devAction(act); };
+  el.onclick = (e) => {
+    const sub = e.target.closest('[data-sub]')?.dataset.sub;
+    if (sub) return openSubChat(sub);
+    const act = e.target.closest('[data-act]')?.dataset.act; if (act) devAction(act);
+  };
   $('#devPanelBody').append(el); $('#devPanelBody').scrollTop = keep;
+}
+// ---------- Dev sub-chats: one thread per AI with its task, builds, thinking, reviews and fixes ----------
+let devSub = null; // the AI whose sub-chat is open in the dev panel
+const devTeamIds = (d) => [...new Set([...(d.builders || []), ...(d.reviewers || [])])];
+const devRole = (d, id) => d.lead === id ? 'lead' : (d.builders || []).includes(id) ? 'builder' : 'reviewer';
+// Same routing as subChatFor() in dev-mode.js.
+const subChatOf = (messages, id) => (messages || []).filter((m) => m && m.dev && (
+  (m.dev === 'steer' ? m.to === id : m.who === id) ||
+  (m.dev === 'review' && m.owner === id && m.who !== id) ||
+  ((m.dev === 'handover' || m.dev === 'failover') && (m.from === id || m.to === id))));
+// AI steps the main chat shows as one line; the plan stays whole there, next to the lead's summary.
+const devBriefKinds = ['claim', 'build', 'fix', 'review', 'check', 'steer'];
+function devExcerpt(text) {
+  const line = String(text || '').split(/\r?\n/).map((l) => l.replace(/^[\s>#*_`-]+|[*_`]+/g, '').trim()).find(Boolean) || '';
+  return line.length > 160 ? line.slice(0, 157) + '…' : line;
+}
+function renderDevBrief(m) {
+  const steerMsg = m.dev === 'steer', who = steerMsg ? m.to : m.who;
+  const row = document.createElement('div'); row.dataset.id = m.id;
+  row.className = 'row dev-brief' + (m.error ? ' err' : '');
+  row.innerHTML = `<span class="dot" style="background:${P(who)?.color || '#888'}"></span><span class="who">${steerMsg ? 'You → ' + devWho(who) : devWho(who)}</span>` +
+    (steerMsg ? '' : devTag(m)) + '<span class="ex"></span><button type="button" class="open">Open chat</button>';
+  row.querySelector('.ex').textContent = devExcerpt(m.text);
+  row.querySelector('.ex').title = String(m.text || '').slice(0, 600);
+  row.querySelector('.open').onclick = () => openSubChat(who);
+  row._text = m.text;
+  log.append(row); scrollDown(false);
+  return row;
+}
+function openSubChat(id) {
+  devSub = id;
+  if (document.body.classList.contains('dev-closed')) setDevPanel(true, false);
+  renderDevBoard();
+  $('#devSub textarea')?.focus();
+}
+function subChatItem(m, id, liveThinking) {
+  const it = document.createElement('div'); it.dataset.id = m.id;
+  if (m.dev === 'handover' || m.dev === 'failover') { it.className = 'sub-note'; it.textContent = m.text; return it; }
+  const mine = m.dev === 'steer', theirs = !mine && m.who !== id;
+  it.className = 'sub-msg ' + (mine ? 'me' : theirs ? 'other' : 'ai') + (m.error ? ' err' : '');
+  const b = document.createElement('div'); b.className = 'bubble';
+  if (mine) {
+    const t = document.createElement('div'); t.textContent = m.text;
+    const meta = document.createElement('div'); meta.className = 'sub-meta'; meta.textContent = m.delivered ? 'Sent with its next step' : 'Waits for its next step';
+    b.append(t, meta); it.append(b); return it;
+  }
+  const meta = document.createElement('div'); meta.className = 'sub-meta';
+  meta.innerHTML = (theirs ? devWho(m.who) + ' · ' : '') + (m.dev === 'thinking' ? `<span class="tag">Thinking · ${escapeHtml(m.text)}</span>` : devTag(m)) +
+    (m.answers?.length ? '<span class="tag">answers your note</span>' : '');
+  const body = document.createElement('div'); body.className = 'md';
+  b.append(meta, body); it.append(b);
+  if (m.dev === 'thinking') setThinking(it, b, m.thinking || '', m.thinkingTokens || 0, liveThinking);
+  else setBody(it, m.text, false);
+  return it;
+}
+function renderSubChat() {
+  const d = chat.dev, id = devSub, p = P(id), name = p?.name || id;
+  let el = $('#devSub');
+  if (!el || el.dataset.ai !== id || el.dataset.chat !== chat.id) {
+    el?.remove();
+    el = document.createElement('div'); el.id = 'devSub'; el.className = 'dev-sub'; el.dataset.ai = id; el.dataset.chat = chat.id;
+    el.innerHTML = '<div class="sub-head"><button type="button" class="icon-btn back" title="Back to the run" aria-label="Back to the run"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg></button>' +
+      '<span class="dot"></span><span class="nm"></span><span class="st"></span></div><div class="sub-log" role="log" aria-live="polite"></div>' +
+      '<form class="sub-compose"><textarea rows="1"></textarea><button type="submit" class="send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>';
+    el.querySelector('.back').onclick = () => { devSub = null; renderDevBoard(); };
+    const ta = el.querySelector('textarea'), form = el.querySelector('form');
+    ta.placeholder = `Message ${name}: it reads this in its next step`;
+    ta.setAttribute('aria-label', 'Message ' + name);
+    ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
+    ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const text = ta.value.trim(), chatId = chat.id;
+      if (!text) return;
+      ta.value = ''; ta.oninput();
+      try {
+        const r = await api('/api/chats/' + chatId + '/dev/steer', { method: 'POST', body: { to: id, text } });
+        if (chat?.id !== chatId) return;
+        if (!chat.messages.some((m) => m.id === r.message.id)) { chat.messages.push(r.message); renderMsg(r.message); }
+        renderDevBoard();
+        if (r.running) watchChat(chatId);
+      } catch (err) { ta.value = text; ta.oninput(); note('⚠️ ' + err.message); }
+    };
+    $('#devPanelBody').append(el);
+  }
+  const working = !!chat.running && !!d.waiting?.includes(id);
+  el.querySelector('.dot').style.background = p?.color || '#888';
+  el.querySelector('.nm').textContent = name;
+  const st = el.querySelector('.st');
+  st.textContent = working ? 'working' : chat.running ? 'waiting its turn' : devRole(d, id);
+  st.classList.toggle('live', working);
+  const msgs = subChatOf(chat.messages, id);
+  const lastThinking = [...msgs].reverse().find((m) => m.dev === 'thinking');
+  const key = msgs.map((m) => `${m.id}:${m.delivered ? 1 : 0}:${(m.thinking || '').length}:${m.thinkingTokens || 0}`).join('|') + (working ? '+' : '');
+  if (el._key === key) return;
+  el._key = key;
+  const list = el.querySelector('.sub-log');
+  const atBottom = !list.childElementCount || list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const opened = new Set([...list.querySelectorAll('[data-id]')].filter((x) => x.querySelector('details[open]')).map((x) => x.dataset.id));
+  list.innerHTML = '';
+  if (!msgs.length) { const e = document.createElement('div'); e.className = 'sub-empty'; e.textContent = `Nothing from ${name} yet. Write to it here: your note goes into its next step.`; list.append(e); }
+  for (const m of msgs) {
+    const it = subChatItem(m, id, working && m === lastThinking);
+    if (opened.has(m.id)) it.querySelector('details')?.setAttribute('open', '');
+    list.append(it);
+  }
+  if (atBottom) list.scrollTop = list.scrollHeight;
 }
 async function devAction(act) {
   const base = '/api/chats/' + chat.id + '/dev';
@@ -1619,6 +1791,9 @@ function renderMsg(m) {
   log.querySelector('.empty')?.remove();
   if (m.who === 'report') return renderReport(m);
   if (m.who === 'dev') return renderDevNote(m);
+  // Dev runs: the main chat keeps short lines; each AI's full work is in its sub-chat. Thinking shows only there.
+  if (m.dev === 'thinking') return null;
+  if (devBriefKinds.includes(m.dev)) return renderDevBrief(m);
   const row = document.createElement('div');
   row.dataset.id = m.id;
   if (m.who === 'user') {

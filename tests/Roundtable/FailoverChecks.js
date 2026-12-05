@@ -61,8 +61,10 @@ process.stdin.on('end', () => {
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return d; } };
   const counts = read('counts.json', {}); counts[id] = (counts[id] || 0) + 1; fs.writeFileSync(path.join(dir, 'counts.json'), JSON.stringify(counts));
   const rule = read('limits.json', {})[id];
-  const kind = /Redraw the roles/.test(input) ? 'redraw' : /Reply with ONLY JSON: \{"motion"/.test(input) ? 'setup' : /commitMessage/.test(input) ? 'plan'
-    : /VERDICT/.test(input) ? 'review' : /You own these files/.test(input) ? 'build' : /Time's up|just ended/.test(input) ? 'judge' : 'reply';
+  // Classify by the step itself: a dev prompt starts with the AI's own remembered thread, which may quote earlier steps.
+  const step = input.split('(End of your thread. Your current step follows.)').pop();
+  const kind = /Redraw the roles/.test(step) ? 'redraw' : /Reply with ONLY JSON: \{"motion"/.test(step) ? 'setup' : /commitMessage/.test(step) ? 'plan'
+    : /VERDICT/.test(step) ? 'review' : /You own these files/.test(step) ? 'build' : /Time's up|just ended/.test(step) ? 'judge' : 'reply';
   fs.appendFileSync(path.join(dir, 'calls.log'), id + ' ' + kind + ' ' + counts[id] + '\n');
   if (rule && counts[id] >= rule.from && counts[id] <= rule.to) { process.stderr.write(rule.msg); process.exit(1); }
   if (kind === 'setup') return console.log(JSON.stringify({ motion: 'Tabs beat spaces', roles: { claude: 'for', gpt: 'against', gemini: 'cross-examiner' } }));
