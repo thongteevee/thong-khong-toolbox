@@ -152,6 +152,54 @@
       <Setter Property="MinHeight" Value="34"/><Setter Property="Padding" Value="7,5"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
+    <!-- Date picker drawn like the buttons beside it: one rounded field, centered date, a plain calendar icon. -->
+    <Style TargetType="DatePickerTextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DatePickerTextBox">
+            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+                          VerticalAlignment="Center" Padding="0" Margin="0"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="DatePicker">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="Background" Value="{DynamicResource SurfaceFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="IsTodayHighlighted" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DatePicker">
+            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="11,0,4,0">
+              <Grid x:Name="PART_Root">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <DatePickerTextBox x:Name="PART_TextBox" VerticalAlignment="Center" Focusable="{TemplateBinding Focusable}"/>
+                <Button x:Name="PART_Button" Grid.Column="1" Focusable="False" Cursor="Hand" Padding="6,4" MinHeight="0"
+                        Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"
+                        AutomationProperties.Name="Open calendar">
+                  <TextBlock Text="&#xE787;" FontFamily="Segoe MDL2 Assets" FontSize="14" FontWeight="Normal"/>
+                </Button>
+                <Popup x:Name="PART_Popup" Grid.ColumnSpan="2" PlacementTarget="{Binding ElementName=Frame}" Placement="Bottom"
+                       StaysOpen="False" AllowsTransparency="True" VerticalOffset="4"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource ControlHover}"/></Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource PrimaryLine}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value="0.55"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Surface" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource SurfaceFill}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
@@ -452,7 +500,7 @@
           <Button x:Name="TodayWeek" Content="Today" ToolTip="Return to this week" Padding="10,5" MinHeight="32" Margin="0,0,5,5"/>
           <Button x:Name="WeekRefresh" ToolTip="Refresh schedule" AutomationProperties.Name="Refresh schedule" Padding="10,5" MinHeight="32" Margin="0,0,10,5"><TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets"/></Button>
           <TextBlock x:Name="WeekText" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,5"/>
-          <DatePicker x:Name="JumpToWeek" FirstDayOfWeek="Monday" Width="135" Margin="0,0,10,5"
+          <DatePicker x:Name="JumpToWeek" FirstDayOfWeek="Monday" Width="140" Margin="0,0,10,5" VerticalAlignment="Center"
                       DisplayDateStart="1900-01-01" DisplayDateEnd="9998-12-31"
                       ToolTip="Choose a date to view its week" AutomationProperties.Name="Jump to week by date"/>
           <RadioButton x:Name="CalendarMode" GroupName="ScheduleLayout" Content="Calendar" Style="{StaticResource Navigation}" IsChecked="True"/>
