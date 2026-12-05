@@ -634,7 +634,10 @@
     </Border>
 
     <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="0,22,8,12" MaxWidth="820" HorizontalAlignment="Left">
+      <!-- Fill the width (up to 828) instead of shrinking to the content: a left-aligned panel sized to its content
+           can wrap a row of buttons only when it is arranged, after the card height was measured, so they overlap. -->
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="828"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+      <StackPanel Margin="0,22,8,12">
         <TextBlock Text="Toolbox Settings" FontSize="29" FontWeight="SemiBold" Margin="0,0,0,6"/>
         <TextBlock Text="Connect once to use your accounts across the Toolbox." Style="{StaticResource Caption}" Margin="0,0,0,18"/>
         <Border Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">
@@ -731,6 +734,7 @@
           </StackPanel>
         </Border>
       </StackPanel>
+      </Grid>
     </ScrollViewer>
   </Grid>
   <TextBlock x:Name="Status" Grid.Row="3" Grid.Column="1" Style="{StaticResource Caption}" Margin="20,8,20,10"/>
