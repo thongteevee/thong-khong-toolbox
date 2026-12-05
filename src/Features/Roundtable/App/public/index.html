@@ -407,6 +407,8 @@
   #appSettings .app-panes h3 { margin:10px 0 0; font-size:15px; font-weight:650; }
   #appSettings .app-panes h3:first-child { margin-top:0; }
   #appSettings .app-panes h3 + .small { margin-top:-6px; }
+  #desktopCloseAction { background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:6px 8px; color:var(--text); }
+  #desktopCloseAction:focus-visible { outline:none; border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-soft); }
   #toolsPanel { display:flex; flex-direction:column; gap:10px; }
   #toolsPanel .tools-global-mode { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   #toolsPanel .tools-global-mode:empty { display:none; }
@@ -525,7 +527,7 @@
   .dev-task .claim { grid-column:2 / 4; font-size:12px; color:var(--muted); }
   .dev-board .pill { font:600 10.5px/1 var(--mono); text-transform:uppercase; letter-spacing:.06em; padding:4px 7px; border-radius:999px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap; }
   .dev-board .pill.s-approved { color:var(--good); border-color:color-mix(in srgb, var(--good) 50%, transparent); }
-  .dev-board .pill.s-changes-asked, .dev-board .pill.s-failed { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 50%, transparent); }
+  .dev-board .pill.s-changes-asked, .dev-board .pill.s-failed, .dev-board .pill.s-no-changes, .dev-board .pill.s-review-invalid { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 50%, transparent); }
   .dev-board .pill.s-working, .dev-board .pill.s-fixing, .dev-board .pill.s-in-review { color:var(--accent); border-color:var(--accent-line); }
   .dev-facts { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:12px; color:var(--muted); }
   .dev-facts b.ok { color:var(--good); } .dev-facts b.bad { color:var(--err); }
@@ -691,7 +693,7 @@
       <fieldset><legend>AIs on the team</legend><div id="devTeam" style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>
       <div class="grid2">
         <label>Lead (plans the work)<select id="devLead"></select></label>
-        <label>Fix rounds after review<select id="devRounds"><option>0</option><option selected>1</option><option>2</option><option>3</option></select></label>
+        <label title="The lead keeps checking and sending work back until it is done, or this many fix rounds">Max fix rounds<select id="devRounds"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option></select></label>
       </div>
       <label>Who picks the tasks<select id="devPick"><option value="lead">The lead assigns them, using each AI's track record</option><option value="claim">Each AI claims the tasks it does best</option></select></label>
       <div class="small" id="devErr" role="alert"></div>
@@ -724,6 +726,11 @@
           <div class="card">
             <div class="head"><b>Let AIs open side chats</b><label class="switch"><input type="checkbox" id="appAutoSide"><span></span></label></div>
             <div class="small">An AI can hand a self-contained sub-question to a side chat. It runs in the background with the same AIs and reports its answer back into the main chat. You can always split one off yourself from any message.</div>
+          </div>
+          <h3 id="desktopCloseHead" hidden>Window</h3>
+          <div class="card" id="desktopCloseCard" hidden>
+            <div class="head"><b>When I close the window</b><select id="desktopCloseAction" aria-label="When I close the window"><option value="tray" selected>Keep running in the tray</option><option value="quit">Quit Roundtable</option></select></div>
+            <div class="small">Keep running leaves Roundtable in the notification area. Open or quit it from the tray icon.</div>
           </div>
           <h3>Memory</h3>
           <div class="card">
@@ -1383,21 +1390,23 @@ function renderSideBanner() {
   log.append(bar);
 }
 // ---------- Dev mode: the AIs build in a git worktree ----------
-const devStatusText = { idle: 'Ready for a goal', planning: 'Planning', claiming: 'AIs are claiming tasks', building: 'Building', testing: 'Running tests', reviewing: 'Reviewing',
-  fixing: 'Fixing', ready: 'Your turn: commit or discard', committed: 'Committed', merged: 'Merged into your branch', stopped: 'Stopped', failed: 'Failed' };
+const devStatusText = { idle: 'Ready for a goal', planning: 'Planning', claiming: 'AIs are claiming tasks', building: 'Building', testing: 'Running tests', reviewing: 'Everyone is reviewing',
+  checking: 'Lead is checking the work', fixing: 'Fixing', ready: 'Your turn: commit or discard', committed: 'Committed', merged: 'Merged into your branch', stopped: 'Stopped', failed: 'Failed' };
 const devWho = (id) => `<span style="color:${P(id)?.color}">${escapeHtml(P(id)?.name || id)}</span>`;
 let devEditing = null;
 function devTag(m) {
-  const stage = { plan: 'Plan', claim: 'Claims', build: 'Build', review: 'Review', fix: 'Fix' }[m.dev] || m.dev;
-  const verdict = m.verdict ? ' · ' + (m.verdict === 'approve' ? 'approved' : 'changes asked') : '';
-  return `<span class="tag dev-tag ${m.verdict || ''}">${escapeHtml(stage + (m.task ? ': ' + m.task : '') + verdict)}</span>`;
+  const stage = { plan: 'Plan', claim: 'Claims', build: 'Build', review: 'Review', check: 'Lead check', fix: 'Fix' }[m.dev] || m.dev;
+  const word = { approve: 'approved', changes: 'changes asked', done: 'done', nudge: 'sent back', invalid: 'no verdict' }[m.verdict];
+  const verdict = word ? ' · ' + word : '';
+  const cls = { done: 'approve', nudge: 'changes' }[m.verdict] || m.verdict || '';
+  return `<span class="tag dev-tag ${cls}">${escapeHtml(stage + (m.task ? ': ' + m.task : '') + verdict)}</span>`;
 }
 function renderDevNote(m) {
   const row = document.createElement('div'); row.dataset.id = m.id;
   row.className = 'row ai report devnote' + (m.error ? ' err' : '') + (m.dev === 'test' ? (m.ok ? ' ok' : ' bad') : '');
   const b = document.createElement('div'); b.className = 'bubble';
   b.innerHTML = '<div class="meta"><span class="n"></span></div><div class="md"></div>';
-  b.querySelector('.n').textContent = { test: 'Tests', summary: 'Dev desk · your turn', claims: 'File claims', claim: 'Task claims', failover: 'Failover' }[m.dev] || 'Dev desk';
+  b.querySelector('.n').textContent = { test: 'Tests', summary: 'Dev desk · your turn', claims: 'File claims', claim: 'Task claims', failover: 'Failover', left: 'Left out', handover: 'Handover' }[m.dev] || 'Dev desk';
   row.append(b); setBody(row, m.text, false); row._text = m.text;
   log.append(row); scrollDown(false);
   return row;
@@ -1411,8 +1420,8 @@ function renderDevBoard() {
   const d = chat.dev, busy = !!chat.running;
   const el = document.createElement('div'); el.id = 'devBoard'; el.className = 'dev-board';
   // Stage track: where the run is now. Claims only appear when the AIs pick their own tasks.
-  const order = ['planning', ...(d.pick === 'claim' ? ['claiming'] : []), 'building', 'testing', 'reviewing', 'fixing', 'ready'];
-  const label = { planning: 'Plan', claiming: 'Claim', building: 'Build', testing: 'Test', reviewing: 'Review', fixing: 'Fix', ready: 'You' };
+  const order = ['planning', ...(d.pick === 'claim' ? ['claiming'] : []), 'building', 'testing', 'reviewing', 'checking', 'fixing', 'ready'];
+  const label = { planning: 'Plan', claiming: 'Claim', building: 'Build', testing: 'Test', reviewing: 'Review', checking: 'Check', fixing: 'Fix', ready: 'You' };
   const halted = d.status === 'stopped' || d.status === 'failed';
   const at = d.status === 'committed' ? order.length : order.indexOf(d.status);
   const reached = at >= 0 ? at : halted ? Math.max(0, order.indexOf(d.lastStage || 'planning')) : -1;
@@ -1421,12 +1430,12 @@ function renderDevBoard() {
     const skip = (s === 'testing' && !d.testCmd) || (s === 'fixing' && !d.rounds) ? ' skip' : '';
     return `<div class="stage ${cls}${skip}"><i></i><span>${label[s]}</span></div>`;
   }).join('');
-  const waiting = busy && d.waiting?.length ? 'waiting for ' + d.waiting.map(devWho).join(', ') : d.round ? 'fix round ' + d.round : '';
+  const waiting = busy && d.waiting?.length ? 'waiting for ' + d.waiting.map(devWho).join(', ') : d.round ? `fix round ${d.round} of ${d.rounds}` : '';
   const last = d.commits?.[d.commits.length - 1];
   const tasks = (d.tasks || []).map((t) => `<div class="dev-task"><span class="dot" style="background:${P(t.owner)?.color || '#888'}"></span>` +
     `<span class="ttl">${escapeHtml(t.title)}${t.kind ? `<span class="kind">${escapeHtml(t.kind)}</span>` : ''}</span>` +
     `<span class="pill s-${escapeHtml(String(t.status).replace(/\s+/g, '-'))}">${escapeHtml(t.status)}</span>` +
-    `<span class="who">${devWho(t.owner)}${t.reviewer ? ` · reviewed by ${devWho(t.reviewer)}` : ''}${t.fixRounds ? ` · ${t.fixRounds} fix${t.fixRounds > 1 ? 'es' : ''}` : ''}</span>` +
+    `<span class="who">${devWho(t.owner)}${t.reviews?.length ? ' · reviewed by ' + t.reviews.map((r) => devWho(r.by) + ({ approve: ' ✓', changes: ' ✗' }[r.verdict] || ' ?')).join(', ') : t.reviewer ? ` · reviewed by ${devWho(t.reviewer)}` : ''}${t.fixRounds ? ` · ${t.fixRounds} fix${t.fixRounds > 1 ? 'es' : ''}` : ''}</span>` +
     `<span class="files mono">${t.files.map(escapeHtml).join('  ') || 'any file'}</span>` +
     (t.claim ? `<span class="claim">${escapeHtml(t.claim)}</span>` : '') + '</div>').join('');
   const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
@@ -1519,7 +1528,7 @@ function openDevStart(existing, prefillRepo = '') {
   $('#devTeam').innerHTML = builders.map((p) => `<label class="chk"><input type="checkbox" value="${p.id}" ${team.includes(p.id) ? 'checked' : ''}><span style="color:${p.color}">${escapeHtml(p.name)}</span></label>`).join('');
   $('#devLead').innerHTML = builders.map((p) => `<option value="${p.id}" ${p.id === (d.lead || team[0]) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
   $('#devPick').value = d.pick === 'claim' ? 'claim' : 'lead';
-  $('#devRounds').value = String(d.rounds ?? 1);
+  $('#devRounds').value = String(d.rounds ?? 5);
   $('#devGo').textContent = existing ? 'Save' : 'Start dev session';
   $('#devErr').textContent = '';
   showDrawer($('#devStart'));
@@ -2131,7 +2140,18 @@ function hideDrawer() {
   $('#main').inert = $('#side').inert = false;
   (drawerOpener?.isConnected && drawerOpener.offsetWidth ? drawerOpener : $('#openSettings')).focus();
 }
+// Desktop app only: WebView2 exposes window.chrome.webview; plain browsers keep this section hidden.
+const desktopView = window.chrome?.webview;
+if (desktopView) {
+  $('#desktopCloseHead').hidden = $('#desktopCloseCard').hidden = false;
+  desktopView.addEventListener?.('message', (e) => {
+    const d = e.data;
+    if (d && d.type === 'closeAction' && (d.value === 'tray' || d.value === 'quit')) $('#desktopCloseAction').value = d.value;
+  });
+  $('#desktopCloseAction').onchange = (e) => desktopView.postMessage?.({ type: 'setCloseAction', value: e.target.value });
+}
 async function renderAppSettings() {
+  if (desktopView) desktopView.postMessage?.({ type: 'getCloseAction' });
   $('#autoSpeak').checked = !!store.get('autoSpeak');
   renderVoiceChoices();
   refreshMemory();

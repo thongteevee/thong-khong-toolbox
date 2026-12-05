@@ -13,14 +13,15 @@ fs.cpSync(path.join(appSource, 'public'), path.join(fixture, 'public'), { recurs
 const bin = path.join(fixture, 'bin'); fs.mkdirSync(bin);
 const temp = path.join(fixture, 'temp'); fs.mkdirSync(temp);
 const win = process.platform === 'win32';
-for (const id of ['claude', 'gpt']) {
+for (const id of ['claude', 'gpt', 'gemini']) {
   fs.writeFileSync(path.join(bin, 'fixture-' + id + (win ? '.cmd' : '')), win
     ? '@echo off\r\n"' + process.execPath + '" "' + path.join(fixture, 'fake-cli.js') + '" ' + id + ' %*\r\n'
     : '#!/bin/sh\nexec "' + process.execPath + '" "' + path.join(fixture, 'fake-cli.js') + '" ' + id + ' "$@"\n', { mode: 0o755 });
 }
 fs.writeFileSync(path.join(fixture, 'adapters.js'), `module.exports={
   claude:{name:'Claude',short:'Cl',color:'#123',strengths:'test',models:['default'],efforts:['default'],cmd:'fixture-claude',args:({write,workdir})=>[write?'write':'read',workdir?'dev':'chat']},
-  gpt:{name:'GPT',short:'GPT',color:'#456',strengths:'test',models:['default'],efforts:['default'],cmd:'fixture-gpt',args:({write,workdir})=>[write?'write':'read',workdir?'dev':'chat']}};`);
+  gpt:{name:'GPT',short:'GPT',color:'#456',strengths:'test',models:['default'],efforts:['default'],cmd:'fixture-gpt',args:({write,workdir})=>[write?'write':'read',workdir?'dev':'chat']},
+  gemini:{name:'Gemini',short:'Gem',color:'#789',strengths:'test',models:['default'],efforts:['default'],cmd:'fixture-gemini',args:({write,workdir})=>[write?'write':'read',workdir?'dev':'chat']}};`);
 // The fake AI: plans (Claude owns a.txt, GPT owns b.txt), claims, writes the files it owns, reviews (asks GPT for one fix), fixes.
 fs.writeFileSync(path.join(fixture, 'fake-cli.js'), `
 const fs=require('fs'), path=require('path');
@@ -30,7 +31,13 @@ let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
   fs.appendFileSync(path.join(${JSON.stringify(fixture)},'prompts.log'), id+' '+mode+' cwd='+process.cwd()+'\\n'+input+'\\n=====\\n');
   const wait = input.includes('SLOW') ? 4000 : 0;
   setTimeout(() => {
-    if (input.includes('plan the work')) {
+    if (input.includes('The round is finished')) {
+      if (mode !== 'read') { console.log('the check should be read-only'); return; }
+      const b = fs.existsSync('b.txt') ? fs.readFileSync('b.txt','utf8').trim() : '';
+      const n = (input.match(/^(\\d+)\\. \\[[^\\]]+\\] [^\\n]*b\\.txt/m) || [, '2'])[1];
+      if (b === 'B1') console.log('VERDICT: NUDGE\\nb.txt is not finished.\\n\\x60\\x60\\x60json\\n' + JSON.stringify({ nudges: [{ task: Number(n), instructions: 'b.txt must say B2' }] }) + '\\n\\x60\\x60\\x60');
+      else console.log('VERDICT: DONE\\nThe goal is met.');
+    } else if (input.includes('plan the work')) {
       if (mode !== 'read') { console.log('planner should be read-only'); return; }
       const claim = input.includes('Leave "owner" out');
       const tasks = claim
@@ -47,13 +54,17 @@ let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
       const b = fs.existsSync('b.txt') ? fs.readFileSync('b.txt','utf8') : '';
       // BLANKREVIEW goal: Claude replies with an empty line, GPT puts its verdict on a later line. Neither is approval.
       if (input.includes('BLANKREVIEW')) console.log(id === 'claude' ? '' : 'Looks fine to me.\\nVERDICT: APPROVE');
+      else if (input.includes('changed none of these files')) console.log('VERDICT: CHANGES\\n1. Nothing was changed.');
       else if (input.includes("reviewing GPT's work") && b.trim() === 'B1') console.log('VERDICT: CHANGES\\n1. b.txt: should say B2');
       else console.log('VERDICT: APPROVE\\nLooks right.');
     } else if (input.includes('Your task:')) {
       if (mode !== 'write') { console.log('builder should have write access'); return; }
       const fix = input.includes('This is a fix pass');
       const owned = (input.match(/You own these files: (.+?)\\. Edit only/) || [, ''])[1].split(', ').filter(Boolean);
-      if (!input.includes('NOCHANGE')) for (const f of owned) fs.writeFileSync(f, f === 'a.txt' ? 'A1' : fix ? 'B2' : 'B1');
+      const mark = (input.match(/MARK(\\w+)/) || [])[1];
+      const lazy = id === 'gpt' && (input.includes('STUBBORNGPT') || (input.includes('LAZYGPT') && !input.includes('has changed yet')));
+      if (!input.includes('NOCHANGE') && !lazy) for (const f of owned) fs.writeFileSync(f, mark ? f[0].toUpperCase() + '-' + mark + (fix ? '-fixed' : '') : f === 'a.txt' ? 'A1' : fix ? 'B2' : 'B1');
+      if (input.includes('JUNK')) { fs.mkdirSync('junk', { recursive: true }); fs.writeFileSync('junk/out-' + id + '.log', 'scratch'); }
       console.log((fix ? 'Fixed ' : 'Wrote ') + owned.join(', ') + '.' + (id === 'gpt' ? '\\n@Claude: b.txt is ready for you to import.' : ''));
     } else console.log('Plain reply.');
   }, wait);
@@ -176,7 +187,7 @@ let server;
 
   // 6b) Blank or malformed reviews never count as approval, and the summary says so.
   const blankChat = await api('/api/dev', 'POST', { repo, testCmd: 'node check.js', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
-  assert.equal((await call('/api/chats/' + blankChat.id + '/dev/run', 'POST', { text: 'BLANKREVIEW change b' })).status, 202);
+  assert.equal((await call('/api/chats/' + blankChat.id + '/dev/run', 'POST', { text: 'BLANKREVIEW change b MARKX' })).status, 202);
   const blank = await settle(blankChat.id);
   assert.equal(blank.dev.status, 'ready');
   for (const t of blank.dev.tasks) {
@@ -187,6 +198,7 @@ let server;
   assert.equal(blank.dev.tasks.find((t) => t.owner === 'claude').verdict, 'invalid', 'a verdict on a later line is invalid');
   const blankReviews = blank.messages.filter((m) => m.dev === 'review');
   assert(blankReviews.length >= 2 && blankReviews.every((m) => m.error && m.verdict === undefined), 'invalid reviews are flagged, not labelled approve');
+  assert.equal(fs.readFileSync(path.join(fixture, 'prompts.log'), 'utf8').split('=====\n').filter((e) => e.includes('BLANKREVIEW') && e.includes('was not counted')).length, 2, 'each invalid reviewer is asked once more');
   assert(!blank.messages.some((m) => m.dev === 'fix'), 'no fix round without actionable review notes');
   const blankSummary = blank.messages.find((m) => m.dev === 'summary').text;
   assert(!blankSummary.includes('Every task was approved'), blankSummary);
@@ -207,8 +219,56 @@ let server;
   assert(!idleSummary.includes('Every task was approved'), idleSummary);
   assert(idle.dev.tasks.every((t) => t.verdict !== 'approve'));
 
+  // 8) Junk and cross-review: three AIs, each task reviewed by both others; files no task owns are left out of review,
+  //    diff, commit and merge, and never block the merge.
+  const junkChat = await api('/api/dev', 'POST', { repo, testCmd: 'node check.js', builders: ['claude', 'gpt', 'gemini'], lead: 'claude', rounds: 2 });
+  assert.equal((await call('/api/chats/' + junkChat.id + '/dev/run', 'POST', { text: 'JUNK change MARKJ' })).status, 202);
+  const junk = await settle(junkChat.id);
+  assert.equal(junk.dev.status, 'ready');
+  for (const t of junk.dev.tasks) {
+    assert.deepEqual(t.reviews.map((r) => r.by).sort(), ['claude', 'gemini', 'gpt'].filter((id) => id !== t.owner), 'every other AI reviews ' + t.title);
+    assert.equal(t.verdict, 'approve');
+  }
+  assert(junk.messages.some((m) => m.dev === 'check' && m.verdict === 'done'), 'the lead checked the result');
+  const leftMsg = junk.messages.find((m) => m.dev === 'left');
+  assert(leftMsg && leftMsg.text.includes('junk/out-claude.log'), 'left-out files are named');
+  const junkDiff = await api('/api/chats/' + junkChat.id + '/dev/diff');
+  assert(!junkDiff.diff.includes('junk/') && !junkDiff.stat.includes('junk/'), 'junk is not in the diff');
+  assert(junkDiff.leftOut.includes('junk/out-gpt.log'));
+  await api('/api/chats/' + junkChat.id + '/dev/commit', 'POST', {});
+  const junkFiles = gitIn(repo, 'show', '--name-only', '--format=', junkChat.dev.branch).split(/\r?\n/).filter(Boolean).sort();
+  assert.deepEqual(junkFiles, ['a.txt', 'b.txt'], 'only the tasks\' files are committed');
+  const junkMerged = await api('/api/chats/' + junkChat.id + '/dev/merge', 'POST');
+  assert.equal(junkMerged.dev.status, 'merged', 'left-out files do not block the merge');
+  assert(!fs.existsSync(path.join(repo, 'junk')), 'junk never reaches the checkout');
+
+  // 9) Lazy: GPT replies but writes nothing. It is not reviewed, is sent back, writes, and is approved.
+  const lazyChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 3 });
+  assert.equal((await call('/api/chats/' + lazyChat.id + '/dev/run', 'POST', { text: 'LAZYGPT change MARKL' })).status, 202);
+  const lazy = await settle(lazyChat.id);
+  const lazyTask = lazy.dev.tasks.find((t) => t.files.includes('b.txt'));
+  assert(lazy.messages.some((m) => m.dev === 'note' && /GPT changed none of its files/.test(m.text)), 'a task with no edits is called out');
+  assert.equal(lazyTask.owner, 'gpt');
+  assert.equal(lazyTask.verdict, 'approve');
+  assert.equal(lazyTask.firstVerdict, 'changes', 'doing nothing never passes first time');
+  assert.equal(fs.readFileSync(path.join(lazyChat.dev.worktree, 'b.txt'), 'utf8'), 'B-L-fixed');
+  assert(lazy.messages.find((m) => m.dev === 'summary').text.includes('Every task was approved'));
+
+  // 10) Stubborn: GPT never edits. After a retry and a review it is handed to an AI that has not tried it.
+  const stubChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 4 });
+  assert.equal((await call('/api/chats/' + stubChat.id + '/dev/run', 'POST', { text: 'STUBBORNGPT change MARKS' })).status, 202);
+  const stub = await settle(stubChat.id);
+  const stubTask = stub.dev.tasks.find((t) => t.files.includes('b.txt'));
+  assert(stub.messages.some((m) => m.dev === 'handover' && m.from === 'gpt' && m.to === 'claude'), 'handed over');
+  assert.equal(stubTask.owner, 'claude');
+  assert.equal(stubTask.verdict, 'approve');
+  assert.equal(stubTask.reviews[0].by, 'gpt', 'the old owner now reviews it');
+  assert.equal(fs.readFileSync(path.join(stubChat.dev.worktree, 'b.txt'), 'utf8'), 'B-S-fixed');
+
   // 7) Unit: claim assignment and tie-breaks.
-  const { assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath } = require(path.join(fixture, 'dev-mode.js'));
+  const { assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath, MAX_ROUNDS } = require(path.join(fixture, 'dev-mode.js'));
+  assert.equal(MAX_ROUNDS, 8);
+  assert.equal((await api('/api/chats/' + stubChat.id + '/dev', 'PATCH', { rounds: 99 })).rounds, 8, 'max rounds is capped');
   // Strict verdicts: only an explicit first nonempty line counts.
   for (const [raw, want] of [
     ['VERDICT: APPROVE\nLooks right.', 'approve'], ['VERDICT: CHANGES\n1. fix', 'changes'], ['﻿\r\n  \r\nverdict:approve', 'approve'],

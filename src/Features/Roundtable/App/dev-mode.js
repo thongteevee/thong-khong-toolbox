@@ -18,6 +18,7 @@ const IS_WIN = process.platform === 'win32';
 const STAGE_TIMEOUT_MS = Number(process.env.ROUNDTABLE_DEV_TIMEOUT_MS) || 20 * 60000;
 const TEST_TIMEOUT_MS = Number(process.env.ROUNDTABLE_DEV_TEST_TIMEOUT_MS) || 10 * 60000;
 const MAX_DIFF = 60000;
+const MAX_ROUNDS = 8; // most fix rounds per run: the lead keeps nudging until done or this many
 
 function git(cwd, args, { timeout = 120000 } = {}) {
   return new Promise((resolve) => {
@@ -186,7 +187,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (lines.length) try { fs.appendFileSync(recordFile, lines.join('\n') + '\n'); } catch { }
   }
 
-  async function start({ repo, testCmd = '', builders = [], lead = '', rounds = 1, pick = 'lead' }) {
+  async function start({ repo, testCmd = '', builders = [], lead = '', rounds = 5, pick = 'lead' }) {
     const folder = String(repo || '').trim().replace(/^"|"$/g, '');
     if (!folder || !path.isAbsolute(folder) || !fs.existsSync(folder)) throw Object.assign(new Error('Choose a folder that exists on this PC.'), { status: 400 });
     const top = await git(folder, ['rev-parse', '--show-toplevel']);
@@ -204,7 +205,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (add.code) throw Object.assign(new Error('Could not create a worktree: ' + add.err.trim().slice(0, 300)), { status: 500 });
     return {
       repo: root, worktree, branch, base: head.out.trim(), testCmd: String(testCmd || '').trim().slice(0, 500),
-      builders: team, lead: team.includes(lead) ? lead : team[0], rounds: Math.max(0, Math.min(3, Math.round(Number(rounds) || 0))),
+      builders: team, lead: team.includes(lead) ? lead : team[0], rounds: Math.max(0, Math.min(MAX_ROUNDS, Math.round(Number(rounds) || 0))),
       pick: pick === 'claim' ? 'claim' : 'lead', status: 'idle', tasks: [], notes: [], commits: [], created: Date.now(), record: recordFor(team),
     };
   }
@@ -215,7 +216,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (typeof patch.lead === 'string' && dev.builders.includes(patch.lead)) dev.lead = patch.lead;
     if (!dev.builders.includes(dev.lead)) dev.lead = dev.builders[0];
     if (patch.pick === 'claim' || patch.pick === 'lead') dev.pick = patch.pick;
-    if (patch.rounds !== undefined) dev.rounds = Math.max(0, Math.min(3, Math.round(Number(patch.rounds) || 0)));
+    if (patch.rounds !== undefined) dev.rounds = Math.max(0, Math.min(MAX_ROUNDS, Math.round(Number(patch.rounds) || 0)));
     dev.record = recordFor(dev.builders);
     return dev;
   }
@@ -255,7 +256,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     chat.messages.push(msg); saveChat(chat);
     return msg;
   }
-  const STAGES = ['planning', 'claiming', 'building', 'testing', 'reviewing', 'fixing'];
+  const STAGES = ['planning', 'claiming', 'building', 'testing', 'reviewing', 'checking', 'fixing'];
   const set = (chat, patch) => { // lastStage lets the board show where a stopped or failed run ended
     Object.assign(chat.dev, patch, STAGES.includes(patch.status) ? { lastStage: patch.status } : {});
     saveChat(chat, false);
@@ -266,8 +267,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     const s = await git(dev.worktree, ['status', '--porcelain', '-uall']);
     return s.out.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop().replace(/\\/g, '/'));
   }
-  async function diffOf(dev, files) {
-    await git(dev.worktree, ['add', '-A']);
+  async function diffOf(dev, files) { // reads what stage() staged
     const args = ['diff', '--cached', '--no-color', dev.base, ...(files?.length ? ['--', ...files] : [])];
     const d = await git(dev.worktree, args);
     return d.out.length > MAX_DIFF ? d.out.slice(0, MAX_DIFF) + '\n... (diff cut; open the files to see the rest)' : d.out;
@@ -295,7 +295,8 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   const board = (dev) => dev.tasks.map((t) => `- [${names[t.owner]}] ${t.title} - files: ${t.files.length ? t.files.join(', ') : '(any, ask first)'} - ${t.status}`).join('\n');
   const notesFor = (dev, id) => dev.notes.filter((n) => n.to === id).slice(-8).map((n) => `- ${names[n.from]}: ${n.text}`).join('\n');
   const rules = 'Follow the repository\'s own rule files (AGENTS.md, CLAUDE.md, README) if present. Never delete files unless your task says so. ' +
-    'Do not run git commands, commit, push, install packages, or touch anything outside your current folder.';
+    'Do not run git commands, commit, push, install packages, or touch anything outside your current folder. ' +
+    'Do not run tests, builds or scripts (the server runs the test command) and do not create files outside the ones you own: logs, notes and scratch files there are left out.';
   const history = (chat) => chat.messages.filter((m) => m.who === 'user' || m.dev === 'summary').slice(-6, -1)
     .map((m) => `${m.who === 'user' ? 'Earlier goal' : 'Result'}: ${String(m.text).slice(0, 800)}`).join('\n');
 
@@ -352,7 +353,7 @@ Make the changes now with your file tools. Then reply briefly: what you changed,
 (a line starting with "@Name:" goes to that AI).`;
   }
 
-  function reviewPrompt(chat, task, diff, test) {
+  function reviewPrompt(chat, task, diff, test, again = '') {
     const dev = chat.dev;
     return `You are reviewing ${names[task.owner]}'s work for the team. The code is in your current folder (a git worktree); you may open files for context but do not edit anything.
 Goal: ${dev.goal}
@@ -366,10 +367,154 @@ ${diff || '(no changes)'}
 \`\`\`
 
 Check for bugs, missing parts of the task, broken behavior, and edits to files it does not own.
-First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered points: file, what's wrong, the fix. Approve if only small style points remain.`;
+First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered points: file, what's wrong, the fix. Approve if only small style points remain.${again ? '\n' + again : ''}`;
   }
 
-  // ---------- one run: plan, build, test, review, fix ----------
+  function checkPrompt(chat, user, diff, test) {
+    const dev = chat.dev;
+    const list = dev.tasks.map((t, i) => `${i + 1}. [${names[t.owner]}] ${t.title} - files: ${t.files.join(', ') || '(any)'} - ${t.status}\n` +
+      `   Reviews: ${(t.reviews || []).map((r) => `${names[r.by]} ${r.verdict}`).join(', ') || 'none'}\n` +
+      `   ${names[t.owner]} said: ${String(t.summary || '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
+    return `You lead this team of AIs. The round is finished; check it against ${user}'s goal before anything is handed back. Do not edit anything; you may open files in your current folder.
+Goal: ${dev.goal}
+
+Tasks:
+${list}
+
+${test ? `Tests (${dev.testCmd}): ${test.ok ? 'passed' : 'FAILED, exit ' + test.code + '\n' + test.tail.slice(-1500)}` : 'No test command is set, so nothing was run.'}
+${dev.leftOut?.length ? `Files changed outside every task (left out, never committed): ${dev.leftOut.slice(0, 20).join(', ')}\n` : ''}
+Diff of the tasks' files:
+\`\`\`diff
+${diff || '(no changes)'}
+\`\`\`
+
+Is the goal really done? A reply that says "done" with no matching change in the diff is not done. Passing tests are not proof either: check each task did what it says, the parts fit together, and nothing is missing.
+First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json block naming what is still wrong (task numbers from the list above):
+{"nudges":[{"task":1,"instructions":"exactly what is wrong and what to do","to":"","files":[]}]}
+"to" is optional: an AI id (${dev.builders.join(', ')}) to hand the task to instead of its owner. "files" is optional: extra files the task may edit.`;
+  }
+
+  // ---------- staging: only the files the tasks own ----------
+  // Files the tasks own, or null when a task has no file list (then every change counts). A path ending in "/" owns a folder.
+  const ownedFiles = (dev) => (dev.tasks.length && dev.tasks.every((t) => t.files.length) ? [...new Set(dev.tasks.flatMap((t) => t.files))] : null);
+  const ownedBy = (owned, f) => owned.some((o) => f === o || (o.endsWith('/') && f.startsWith(o)));
+  // Stage the owned changes and nothing else. Junk (logs, test output, files no task owns) stays untracked in the copy.
+  async function stage(dev) {
+    await git(dev.worktree, ['reset', '-q']);
+    const all = await changedFiles(dev);
+    const owned = ownedFiles(dev);
+    const files = owned ? all.filter((f) => ownedBy(owned, f)) : all;
+    const left = owned ? all.filter((f) => !ownedBy(owned, f)) : [];
+    for (let i = 0; i < files.length; i += 100) await git(dev.worktree, ['add', '-A', '--', ...files.slice(i, i + 100)]);
+    return { files, left };
+  }
+  // Same tree hash = no progress.
+  async function fingerprint(dev) { await stage(dev); return (await git(dev.worktree, ['write-tree'])).out.trim(); }
+
+  // ---------- review, check, fix ----------
+  // Every other live AI reviews the task (the owner itself on a one-AI team). A reply without a VERDICT line is asked
+  // once more; still none, and that reviewer abstains. Approved = at least one valid APPROVE and no CHANGES.
+  async function reviewTask(chat, task, test, signal) {
+    const dev = chat.dev;
+    if (task.status === 'failed' || task.status === 'no changes') return;
+    const pool = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
+    const others = pool.filter((id) => id !== task.owner);
+    const by = others.length ? others : [task.owner];
+    setTask(chat, task, { reviewer: by[0], reviews: [], status: 'in review' });
+    set(chat, { waiting: [...new Set([...dev.waiting, ...by])] });
+    const diff = await diffOf(dev, task.files);
+    const reviews = await Promise.all(by.map(async (id) => {
+      let text = '', verdict = 'invalid', failed = false;
+      for (let attempt = 0; attempt < 2 && verdict === 'invalid'; attempt++) {
+        const again = (task.idle ? `${names[task.owner]} changed none of these files. Approve only if what the task asks is already true in the code; otherwise ask for changes.\n` : '') +
+          (attempt ? 'Your last reply did not start with a "VERDICT: APPROVE" or "VERDICT: CHANGES" line, so it was not counted. Reply again, starting with that line.' : '');
+        try { text = String(await call(chat, id, reviewPrompt(chat, task, diff, test, again), { write: false, purpose: 'review', signal }) || ''); failed = false; }
+        catch (e) { if (signal.aborted) return null; text = e.message; failed = true; }
+        verdict = failed ? 'invalid' : parseVerdict(text);
+      }
+      if (verdict === 'invalid') post(chat, id, (failed ? 'Review failed: ' : 'Review had no valid VERDICT line on its first line, so it does not count as approval.\n\n') + (text.trim() || '(empty reply)'),
+        { dev: 'review', task: task.title, owner: task.owner, error: true });
+      else post(chat, id, text, { dev: 'review', task: task.title, owner: task.owner, verdict });
+      set(chat, { waiting: dev.waiting.filter((w) => w !== id) });
+      return { by: id, verdict, text: text.slice(0, 6000) };
+    }));
+    if (signal.aborted || reviews.includes(null)) return;
+    const valid = reviews.filter((r) => r.verdict !== 'invalid');
+    const verdict = !valid.length ? 'invalid' : valid.some((r) => r.verdict === 'changes') ? 'changes' : 'approve';
+    setTask(chat, task, { reviews, verdict, firstVerdict: task.firstVerdict || verdict,
+      review: reviews.filter((r) => r.verdict === 'changes').map((r) => `${names[r.by]}: ${r.text}`).join('\n\n').slice(0, 8000),
+      status: verdict === 'approve' ? 'approved' : verdict === 'changes' ? 'changes asked' : 'review invalid' });
+  }
+
+  // The first line must be "VERDICT: DONE" or "VERDICT: NUDGE"; NUDGE may add {"nudges":[{task (1-based), to, files, instructions}]}.
+  const CHECK_LINE = /^[\s>#*_`]*VERDICT\s*:\s*[*_`]*\s*(DONE|NUDGE)\b[*_`.!\s]*$/i;
+  function parseCheck(raw, count, team) {
+    const text = String(raw ?? '');
+    const first = text.replace(/^\uFEFF/, '').split(/\r?\n/).find((line) => line.trim());
+    const m = first && first.match(CHECK_LINE);
+    if (!m) return { verdict: 'invalid', nudges: [], text };
+    if (m[1].toUpperCase() === 'DONE') return { verdict: 'done', nudges: [], text };
+    const nudges = [], seen = new Set();
+    for (const n of lastJson(text, 'nudges')?.nudges || []) {
+      const task = Math.round(Number(n.task)) - 1;
+      if (!(task >= 0 && task < count) || seen.has(task)) continue;
+      seen.add(task);
+      nudges.push({ task, to: team.includes(n.to) ? n.to : '', files: [...new Set((Array.isArray(n.files) ? n.files : []).map(cleanPath).filter(Boolean))].slice(0, 20),
+        instructions: String(n.instructions || '').trim().slice(0, 4000) });
+    }
+    return { verdict: 'nudge', nudges, text };
+  }
+
+  // The lead checks the round against the goal, like a reviewer for the whole run. An unreadable check falls back to the reviews.
+  async function checkWork(chat, user, test, signal) {
+    const dev = chat.dev;
+    let who = dev.lead, raw = '';
+    set(chat, { status: 'checking', waiting: [who] });
+    const diff = await diffOf(dev, ownedFiles(dev) || []);
+    try {
+      raw = String(await callSwap(chat, dev.lead, () => checkPrompt(chat, user, diff, test), { write: false, purpose: 'check', signal, what: 'the check',
+        onSwap: (sub) => { who = sub; set(chat, { waiting: [sub] }); } }) || '');
+    } catch (e) { if (signal.aborted) return { verdict: 'invalid', nudges: [], text: '' }; raw = ''; }
+    const check = parseCheck(raw, dev.tasks.length, dev.builders);
+    post(chat, who, check.verdict === 'invalid' ? 'The check had no "VERDICT: DONE" or "VERDICT: NUDGE" first line, so the reviews decide.\n\n' + (raw.trim() || '(empty reply)') : raw,
+      { dev: 'check', verdict: check.verdict, error: check.verdict === 'invalid' });
+    set(chat, { waiting: [] });
+    return check;
+  }
+
+  function handOver(chat, task, to, text) {
+    const from = task.owner;
+    setTask(chat, task, { owner: to, tried: [...new Set([...(task.tried || [from]), to])] });
+    post(chat, 'dev', text, { dev: 'handover', from, to });
+  }
+
+  async function fixTask(chat, task, test, signal) {
+    const dev = chat.dev, testsFailed = test && !test.ok, idle = !!task.idle;
+    setTask(chat, task, { status: 'fixing', fixRounds: (task.fixRounds || 0) + 1, tried: [...new Set([...(task.tried || []), task.owner])] });
+    const asks = (task.reviews || []).filter((r) => r.verdict === 'changes');
+    const extra = [
+      task.nudge ? `${names[dev.lead]}, the lead, checked the work and says:\n${task.nudge}` : '',
+      idle ? 'Nothing in the files of this task has changed yet. Make the edits with your file tools this time; describing them is not enough.' : '',
+      ...asks.map((r) => `Review notes from ${names[r.by]}:\n${r.text.slice(0, 3000)}`),
+      testsFailed ? `The tests failed (${dev.testCmd}). Output:\n${test.tail.slice(-2500)}\nFix the failures caused by your files; if a failure is in another AI's file, say so with "@Name:".` : '',
+      'This is a fix pass: fix what is asked, keep the rest of your work.',
+    ].filter(Boolean).join('\n\n');
+    try {
+      const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task, extra), { write: true, purpose: 'fix', signal, what: `the fixes for "${task.title}"`,
+        busy: dev.tasks.map((t) => t.owner), onSwap: (sub) => setTask(chat, task, { owner: sub, tried: [...new Set([...(task.tried || []), sub])] }) });
+      if (signal.aborted) return;
+      dev.notes.push(...notesFrom(task.owner, reply, names));
+      setTask(chat, task, { status: 'built', summary: reply, verdict: null, nudge: '' });
+      post(chat, task.owner, reply, { dev: 'fix', task: task.title });
+    } catch (e) {
+      if (signal.aborted) return;
+      setTask(chat, task, { status: 'failed', summary: e.message });
+      post(chat, task.owner, e.message, { dev: 'fix', task: task.title, error: true });
+    }
+    set(chat, { waiting: dev.waiting.filter((id) => id !== task.owner) });
+  }
+
+  // ---------- one run: plan, build, test, review, check, fix ----------
   async function run(chat, goal, user, signal) {
     const dev = chat.dev;
     const before = await git(dev.repo, ['status', '--porcelain']);
@@ -384,7 +529,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       const team = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
       const claimMode = dev.pick === 'claim' && team.length > 1;
       const plan = parsePlan(planRaw, dev.builders, dev.lead, { claim: claimMode });
-      const fresh = (t) => ({ id: newId(), ...t, status: 'waiting', summary: '', verdict: null, firstVerdict: null, reviewer: null, fixRounds: 0 });
+      const fresh = (t) => ({ id: newId(), ...t, status: 'waiting', summary: '', verdict: null, firstVerdict: null, reviewer: null, reviews: [], nudge: '', tried: [], fixRounds: 0 });
       dev.tasks = plan.tasks.map(fresh);
       dev.commitMessage = plan.commitMessage || goal.slice(0, 72);
       const fileList = (t) => (t.files.length ? ' (`' + t.files.join('`, `') + '`)' : '');
@@ -410,10 +555,10 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       // 2. build, every owner at once
       set(chat, { status: 'building', waiting: dev.tasks.map((t) => t.owner) });
       await Promise.all(dev.tasks.map(async (task) => {
-        setTask(chat, task, { status: 'working' });
+        setTask(chat, task, { status: 'working', tried: [task.owner] });
         try {
           const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task), { write: true, purpose: 'build', signal, what: `"${task.title}"`,
-            busy: dev.tasks.map((t) => t.owner), onSwap: (sub) => { set(chat, { waiting: [...new Set(dev.waiting.map((w) => (w === task.owner ? sub : w)))] }); setTask(chat, task, { owner: sub }); } });
+            busy: dev.tasks.map((t) => t.owner), onSwap: (sub) => { set(chat, { waiting: [...new Set(dev.waiting.map((w) => (w === task.owner ? sub : w)))] }); setTask(chat, task, { owner: sub, tried: [...new Set([...(task.tried || []), sub])] }); } });
           if (stopped()) return;
           dev.notes.push(...notesFrom(task.owner, reply, names));
           setTask(chat, task, { status: 'built', summary: reply });
@@ -427,88 +572,101 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       }));
       if (stopped()) return;
 
-      let anyChange = false;
+      // Rounds: stage only the tasks' files -> test -> every other AI reviews every task -> the lead checks the result
+      // -> owners (or the AI the lead picks) fix -> again, until the lead says DONE, every review approves and tests pass.
+      // Brakes: dev.rounds is the most fix passes; a pass that changes nothing ends the run (after handing idle tasks on once).
+      let anyChange = false, check = null, lastRound = 0;
+      const leftSeen = new Set();
+      const testsFail = (t) => !!(t && !t.ok);
       for (let round = 0; ; round++) {
-        set(chat, { round });
-        // claims: flag files nobody owns, so reviewers and you can see them
-        const changed = await changedFiles(dev);
-        const owned = new Set(dev.tasks.flatMap((t) => t.files));
-        const strays = dev.tasks.some((t) => !t.files.length) ? [] : changed.filter((f) => !owned.has(f));
-        if (strays.length) post(chat, 'dev', `Changed files no task claimed: ${strays.map((f) => '`' + f + '`').join(', ')}. Reviewers will check them.`, { dev: 'claims' });
-        if (!changed.length) { post(chat, 'dev', 'No files changed.', { dev: 'note' }); break; }
-        anyChange = true;
-
-        // 3. test
-        let test = null;
-        if (dev.testCmd) {
-          set(chat, { status: 'testing', waiting: [] });
-          test = await runTests(dev, signal);
-          if (stopped()) return;
-          set(chat, { lastTest: test });
-          post(chat, 'dev', `Tests ${test.ok ? 'passed' : 'failed (exit ' + test.code + ')'}: \`${dev.testCmd}\`\n\n\`\`\`\n${test.tail.slice(-1800)}\n\`\`\``, { dev: 'test', ok: test.ok });
+        set(chat, { round }); lastRound = round;
+        const { files: changed, left } = await stage(dev);
+        const newLeft = left.filter((f) => !leftSeen.has(f));
+        newLeft.forEach((f) => leftSeen.add(f));
+        dev.leftOut = left;
+        if (newLeft.length) post(chat, 'dev', `Left out: ${newLeft.slice(0, 30).map((f) => '`' + f + '`').join(', ')}${newLeft.length > 30 ? ` and ${newLeft.length - 30} more` : ''}. ` +
+          'No task owns these files, so they are not reviewed, committed or merged. They stay in the copy until you discard it.', { dev: 'left' });
+        // A task whose files are still the same as the start did nothing, whatever its reply says. The first time it goes
+        // straight back to its owner, unreviewed. After that the reviewers judge it (its files may already be right).
+        for (const t of dev.tasks) {
+          if (!t.files.length || t.status === 'failed') continue;
+          if (t.files.some((f) => changed.some((c) => ownedBy([f], c)))) { if (t.idle) setTask(chat, t, { idle: 0 }); continue; }
+          const idle = (t.idle || 0) + 1;
+          if (idle >= 2 && changed.length) { setTask(chat, t, { idle }); continue; }
+          setTask(chat, t, { idle, status: 'no changes', verdict: 'changes', review: '', reviews: [], firstVerdict: t.firstVerdict || 'changes' });
+          if (changed.length) post(chat, 'dev', `${names[t.owner]} changed none of its files for "${t.title}", so it was not reviewed and goes back for another try.`, { dev: 'note', task: t.title });
         }
 
-        // 4. review: each task by a different AI, all at once
-        const reviewable = dev.tasks.filter((t) => t.status !== 'failed' || t.files.length);
-        set(chat, { status: 'reviewing', waiting: [] });
-        await Promise.all(reviewable.map(async (task, i) => {
-          const pool = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
-          const others = pool.filter((id) => id !== task.owner);
-          let reviewer = others.length ? others[(Math.max(0, pool.indexOf(task.owner)) + i) % others.length] : task.owner;
-          setTask(chat, task, { reviewer, status: 'in review' });
-          set(chat, { waiting: [...new Set([...dev.waiting, reviewer])] });
-          const files = task.files.length ? [...task.files, ...strays] : [];
-          const diff = await diffOf(dev, files);
-          try {
-            const reply = await callSwap(chat, reviewer, () => reviewPrompt(chat, task, diff, test), { write: false, purpose: 'review', signal, what: `the review of "${task.title}"`,
-              busy: [task.owner], onSwap: (sub) => { reviewer = sub; setTask(chat, task, { reviewer: sub }); } });
+        let test = null, fixSet = [];
+        if (!changed.length) {
+          post(chat, 'dev', round ? 'Still no files changed.' : 'No files changed.', { dev: 'note' });
+          fixSet = dev.tasks.slice();
+        } else {
+          anyChange = true;
+          // 3. test
+          if (dev.testCmd) {
+            set(chat, { status: 'testing', waiting: [] });
+            test = await runTests(dev, signal);
             if (stopped()) return;
-            const verdict = parseVerdict(reply);
-            if (verdict === 'invalid') {
-              setTask(chat, task, { verdict: 'invalid', review: reply, status: 'review invalid', firstVerdict: task.firstVerdict || 'invalid' });
-              post(chat, reviewer, 'Review had no valid VERDICT line on its first line, so it does not count as approval.\n\n' + (String(reply || '').trim() || '(empty reply)'),
-                { dev: 'review', task: task.title, owner: task.owner, error: true });
-            } else {
-              setTask(chat, task, { verdict, review: reply, status: verdict === 'approve' ? 'approved' : 'changes asked', firstVerdict: task.firstVerdict || verdict });
-              post(chat, reviewer, reply, { dev: 'review', task: task.title, owner: task.owner, verdict });
+            set(chat, { lastTest: test });
+            post(chat, 'dev', `Tests ${test.ok ? 'passed' : 'failed (exit ' + test.code + ')'}: \`${dev.testCmd}\`\n\n\`\`\`\n${test.tail.slice(-1800)}\n\`\`\``, { dev: 'test', ok: test.ok });
+          }
+          await stage(dev); // the test command may have written files; only owned ones are staged
+          // 4. cross-review: every other AI reviews every task, all at once
+          set(chat, { status: 'reviewing', waiting: [] });
+          await Promise.all(dev.tasks.map((task) => reviewTask(chat, task, test, signal)));
+          if (stopped()) return;
+          // 5. the lead checks the whole result against the goal
+          check = await checkWork(chat, user, test, signal);
+          if (stopped()) return;
+          const approved = dev.tasks.length > 0 && dev.tasks.every((t) => t.verdict === 'approve' && t.status !== 'failed');
+          if (approved && !testsFail(test) && check.verdict !== 'nudge') break; // done (an unreadable check never blocks approved, passing work)
+          const nudged = new Map(check.verdict === 'nudge' ? check.nudges.map((n) => [n.task, n]) : []);
+          const nudgeAll = check.verdict === 'nudge' && !check.nudges.length;
+          fixSet = dev.tasks.filter((t, i) => nudgeAll || nudged.has(i) || t.verdict === 'changes' || t.status === 'failed' || testsFail(test));
+          dev.tasks.forEach((t, i) => {
+            const n = nudged.get(i);
+            const note = n ? n.instructions || check.text : nudgeAll ? check.text : '';
+            setTask(chat, t, { nudge: note ? note.slice(0, 4000) : '' });
+            if (n?.files.length) {
+              const taken = new Set(dev.tasks.filter((o) => o !== t).flatMap((o) => o.files));
+              const extra = n.files.filter((f) => !taken.has(f) && !t.files.includes(f));
+              if (extra.length) setTask(chat, t, { files: [...t.files, ...extra] });
             }
-          } catch (e) {
-            if (stopped()) return;
-            setTask(chat, task, { verdict: 'failed', review: '', status: 'review failed', firstVerdict: task.firstVerdict || 'failed' });
-            post(chat, reviewer, 'Review failed: ' + e.message, { dev: 'review', task: task.title, error: true });
-          }
-        }));
+            if (n?.to && n.to !== t.owner && liveTeam(dev).includes(n.to)) handOver(chat, t, n.to, `${names[dev.lead]} handed "${t.title}" from ${names[t.owner]} to ${names[n.to]}.`);
+          });
+        }
+        if (!fixSet.length) break;
+        if (round >= dev.rounds) {
+          post(chat, 'dev', dev.rounds ? `Stopped after ${dev.rounds} fix round${dev.rounds > 1 ? 's' : ''}, the most this session allows (Setup → Max rounds).` : 'Fix rounds are off for this session (Setup → Max rounds).', { dev: 'note' });
+          break;
+        }
+        // 6. fix: everyone with something to do, at once
+        const before = await fingerprint(dev);
+        set(chat, { status: 'fixing', waiting: [...new Set(fixSet.map((t) => t.owner))] });
+        await Promise.all(fixSet.map((task) => fixTask(chat, task, test, signal)));
         if (stopped()) return;
-
-        // 5. fix
-        const testsFailed = test && !test.ok;
-        const toFix = dev.tasks.filter((t) => t.verdict === 'changes' || t.status === 'failed' || testsFailed);
-        if (!toFix.length || round >= dev.rounds) break;
-        set(chat, { status: 'fixing', waiting: toFix.map((t) => t.owner) });
-        await Promise.all(toFix.map(async (task) => {
-          setTask(chat, task, { status: 'fixing', fixRounds: (task.fixRounds || 0) + 1 });
-          const extra = [
-            task.verdict === 'changes' ? `Review notes from ${names[task.reviewer]}:\n${String(task.review).slice(0, 4000)}` : '',
-            testsFailed ? `The tests failed (${dev.testCmd}). Output:\n${test.tail.slice(-2500)}\nFix the failures caused by your files; if a failure is in another AI's file, say so with "@Name:".` : '',
-            'This is a fix pass: fix what is asked, keep the rest of your work.',
-          ].filter(Boolean).join('\n\n');
-          try {
-            const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task, extra), { write: true, purpose: 'fix', signal, what: `the fixes for "${task.title}"`,
-              busy: toFix.map((t) => t.owner), onSwap: (sub) => setTask(chat, task, { owner: sub }) });
-            if (stopped()) return;
-            dev.notes.push(...notesFrom(task.owner, reply, names));
-            setTask(chat, task, { status: 'built', summary: reply, verdict: null });
-            post(chat, task.owner, reply, { dev: 'fix', task: task.title });
-          } catch (e) {
-            if (stopped()) return;
-            setTask(chat, task, { status: 'failed', summary: e.message });
-            post(chat, task.owner, e.message, { dev: 'fix', task: task.title, error: true });
-          }
-        }));
-        if (stopped()) return;
+        const after = await fingerprint(dev);
+        if (after === before) {
+          // Nobody changed anything. A task on its first idle retry gets judged by the reviewers next round. Otherwise each
+          // task goes to an AI that has not tried it yet, which works on it right away; with nobody left, the run stops.
+          if (fixSet.some((t) => t.idle === 1)) continue;
+          const moved = fixSet.filter((t) => {
+            const next = liveTeam(dev).find((id) => !(t.tried || []).includes(id));
+            if (!next) return false;
+            handOver(chat, t, next, `${names[t.owner]} made no changes to "${t.title}". ${names[next]} takes it over.`);
+            return true;
+          });
+          if (!moved.length) { post(chat, 'dev', 'The last fix round changed nothing, so the team stopped here.', { dev: 'note' }); break; }
+          set(chat, { waiting: [...new Set(moved.map((t) => t.owner))] });
+          await Promise.all(moved.map((task) => fixTask(chat, task, test, signal)));
+          if (stopped()) return;
+        }
       }
 
-      // 6. hand over to you
+      // 7. hand over to you
+      const { left: leftOut } = await stage(dev);
+      dev.leftOut = leftOut;
       const stat = (await git(dev.worktree, ['diff', '--cached', '--stat', dev.base])).out.trim();
       const open = dev.tasks.filter((t) => t.verdict === 'changes' || t.status === 'failed');
       const unreviewed = dev.tasks.filter((t) => !open.includes(t) && t.verdict !== 'approve'); // invalid, failed or no review
@@ -518,14 +676,16 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
         open.length ? `Done, with open review points on: ${titles(open)}.` : '',
         unreviewed.length ? `No valid approving review for: ${titles(unreviewed)}.` : '',
         allApproved ? 'Done. Every task was approved.' : '',
+        check?.verdict === 'done' ? `${names[dev.lead]} checked the result against the goal: done.` : check?.verdict === 'nudge' ? `${names[dev.lead]}'s last check still asked for changes.` : '',
       ].filter(Boolean);
       const test = dev.lastTest;
       post(chat, 'dev', [
         headline.join('\n'),
         test ? (test.ok ? 'Tests pass.' : 'Tests still fail.') : '',
         stat ? '```\n' + stat.slice(-2500) + '\n```' : '',
+        leftOut.length ? `Left out (not part of any task, never committed): ${leftOut.slice(0, 20).map((f) => '`' + f + '`').join(', ')}${leftOut.length > 20 ? ' …' : ''}` : '',
         'Look at the changes, then **Commit to branch** or **Discard**. Nothing is merged into your checkout.',
-      ].filter(Boolean).join('\n\n'), { dev: 'summary' });
+      ].filter(Boolean).join('\n\n'), { dev: 'summary', rounds: lastRound });
       saveRecord(dev);
       set(chat, { status: 'ready', waiting: [], record: recordFor(dev.builders) });
     } catch (e) {
@@ -544,12 +704,13 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
   function stop(chatId) { for (const pid of procs.get(chatId) || []) kernel.kill(pid, 'stopped'); }
 
   async function diff(dev) {
-    const stat = (await git(dev.worktree, ['add', '-A'])).code ? '' : (await git(dev.worktree, ['diff', '--cached', '--stat', dev.base])).out;
-    return { stat, diff: await diffOf(dev), branch: dev.branch, worktree: dev.worktree };
+    const { left } = await stage(dev);
+    const stat = (await git(dev.worktree, ['diff', '--cached', '--stat', dev.base])).out;
+    return { stat, diff: await diffOf(dev), branch: dev.branch, worktree: dev.worktree, leftOut: left };
   }
 
   async function commit(dev, message) {
-    await git(dev.worktree, ['add', '-A']);
+    await stage(dev); // only the tasks' files; left-out files are never committed
     const staged = await git(dev.worktree, ['diff', '--cached', '--quiet']);
     if (staged.code === 0) throw Object.assign(new Error('There is nothing new to commit.'), { status: 409 });
     const msg = String(message || dev.commitMessage || dev.goal || 'Roundtable dev mode change').trim().slice(0, 2000) +
@@ -571,7 +732,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
   }
 
   async function merge(dev) {
-    const uncommitted = await changedFiles(dev);
+    const { files: uncommitted } = await stage(dev); // left-out files never block a merge: they are not part of it
     if (uncommitted.length) throw Object.assign(new Error('Commit the uncommitted changes on ' + dev.branch + ' first, then merge.'), { status: 409 });
     if (!dev.commits?.length) throw Object.assign(new Error('No committed AI changes on ' + dev.branch + ' to merge yet.'), { status: 409 });
     const targetBranch = (await git(dev.repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim() || 'HEAD';
@@ -616,4 +777,4 @@ function suggestTestCmd(folder) {
   return '';
 }
 
-module.exports = { createDevMode, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };
+module.exports = { createDevMode, MAX_ROUNDS, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };
