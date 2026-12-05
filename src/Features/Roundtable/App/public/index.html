@@ -297,6 +297,9 @@
   .box { background:var(--panel); border:1px solid var(--line2); border-radius:var(--radius); padding:12px 12px 8px 14px; transition:border-color .12s, box-shadow .12s; }
   .box:focus-within { border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-soft); }
   #input { width:100%; border:none; outline:none; background:none; resize:none; max-height:220px; min-height:26px; line-height:1.55; overflow-y:hidden; }
+  .draft-wrap {position:relative} #draftPaint {position:absolute;inset:0;overflow:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word} .draft-wrap #input,#draftPaint {font:inherit;line-height:1.55;padding:2px;margin:0;box-sizing:border-box} .draft-wrap #input {display:block;position:relative;color:transparent;caret-color:var(--text)}
+  @media(forced-colors:active){#draftPaint{display:none}.draft-wrap #input{color:CanvasText}}
+  #voiceChoices,#voiceChoices label {min-width:0;grid-template-columns:minmax(0,1fr);display:grid;gap:4px} #voiceChoices select {width:100%;min-width:0;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:7px}
   #input::placeholder { color:var(--dim); }
   .tools { display:flex; align-items:center; gap:4px; margin-top:6px; flex-wrap:wrap; }
   .chip { background:none; border:1px solid var(--line); border-radius:var(--radius-sm); height:28px; padding:0 10px; font-size:12.5px; color:var(--muted); display:inline-flex; align-items:center; gap:6px; }
@@ -638,7 +641,7 @@
     <div class="box">
       <div id="mentionMenu" role="listbox" aria-label="Participants and actions" hidden></div>
       <div class="atts" id="pending"></div>
-      <textarea id="input" rows="1" aria-autocomplete="list" aria-controls="mentionMenu" aria-label="Message the roundtable" placeholder="Message the roundtable…"></textarea>
+      <div class="draft-wrap"><div id="draftPaint" aria-hidden="true"></div><textarea id="input" rows="1" aria-autocomplete="list" aria-controls="mentionMenu" aria-label="Message the roundtable" placeholder="Message the roundtable…"></textarea></div>
       <div class="tools">
         <input type="file" id="fileIn" multiple hidden>
         <button class="icon-btn" id="attach" title="Attach images or files (or paste / drag and drop)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg></button>
@@ -715,10 +718,12 @@
         <div><b>3 · Review</b>A different AI reviews each part. You commit to a new branch or discard.</div>
       </div>
       <div class="small">They work in a copy of your repository (a git worktree on a new branch), never in your own folder. Nothing is merged or pushed.</div>
+      <label id="devGoalLabel">What should the team build or fix?<textarea id="devGoal" rows="3"></textarea></label>
       <label>Repository folder<div class="ws-row"><input type="text" id="devRepo" placeholder="T:\Code Project\my-app" spellcheck="false"><button type="button" class="btn" id="devRepoBrowse">Choose folder…</button></div></label>
       <label>Test command (optional, runs in the copy)<input type="text" id="devTest" placeholder="npm test" spellcheck="false"></label>
-      <fieldset><legend>AIs on the team</legend><div id="devTeam" style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>
+      <fieldset><legend>Builders</legend><div id="devTeam" style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>
       <div class="grid2">
+        <fieldset id="devReviewGroup"><legend>Additional reviewers (read only)</legend><div id="devReviewers"></div></fieldset>
         <label>Lead (plans the work)<select id="devLead"></select></label>
         <label title="The lead keeps checking and sending work back until it is done, or this many fix rounds">Max fix rounds<select id="devRounds"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option></select></label>
       </div>
@@ -1283,6 +1288,13 @@ async function pollWatched() {
   Object.assign(chat, { running: fresh.running, sideRunning: fresh.sideRunning, reportedAt: fresh.reportedAt, title: fresh.title, dev: fresh.dev });
   if (retitled) $('#title').textContent = (currentProject ? currentProject.name + ' / ' : '') + (chat.title || 'New chat');
   for (const m of added) { chat.messages.push(m); renderMsg(m); }
+  for (const m of fresh.messages.filter(m => m.dev === 'thinking' && known.has(m.id))) {
+    const previous = chat.messages.find(old => old.id === m.id);
+    if (previous.thinking === m.thinking && previous.thinkingTokens === m.thinkingTokens) continue;
+    Object.assign(previous, m);
+    const row = log.querySelector('[data-id="' + CSS.escape(m.id) + '"]');
+    if (row) setThinking(row, row.querySelector('.bubble'), m.thinking, m.thinkingTokens, false);
+  }
   if (chat.dev) renderDevBoard();
   const report = $('#reportBack');
   if (report && wasRunning !== fresh.running) { report.disabled = !!fresh.running; report.textContent = fresh.running ? 'Answering…' : fresh.reportedAt ? 'Report back again' : 'Report back'; }
@@ -1570,10 +1582,14 @@ function openDevStart(existing, prefillRepo = '') {
   $('#devTest').value = keepCommand ? d.testCmd || '' : '';
   $('#devTest').dataset.custom = String(!!keepCommand);
   $('#devTeam').innerHTML = builders.map((p) => `<label class="chk"><input type="checkbox" value="${p.id}" ${team.includes(p.id) ? 'checked' : ''}><span style="color:${p.color}">${escapeHtml(p.name)}</span></label>`).join('');
+  const reviewers = meta.participants.filter(p => ['grok','copilot'].includes(p.id));
+  $('#devReviewGroup').hidden = !reviewers.length;
+  $('#devReviewers').innerHTML = reviewers.map(p => '<label class="chk"><input type="checkbox" value="' + p.id + '" ' + (d.reviewers?.includes(p.id) ? 'checked' : '') + '>' + escapeHtml(p.name) + '</label>').join('');
   $('#devLead').innerHTML = builders.map((p) => `<option value="${p.id}" ${p.id === (d.lead || team[0]) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
   $('#devPick').value = d.pick === 'claim' ? 'claim' : 'lead';
   $('#devRounds').value = String(d.rounds ?? 5);
-  $('#devGo').textContent = existing ? 'Save' : 'Start dev session';
+  $('#devGoalLabel').hidden = !!existing; $('#devGoal').value = '';
+  $('#devGo').textContent = existing ? 'Save settings' : 'Start build';
   $('#devErr').textContent = '';
   showDrawer($('#devStart'));
   if (!existing && repoPath) suggestDevTestCmd(repoPath);
@@ -1777,7 +1793,19 @@ async function send(text, attachments = []) {
   }
 }
 const autoGrow = () => { const i = $('#input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 220) + 'px'; i.style.overflowY = i.scrollHeight > 220 ? 'auto' : 'hidden'; updateSend(); saveDraft(); };
-const updateSend = () => { $('#send').disabled = (!$('#input').value.trim() && !pending.some((f) => f.file)); };
+function paintDraft() {
+  const input = $('#input'), paint = $('#draftPaint');
+  const nodes = input.value.split(/((?<![\w@])@[\w-]+)/g).map(token => {
+    const who = meta?.participants?.find(p => [p.name,p.id].some(name => token.toLowerCase() === '@' + name.toLowerCase()));
+    if (!who) return document.createTextNode(token);
+    const mark = document.createElement('span'); mark.style.color = who.color; mark.textContent = token; return mark;
+  });
+  paint.replaceChildren(...nodes, document.createTextNode('\u200b'));
+  paint.style.width = input.clientWidth + 'px'; paint.scrollTop = input.scrollTop;
+}
+$('#input').onscroll = () => { $('#draftPaint').scrollTop = $('#input').scrollTop; };
+new ResizeObserver(paintDraft).observe($('#input'));
+const updateSend = () => { paintDraft(); $('#send').disabled = (!$('#input').value.trim() && !pending.some((f) => f.file)); };
 
 // ---------- Live debate sessions ----------
 function onSession(ev) {
@@ -2136,7 +2164,7 @@ function renderSettings() {
   }
   $('#seatsSec').style.display = s.mode === 'best' ? 'none' : '';
   $('#modSec').style.display = '';
-  $('#seats').min = 0; $('#seats').max = meta.participants.length; $('#seats').value = s.seats || 0; $('#seatsVal').textContent = Number($('#seats').value) || 'All enabled';
+  $('#seats').min = 1; $('#seats').max = meta.participants.length + 1; $('#seats').value = s.seats || $('#seats').max; $('#seatsVal').textContent = $('#seats').value === $('#seats').max ? 'All enabled' : $('#seats').value;
   const modId = s.moderator?.id || 'auto';
   fillModeratorSelect($('#modId'), modId);
   const autoModerator = modId === 'auto';
@@ -2171,8 +2199,8 @@ function renderSettings() {
       onChange: (value) => patch({ participants: { [p.id]: value } }) });
   }
 }
-$('#seats').oninput = () => ($('#seatsVal').textContent = Number($('#seats').value) || 'All enabled');
-$('#seats').onchange = () => patch({ seats: Number($('#seats').value) });
+$('#seats').oninput = () => ($('#seatsVal').textContent = $('#seats').value === $('#seats').max ? 'All enabled' : $('#seats').value);
+$('#seats').onchange = () => patch({ seats: $('#seats').value === $('#seats').max ? 0 : Number($('#seats').value) });
 $('#fastReplies').onchange = (event) => patch({ fastReplies: event.target.checked });
 $('#autoTopic').onchange = (event) => patch({ autoTopic: event.target.checked });
 let activeDrawer = null, drawerOpener = null;
@@ -2188,6 +2216,7 @@ function showDrawer(drawer) {
 }
 function hideDrawer() {
   if (!activeDrawer) return;
+  if (activeDrawer === $('#appSettings')) clearInterval(healthTimer);
   activeDrawer.classList.remove('open');
   activeDrawer.inert = true;
   activeDrawer = null;
@@ -2217,7 +2246,10 @@ async function renderAppSettings() {
     $('#appAutoSide').checked = app.autoSideChats !== false;
   } catch { $('#appInstrMsg').textContent = 'Settings could not be loaded.'; }
 }
+let healthTimer;
 function showAppPane(name) {
+  clearInterval(healthTimer);
+  if (name === 'signins') { $('#health').click(); healthTimer = setInterval(() => $('#health').click(), 300000); }
   for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.setAttribute('aria-selected', String(tab.dataset.pane === name));
   for (const pane of document.querySelectorAll('#appSettings .app-panes > section')) pane.hidden = pane.dataset.pane !== name;
 }
@@ -2241,7 +2273,7 @@ async function refreshMeta() {
     if (chat) renderHeader();
   } catch { }
 }
-const openAppSettings = (pane = 'you') => { showAppPane(pane); renderAppSettings(); showDrawer($('#appSettings')); if (pane === 'signins') mountToolsPanel(); };
+const openAppSettings = (pane = 'you') => { renderAppSettings(); showDrawer($('#appSettings')); showAppPane(pane); if (pane === 'signins') mountToolsPanel(); };
 $('#openAppSettings').onclick = () => openAppSettings();
 $('#openDev').onclick = () => openDevStart(null);
 let automationsPage = null;
@@ -2299,8 +2331,11 @@ $('#devGo').onclick = async () => {
   await devTestLookup;
   if ($('#devGo').disabled) return;
   const body = { repo: $('#devRepo').value.trim().replace(/^"|"$/g, ''), testCmd: $('#devTest').value.trim(),
+    reviewers: [...$('#devReviewers').querySelectorAll('input:checked')].map(i => i.value),
     builders: [...$('#devTeam').querySelectorAll('input:checked')].map((i) => i.value), lead: $('#devLead').value,
     pick: $('#devPick').value, rounds: Number($('#devRounds').value) };
+  const goal = $('#devGoal').value.trim();
+  if (!devEditing && !goal) { $('#devErr').textContent = 'Describe what the team should build.'; $('#devGoal').focus(); return; }
   if (!body.builders.length) { $('#devErr').textContent = 'Choose at least one AI.'; return; }
   if (!devEditing && !body.repo) { $('#devErr').textContent = 'Paste the folder of a git repository.'; return; }
   $('#devGo').disabled = true; $('#devErr').textContent = devEditing ? '' : 'Making a copy of the repository…';
@@ -2309,7 +2344,7 @@ $('#devGo').onclick = async () => {
     else {
       store.set('devDefaults', { ...body, customTest: $('#devTest').dataset.custom === 'true' });
       const created = await api('/api/dev', { method: 'POST', body: { ...body, projectId: currentProject?.id } });
-      hideDrawer(); await openChat(created.id);
+      hideDrawer(); await openChat(created.id); await devRun(goal);
     }
   } catch (e) { $('#devErr').textContent = e.message; }
   finally { $('#devGo').disabled = false; }

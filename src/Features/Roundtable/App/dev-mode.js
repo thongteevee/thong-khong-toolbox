@@ -187,7 +187,8 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (lines.length) try { fs.appendFileSync(recordFile, lines.join('\n') + '\n'); } catch { }
   }
 
-  async function start({ repo, testCmd = '', builders = [], lead = '', rounds = 5, pick = 'lead' }) {
+  const reviewTeam = ids => ['grok', 'copilot'].filter(id => adapters[id] && Array.isArray(ids) && ids.includes(id));
+  async function start({ reviewers, repo, testCmd = '', builders = [], lead = '', rounds = 5, pick = 'lead' }) {
     const folder = String(repo || '').trim().replace(/^"|"$/g, '');
     if (!folder || !path.isAbsolute(folder) || !fs.existsSync(folder)) throw Object.assign(new Error('Choose a folder that exists on this PC.'), { status: 400 });
     const top = await git(folder, ['rev-parse', '--show-toplevel']);
@@ -205,13 +206,14 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (add.code) throw Object.assign(new Error('Could not create a worktree: ' + add.err.trim().slice(0, 300)), { status: 500 });
     return {
       repo: root, worktree, branch, base: head.out.trim(), testCmd: String(testCmd || '').trim().slice(0, 500),
-      builders: team, lead: team.includes(lead) ? lead : team[0], rounds: Math.max(0, Math.min(MAX_ROUNDS, Math.round(Number(rounds) || 0))),
+      builders: team, reviewers: reviewTeam(reviewers), lead: team.includes(lead) ? lead : team[0], rounds: Math.max(0, Math.min(MAX_ROUNDS, Math.round(Number(rounds) || 0))),
       pick: pick === 'claim' ? 'claim' : 'lead', status: 'idle', tasks: [], notes: [], commits: [], created: Date.now(), record: recordFor(team),
     };
   }
 
   function update(dev, patch = {}) {
     if (typeof patch.testCmd === 'string') dev.testCmd = patch.testCmd.trim().slice(0, 500);
+    if (Array.isArray(patch.reviewers)) dev.reviewers = reviewTeam(patch.reviewers);
     if (Array.isArray(patch.builders)) { const team = patch.builders.filter(canBuild); if (team.length) dev.builders = [...new Set(team)]; }
     if (typeof patch.lead === 'string' && dev.builders.includes(patch.lead)) dev.lead = patch.lead;
     if (!dev.builders.includes(dev.lead)) dev.lead = dev.builders[0];
@@ -224,13 +226,23 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   // ---------- one AI call, as a kernel process with access to the worktree ----------
   function call(chat, id, prompt, { write, purpose, signal }) {
     const settings = chat.settings?.participants?.[id] || {};
+    let progress, lastSaved = 0;
+    const onThinking = ({ text, tokens }) => {
+      if (!text && !tokens) return;
+      if (!progress) progress = post(chat, id, purpose, { dev: 'thinking', thinking: '', thinkingTokens: 0 });
+      if (text) progress.thinking = (progress.thinking + text).slice(-12000);
+      progress.thinkingTokens = Math.max(progress.thinkingTokens, tokens || 0);
+      if (Date.now() - lastSaved >= 1000) { saveChat(chat, false); lastSaved = Date.now(); }
+    };
     const proc = kernel.spawn({ kind: 'dev', priority: PRIORITY.FOREGROUND, chatId: `${chat.id}:${purpose}:${id}:${newId()}`, parentChatId: chat.id, purpose: `${purpose} (${names[id]})`,
-      task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev' }) });
+      task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, onThinking, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev' }) });
     if (!procs.has(chat.id)) procs.set(chat.id, new Set());
     procs.get(chat.id).add(proc.pid);
     const onAbort = () => kernel.kill(proc.pid, 'stopped');
     signal.addEventListener('abort', onAbort, { once: true });
-    return proc.promise.finally(() => { procs.get(chat.id)?.delete(proc.pid); signal.removeEventListener('abort', onAbort); });
+    return proc.promise.finally(() => {
+      if (progress) saveChat(chat, false);
+      procs.get(chat.id)?.delete(proc.pid); signal.removeEventListener('abort', onAbort); });
   }
 
   // Like call(), but an AI that is (or runs) out of its limit hands the work to another builder.
@@ -419,7 +431,8 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     if (task.status === 'failed' || task.status === 'no changes') return;
     const pool = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
     const others = pool.filter((id) => id !== task.owner);
-    const by = others.length ? others : [task.owner];
+    const by = [...others, ...reviewTeam(dev.reviewers).filter(id => !isOut(id))];
+    if (!by.length) by.push(task.owner);
     setTask(chat, task, { reviewer: by[0], reviews: [], status: 'in review' });
     set(chat, { waiting: [...new Set([...dev.waiting, ...by])] });
     const diff = await diffOf(dev, task.files);

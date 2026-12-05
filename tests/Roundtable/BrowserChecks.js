@@ -79,6 +79,8 @@ let server, browser;
     tagged = route.request().postDataJSON().text;
     return route.fulfill({ json: { queued: true } });
   });
+  await page.locator('#input').fill('Ask @GPT and @Gemini');
+  assert.deepEqual(await page.locator('#draftPaint span').allTextContents(), ['@GPT', '@Gemini']);
   await page.locator('#input').fill('Fixture message'); await page.locator('#send').click();
   await page.waitForSelector('body.busy');
   await page.locator('#input').fill('@ge'); await page.locator('#input').press('Tab');
