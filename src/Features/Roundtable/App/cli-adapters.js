@@ -24,8 +24,16 @@ function parseStreamEvent(o, fallbackError = 'CLI error') {
   if (o.type === 'text' && typeof o.data === 'string') return { delta: o.data }; // Grok streaming-json
   if (o.type === 'text' && typeof o.part?.text === 'string') return { delta: o.part.text };
   if (o.type === 'assistant' && Array.isArray(o.message?.content)) {
-    const text = o.message.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('');
-    if (text) return { delta: text };
+    const hasTool = o.message.content.some((c) => c?.type === 'tool_use');
+    const thinking = o.message.content.map((c) => (c?.type === 'thinking' && typeof c?.thinking === 'string' ? c.thinking : '')).join('');
+    // Skip pre-tool commentary in assistant messages with tool_use so review/reply text starts cleanly at the final answer.
+    const text = hasTool ? '' : o.message.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('');
+    if (text || thinking) {
+      return {
+        ...(text ? { delta: text } : {}),
+        ...(thinking ? { thinking: thinking + '\n\n' } : {}),
+      };
+    }
   }
   if (typeof o.delta === 'string') return { delta: o.delta };
   const nestedDelta = o.event?.delta || o.delta;
@@ -147,13 +155,14 @@ const EXTRA_ADAPTERS = {
     supportsSystem: false,
     // Grok's -p takes the prompt as an argument, so the prompt goes in a file instead.
     // Its --sandbox is not enforced on Windows, so tools are limited to reading: no terminal, no writes, no web.
+    // streaming-messages-json separates intermediate pre-tool commentary from the final `result` reply.
     promptFile: true,
     args: ({ model, folder, workdir, promptFile }) => {
       const targetDir = workdir || folder;
       return [
         '--no-auto-update',
         ...(promptFile ? ['--prompt-file', promptFile] : ['-p']),
-        '--output-format', 'streaming-json',
+        '--output-format', 'streaming-messages-json',
         '--permission-mode', 'plan',
         '--tools', 'read_file,list_dir,grep',
         '--disallowed-tools', 'use_tool,search_tool',

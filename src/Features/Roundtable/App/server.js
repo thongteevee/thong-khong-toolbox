@@ -173,9 +173,10 @@ async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, 
             if (claudeLimits) saveClaudeQuota({ ...claudeLimits, checkedAt: Date.now(), status: 'Reported by Claude CLI with its last reply' });
             if (onActivity) {
               const item = event.item?.type || event.event?.content_block?.type;
+              const blocks = event.type === 'assistant' && Array.isArray(event.message?.content) ? event.message.content : null;
               if (event.type === 'turn.started' || event.type === 'session.start') onActivity('Request accepted');
-              if (event.type === 'thought' || item === 'reasoning' || item === 'thinking') onActivity('Reasoning');
-              if (['tool_use', 'command_execution', 'mcp_tool_call', 'web_search'].includes(item)) onActivity('Using a tool');
+              if (event.type === 'thought' || item === 'reasoning' || item === 'thinking' || blocks?.some((c) => c?.type === 'thinking')) onActivity('Reasoning');
+              if (['tool_use', 'command_execution', 'mcp_tool_call', 'web_search'].includes(item) || blocks?.some((c) => c?.type === 'tool_use')) onActivity('Using a tool');
             }
             r = a.parseLine(event);
           } catch { continue; }
