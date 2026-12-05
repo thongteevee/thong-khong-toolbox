@@ -66,16 +66,17 @@ namespace Toolbox.Roundtable
             var heroStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             heroStack.Children.Add(statusTitle);
             heroStack.Children.Add(statusDetail);
-            var actions = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-            for (var i = 0; i < 3; i++)
+            // One grid cell per button, below the status text; narrow pages move buttons to more rows (see SizeChanged).
+            var buttons = new[] { launch, openBrowser, stop, openData };
+            var actions = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+            for (var i = 0; i < buttons.Length; i++)
             {
                 actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                actions.Children.Add(buttons[i]);
+                Grid.SetColumn(buttons[i], i);
             }
             launch.SetResourceReference(StyleProperty, "PrimaryButton");
-            actions.Children.Add(launch); actions.Children.Add(openBrowser); actions.Children.Add(stop); actions.Children.Add(openData);
-            Grid.SetColumn(stop, 1);
-            Grid.SetColumn(openData, 2);
             var toolbar = new Grid();
             toolbar.ColumnDefinitions.Add(new ColumnDefinition());
             var actionColumn = new ColumnDefinition { Width = GridLength.Auto };
@@ -149,14 +150,13 @@ namespace Toolbox.Roundtable
             page.SizeChanged += delegate
             {
                 var wide = page.ActualWidth >= 760;
-                var oneButtonPerRow = page.ActualWidth < 290;
-                var wrapFolder = page.ActualWidth < 480;
-                Grid.SetColumn(stop, oneButtonPerRow ? 0 : 1);
-                Grid.SetRow(stop, oneButtonPerRow ? 1 : 0);
-                Grid.SetColumn(openData, wrapFolder ? 0 : 2);
-                Grid.SetRow(openData, oneButtonPerRow ? 2 : wrapFolder ? 1 : 0);
-                Grid.SetRow(actions, wide ? 0 : 1);
-                Grid.SetColumn(actions, wide ? 1 : 0);
+                // 4 across, 2 per row, or 1 per row
+                var perRow = page.ActualWidth >= 640 ? 4 : page.ActualWidth >= 380 ? 2 : 1;
+                for (var i = 0; i < buttons.Length; i++)
+                {
+                    Grid.SetColumn(buttons[i], i % perRow);
+                    Grid.SetRow(buttons[i], i / perRow);
+                }
                 supportColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
                 Grid.SetRow(support, wide ? 0 : 1);
                 Grid.SetColumn(support, wide ? 1 : 0);

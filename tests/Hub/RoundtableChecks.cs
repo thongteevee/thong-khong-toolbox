@@ -72,11 +72,34 @@ namespace Toolbox.Tests
                 hub.Measure(new Size(width, 800));
                 hub.Arrange(new Rect(0, 0, width, 800));
                 hub.UpdateLayout();
+                var shots = Environment.GetEnvironmentVariable("TOOLBOX_LAYOUT_SHOTS"); // optional: save a PNG per width
+                if (!string.IsNullOrEmpty(shots))
+                {
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, 800, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    bitmap.Render(hub);
+                    var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using (var file = System.IO.File.Create(System.IO.Path.Combine(shots, "roundtable-launcher-" + width + ".png"))) png.Save(file);
+                }
                 Require(Math.Abs(hero.ActualWidth - scroll.ViewportWidth) <= 1 && hero.ActualWidth > host.ActualWidth - 32,
                     "Launch card did not fill the visible page at width " + width);
                 var end = folder.TranslatePoint(new Point(folder.ActualWidth, folder.ActualHeight), hero);
                 Require(end.X <= hero.ActualWidth - hero.Padding.Right + 1 && end.Y <= hero.ActualHeight - hero.Padding.Bottom + 1,
                     "Open chats folder overflowed the launch card at width " + width);
+                var names = new[] { "launch", "openBrowser", "stop", "openData" };
+                var boxes = new Rect[names.Length];
+                for (var i = 0; i < names.Length; i++)
+                {
+                    var b = (Button)typeof(RoundtableView).GetField(names[i], flags).GetValue(view);
+                    boxes[i] = new Rect(b.TranslatePoint(new Point(), hero), new Size(b.ActualWidth, b.ActualHeight));
+                }
+                for (var i = 0; i < boxes.Length; i++)
+                    for (var j = i + 1; j < boxes.Length; j++)
+                    {
+                        var overlap = Rect.Intersect(boxes[i], boxes[j]);
+                        Require(overlap.IsEmpty || overlap.Width < 1 || overlap.Height < 1,
+                            "Launcher buttons " + names[i] + " and " + names[j] + " overlap at width " + width);
+                    }
                 var toolsStart = tools.TranslatePoint(new Point(), prefs);
                 if (width == 425)
                     Require(toolsStart.Y >= prefs.ActualHeight && folder.TranslatePoint(new Point(), launch).Y >= launch.ActualHeight, "Narrow launcher did not stack its cards and actions.");
