@@ -26,10 +26,11 @@ function git(cwd, args, { timeout = 120000 } = {}) {
   });
 }
 
-// Paths an AI may claim: relative, inside the repo, forward slashes.
+// Paths an AI may claim: relative, inside the repo, forward slashes. Any colon is rejected
+// (no drive letters like C:/x, no Windows alternate data streams like a.txt:hidden).
 function cleanPath(p) {
   const s = String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
-  if (!s || s.includes('\0') || /^[a-z]:/i.test(s) || s.split('/').some((part) => part === '..')) return null;
+  if (!s || s.includes('\0') || s.includes(':') || s.split('/').some((part) => part === '..')) return null;
   return s.slice(0, 300);
 }
 

@@ -208,7 +208,7 @@ let server;
   assert(idle.dev.tasks.every((t) => t.verdict !== 'approve'));
 
   // 7) Unit: claim assignment and tie-breaks.
-  const { assignClaims, parseClaims, summarizeRecord, parseVerdict } = require(path.join(fixture, 'dev-mode.js'));
+  const { assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath } = require(path.join(fixture, 'dev-mode.js'));
   // Strict verdicts: only an explicit first nonempty line counts.
   for (const [raw, want] of [
     ['VERDICT: APPROVE\nLooks right.', 'approve'], ['VERDICT: CHANGES\n1. fix', 'changes'], ['﻿\r\n  \r\nverdict:approve', 'approve'],
@@ -218,6 +218,13 @@ let server;
     ['Looks good.\nVERDICT: APPROVE', 'invalid'], ['Notes first\nVERDICT: CHANGES', 'invalid'], ['VERDICT: MAYBE', 'invalid'],
     ['VERDICT: APPROVE but fix X', 'invalid'], ['VERDICT: APPROVED', 'invalid'], ['I APPROVE', 'invalid'], ['VERDICT:', 'invalid'],
   ]) assert.equal(parseVerdict(raw), want, 'parseVerdict(' + JSON.stringify(raw) + ')');
+  // cleanPath: no colons (drive letters, alternate data streams).
+  for (const p of ['a.txt:hidden', 'dir/a.txt:hidden:$DATA', 'a.txt::$DATA', 'C:/Windows/x', 'c:x', 'sub\\b.txt:s', ':x']) {
+    assert.equal(cleanPath(p), null, 'cleanPath rejects ' + JSON.stringify(p));
+  }
+  assert.equal(cleanPath('src/a.js'), 'src/a.js');
+  assert.equal(cleanPath('./b.txt'), 'b.txt');
+  assert.equal(cleanPath('dir\\c.txt'), 'dir/c.txt');
   const tasks = [{ title: 'UI', kind: 'ui', files: [] }, { title: 'API', kind: 'server', files: [] }, { title: 'Docs', kind: 'docs', files: [] }];
   const rows = summarizeRecord([{ ai: 'gpt', kind: 'ui', firstPass: true }, { ai: 'gpt', kind: 'ui', firstPass: true }, { ai: 'claude', kind: 'ui', firstPass: false }]);
   const tie = assignClaims(tasks, { claude: [{ task: 0, confidence: 0.8 }], gpt: [{ task: 0, confidence: 0.8 }] }, ['claude', 'gpt'], rows);
