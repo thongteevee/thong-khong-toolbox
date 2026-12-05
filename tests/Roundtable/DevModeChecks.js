@@ -112,9 +112,12 @@ let server;
 
   // 3) A run: plan, build in parallel, test, review, one fix round, review again, summary.
   assert.equal((await call('/api/chats/' + chat.id + '/dev/run', 'POST', { text: 'Add the two files' })).status, 202);
-  assert.equal((await call('/api/chats/' + chat.id + '/dev/run', 'POST', { text: 'again' })).status, 409, 'one run at a time');
+  // One run at a time: a second message waits in the queue (QueueChecks.js covers it). Cancel it so this run is unchanged.
+  const again = await call('/api/chats/' + chat.id + '/dev/run', 'POST', { text: 'again' });
+  assert.equal(again.status, 202); assert.equal(again.body.queued, true, 'one run at a time: the message is queued');
+  assert.equal((await call('/api/chats/' + chat.id + '/dev/unqueue', 'POST', { id: again.body.message.id })).status, 200);
   const done = await settle(chat.id);
-  const stages = done.messages.map((m) => (m.dev ? m.who + ':' + m.dev : m.who));
+  const stages = done.messages.filter((m) => m.dev !== 'queued').map((m) => (m.dev ? m.who + ':' + m.dev : m.who));
   assert.deepEqual(stages.slice(0, 2), ['user', 'claude:plan']);
   for (const want of ['claude:build', 'gpt:build', 'dev:test', 'gpt:review', 'claude:review', 'gpt:fix', 'dev:summary']) assert(stages.includes(want), 'missing ' + want + ' in ' + stages);
   assert.equal(done.dev.status, 'ready');
@@ -231,7 +234,8 @@ let server;
   }
   assert(junk.messages.some((m) => m.dev === 'check' && m.verdict === 'done'), 'the lead checked the result');
   const leftMsg = junk.messages.find((m) => m.dev === 'left');
-  assert(leftMsg && leftMsg.text.includes('junk/out-claude.log'), 'left-out files are named');
+  assert(leftMsg && leftMsg.files.includes('junk/out-claude.log'), 'left-out files are listed (behind Show files)');
+  assert(!leftMsg.text.includes('junk/') && /no task owns/.test(leftMsg.text), 'the note itself stays short');
   const junkDiff = await api('/api/chats/' + junkChat.id + '/dev/diff');
   assert(!junkDiff.diff.includes('junk/') && !junkDiff.stat.includes('junk/'), 'junk is not in the diff');
   assert(junkDiff.leftOut.includes('junk/out-gpt.log'));

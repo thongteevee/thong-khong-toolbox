@@ -1206,6 +1206,20 @@ async function runJob(job, { signal, late }) {
 }
 // Dev mode: AIs plan, build in parallel, test and review each other's work in a git worktree (dev-mode.js).
 const devMode = createDevMode({ dataRoot: DATA_ROOT, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText });
+// One dev run. When it ends (not stopped), queued messages no AI read start the next run, like a message sent after it.
+function startDevRun(chat, goal) {
+  const ac = new AbortController();
+  running.set(chat.id, { abort: () => { ac.abort(); devMode.stop(chat.id); } });
+  devMode.run(chat, goal, USER_NAME, ac.signal).catch(() => {}).finally(() => {
+    running.delete(chat.id);
+    if (ac.signal.aborted) return; // stopped: the queue waits for the next run you start
+    const left = devMode.takeLeftover(chat);
+    if (!left.length) return;
+    chat.messages.push({ id: newId(), who: 'dev', dev: 'note', text: 'Starting the next run with your queued message' + (left.length > 1 ? 's.' : '.'), t: Date.now() });
+    saveChat(chat);
+    startDevRun(chat, left.join('\n\n'));
+  });
+}
 const automations = createAutomations({
   file: path.join(DATA_ROOT, 'jobs.json'), runsFile: path.join(DATA_ROOT, 'job-runs.jsonl'), runJob,
   canRun: () => {
@@ -1571,7 +1585,7 @@ const server = http.createServer(async (req, res) => {
       saveChat(chat);
       return json(res, chat);
     }
-    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard|steer))?$/i);
+    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard|steer|unqueue))?$/i);
     if (dm) {
       const chat = loadChat(dm[1]);
       if (!chat?.dev) return json(res, { error: 'not a dev session' }, 404);
@@ -1584,6 +1598,18 @@ const server = http.createServer(async (req, res) => {
         try { return json(res, devMode.steer(chat, String(b.to || ''), String(b.text || '')), 201); }
         catch (e) { return json(res, { error: e.message }, e.status || 500); }
       }
+      // A message sent while a run works waits in a queue: each AI reads it at its next step, and if none did by the end,
+      // it starts the next run.
+      if (dm[2] === 'run' && req.method === 'POST' && busy && devMode.isRunning(chat.id)) {
+        const b = await readBody(req);
+        try { return json(res, { queued: true, ...devMode.queue(chat, String(b.text || '')) }, 202); }
+        catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      }
+      if (dm[2] === 'unqueue' && req.method === 'POST') {
+        const b = await readBody(req);
+        try { return json(res, devMode.unqueue(chat, String(b.id || ''))); }
+        catch (e) { return json(res, { error: e.message }, e.status || 500); }
+      }
       if (busy && req.method !== 'GET') return json(res, { error: 'The AIs are still working. Stop them first.' }, 409);
       if (!dm[2] && req.method === 'PATCH') {
         const b = await readBody(req);
@@ -1593,11 +1619,10 @@ const server = http.createServer(async (req, res) => {
       if (dm[2] === 'run' && req.method === 'POST') {
         const goal = String((await readBody(req)).text || '').trim().slice(0, 8000);
         if (!goal) return json(res, { error: 'Write what the team should do.' }, 400);
+        const left = devMode.takeLeftover(chat); // queued during a stopped run: they go with this one
         chat.messages.push({ id: newId(), who: 'user', text: goal, t: Date.now() });
         saveChat(chat);
-        const ac = new AbortController();
-        running.set(chat.id, { abort: () => { ac.abort(); devMode.stop(chat.id); } });
-        devMode.run(chat, goal, USER_NAME, ac.signal).catch(() => {}).finally(() => running.delete(chat.id));
+        startDevRun(chat, [...left, goal].join('\n\n'));
         return json(res, { ok: true, running: true }, 202);
       }
       if (dm[2] === 'commit' && req.method === 'POST') {

@@ -167,7 +167,7 @@ function notesFrom(who, text, names) {
 // hand-overs that involve it, and what the user wrote to it. Thinking progress is shown live but kept out of memory.
 function subChatFor(messages, id) {
   return (messages || []).filter((m) => m && m.dev && (
-    (m.dev === 'steer' ? m.to === id : m.who === id) ||
+    (m.dev === 'steer' ? m.to === id : m.dev === 'queued' ? (m.takenBy || []).includes(id) : m.who === id) ||
     (m.dev === 'review' && m.owner === id && m.who !== id) ||
     ((m.dev === 'handover' || m.dev === 'failover') && (m.from === id || m.to === id))));
 }
@@ -194,6 +194,7 @@ function subChatMemory(messages, id, names, { budget = SUB_CHAT_BUDGET, skip = [
     const text = String(m.text || '').replace(/\s+\n/g, '\n').trim().slice(0, 1500);
     const task = m.task ? ` "${m.task}"` : '';
     if (m.dev === 'steer') return `The user to you: ${text}`;
+    if (m.dev === 'queued') return `The user to the team: ${text}`;
     if (m.dev === 'review' && m.who !== id) return `${name(m.who)} reviewed your work${task}: ${text}`;
     if (m.dev === 'review') return `You reviewed ${name(m.owner)}'s work${task}: ${text}`;
     if (m.dev === 'handover' || m.dev === 'failover') return `Note: ${text}`;
@@ -287,8 +288,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
       if (taken.length) chat.dev.answering = { ...(chat.dev.answering || {}), [id]: taken.map((m) => m.id) };
       return reply;
     }, (e) => {
-      for (const m of taken) m.delivered = 0; // not seen after all: it goes with the next step
-      if (taken.length) saveChat(chat, false);
+      giveBack(chat, id, taken); // not seen after all: it goes with the next step
       throw e;
     }).finally(() => {
       if (progress) saveChat(chat, false);
@@ -316,11 +316,22 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   // Steering: the user writes to one AI. The note waits in its sub-chat and goes into that AI's next prompt.
   const ANSWER_KINDS = ['plan', 'build', 'fix', 'review', 'check'];
   const pendingSteer = (chat, id) => chat.messages.filter((m) => m.dev === 'steer' && m.to === id && !m.delivered);
+  // Queue: what the user sends to the whole team while a run works. Each AI reads it at its own next step.
+  const waitingQueued = (chat) => chat.messages.filter((m) => m.dev === 'queued' && !m.cancelled && !m.started);
   function takeSteer(chat, id) {
     const list = pendingSteer(chat, id);
     for (const m of list) m.delivered = Date.now();
-    if (list.length) saveChat(chat, false);
-    return list;
+    const team = waitingQueued(chat).filter((m) => !(m.takenBy || []).includes(id));
+    for (const m of team) m.takenBy = [...(m.takenBy || []), id];
+    if (list.length || team.length) saveChat(chat, false);
+    return [...list, ...team];
+  }
+  function giveBack(chat, id, taken) { // the step failed: the AI never saw these notes, so they go with its next step
+    for (const m of taken) {
+      if (m.dev === 'steer') m.delivered = 0;
+      else m.takenBy = (m.takenBy || []).filter((x) => x !== id);
+    }
+    if (taken.length) saveChat(chat, false);
   }
   // The AI's thread goes first, as context (it may quote earlier steps); the current step and its reply format come after
   // it, and the user's new notes last, so the step's own instructions stay the ones to follow.
@@ -328,9 +339,11 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   function withSubChat(chat, id, basePrompt, taken, purpose) {
     const memory = subChatMemory(chat.messages, id, names, { skip: taken.map((m) => m.id) });
     const verdictFirst = purpose === 'review' || purpose === 'check';
+    const direct = taken.filter((m) => m.dev === 'steer'), team = taken.filter((m) => m.dev === 'queued');
     return (memory.length ? `Your own thread on this dev session so far (oldest first, trimmed):\n${memory.join('\n')}\n${THREAD_END}\n\n` : '') + basePrompt +
-      (taken.length ? `\n\nThe user wrote to you directly:\n${taken.map((m) => '- ' + m.text).join('\n')}\n` +
-        `Take this into account in this step, and answer it in your reply${verdictFirst ? ' after the VERDICT line' : ', first'}.` : '');
+      (direct.length ? `\n\nThe user wrote to you directly:\n${direct.map((m) => '- ' + m.text).join('\n')}\n` : '') +
+      (team.length ? `\n\nThe user wrote to the whole team while you were working:\n${team.map((m) => '- ' + m.text).join('\n')}\n` : '') +
+      (taken.length ? `Take this into account in this step, and answer it in your reply${verdictFirst ? ' after the VERDICT line' : ', first'}.` : '');
   }
   const live = new Map(); // chatId -> the chat object a run is working on, so steering reaches it
   function steer(chat, to, text) {
@@ -341,6 +354,30 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (!body) throw Object.assign(new Error('Write a message first.'), { status: 400 });
     const msg = post(target, 'user', body, { dev: 'steer', to, delivered: 0 });
     return { message: msg, running: live.has(chat.id) };
+  }
+  const isRunning = (chatId) => live.has(chatId);
+  function queue(chat, text) {
+    const target = live.get(chat.id) || chat;
+    const body = String(text || '').trim().slice(0, 8000);
+    if (!body) throw Object.assign(new Error('Write what the team should do.'), { status: 400 });
+    return { message: post(target, 'user', body, { dev: 'queued', takenBy: [] }), running: live.has(chat.id) };
+  }
+  // Take a queued message back, only while no AI has read it.
+  function unqueue(chat, id) {
+    const target = live.get(chat.id) || chat;
+    const m = target.messages.find((x) => x.id === id && x.dev === 'queued');
+    if (!m) throw Object.assign(new Error('That message is not in the queue.'), { status: 404 });
+    if (m.cancelled) return { message: m };
+    if (m.started || (m.takenBy || []).length) throw Object.assign(new Error('An AI already read it.'), { status: 409 });
+    m.cancelled = Date.now(); saveChat(target, false);
+    return { message: m };
+  }
+  // Queued messages no AI read during the run: they become the goal of the next run.
+  function takeLeftover(chat) {
+    const left = waitingQueued(chat).filter((m) => !(m.takenBy || []).length);
+    for (const m of left) m.started = Date.now();
+    if (left.length) saveChat(chat, false);
+    return left.map((m) => m.text);
   }
 
   function post(chat, who, text, extra = {}) {
@@ -681,8 +718,9 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
         const newLeft = left.filter((f) => !leftSeen.has(f));
         newLeft.forEach((f) => leftSeen.add(f));
         dev.leftOut = left;
-        if (newLeft.length) post(chat, 'dev', `Left out: ${newLeft.slice(0, 30).map((f) => '`' + f + '`').join(', ')}${newLeft.length > 30 ? ` and ${newLeft.length - 30} more` : ''}. ` +
-          'No task owns these files, so they are not reviewed, committed or merged. They stay in the copy until you discard it.', { dev: 'left' });
+        // Short: the count and what it means. The file list sits behind "Show files" in the chat.
+        if (newLeft.length) post(chat, 'dev', `${newLeft.length} changed file${newLeft.length > 1 ? 's' : ''} no task owns. Not reviewed or committed.`,
+          { dev: 'left', files: newLeft.slice(0, 500) });
         // A task whose files are still the same as the start did nothing, whatever its reply says. The first time it goes
         // straight back to its owner, unreviewed. After that the reviewers judge it (its files may already be right).
         for (const t of dev.tasks) {
@@ -780,7 +818,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
         headline.join('\n'),
         test ? (test.ok ? 'Tests pass.' : 'Tests still fail.') : '',
         stat ? '```\n' + stat.slice(-2500) + '\n```' : '',
-        leftOut.length ? `Left out (not part of any task, never committed): ${leftOut.slice(0, 20).map((f) => '`' + f + '`').join(', ')}${leftOut.length > 20 ? ' …' : ''}` : '',
+        leftOut.length ? `${leftOut.length} other changed file${leftOut.length > 1 ? 's are' : ' is'} left out (not part of any task, never committed).` : '',
         'Look at the changes, then **Commit to branch** or **Discard**. Nothing is merged into your checkout.',
       ].filter(Boolean).join('\n\n'), { dev: 'summary', rounds: lastRound });
       saveRecord(dev);
@@ -789,12 +827,15 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
       if (!stopped()) { post(chat, 'dev', 'Dev run failed: ' + e.message, { dev: 'note', error: true }); set(chat, { status: 'failed', error: e.message, waiting: [] }); }
     } finally {
       if (stopped()) { set(chat, { status: 'stopped', waiting: [] }); post(chat, 'dev', 'Stopped. Changes so far stay in the worktree.', { dev: 'note' }); }
-      live.delete(chat.id);
       // Canary: the AIs work in the worktree only. If your checkout changed during the run, say so.
-      const after = await git(dev.repo, ['status', '--porcelain']);
-      if (!before.code && !after.code && before.out !== after.out) {
-        const was = new Set(before.out.split(/\r?\n/)), now = after.out.split(/\r?\n/).filter((l) => l && !was.has(l));
-        if (now.length) post(chat, 'dev', `Heads up: files in your own checkout (${dev.repo}) changed during this run. If you didn't change them, check them:\n\`\`\`\n${now.slice(0, 20).join('\n')}\n\`\`\``, { dev: 'note', error: true });
+      try {
+        const after = await git(dev.repo, ['status', '--porcelain']);
+        if (!before.code && !after.code && before.out !== after.out) {
+          const was = new Set(before.out.split(/\r?\n/)), now = after.out.split(/\r?\n/).filter((l) => l && !was.has(l));
+          if (now.length) post(chat, 'dev', `Heads up: files in your own checkout (${dev.repo}) changed during this run. If you didn't change them, check them:\n\`\`\`\n${now.slice(0, 20).join('\n')}\n\`\`\``, { dev: 'note', error: true });
+        }
+      } finally {
+        live.delete(chat.id); // last: until here, queued messages land in this chat object and are saved with it
       }
     }
   }
@@ -857,7 +898,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     return result;
   }
 
-  return { start, update, run, stop, steer, diff, commit, merge, test, discard };
+  return { start, update, run, stop, steer, queue, unqueue, takeLeftover, isRunning, diff, commit, merge, test, discard };
 }
 
 function suggestTestCmd(folder) {

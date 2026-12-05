@@ -265,6 +265,14 @@
   .att .x { position:absolute; top:-7px; right:-7px; width:18px; height:18px; border-radius:50%; border:none; background:var(--text); color:var(--bg); font-size:10px; line-height:18px; padding:0; }
   .att.up { opacity:.5; }
   .row.user .bubble .atts { justify-content:flex-end; }
+  .row.user.queued .bubble { border-style:dashed; }
+  .row.user.cancelled .bubble > div:first-child { opacity:.5; text-decoration:line-through; }
+  .left-files { margin-top:6px; font-size:12.5px; color:var(--muted); }
+  .left-files summary { cursor:pointer; width:max-content; }
+  .left-files .list { margin-top:6px; max-height:220px; overflow:auto; white-space:pre; font-family:var(--mono, ui-monospace, monospace); font-size:12px; }
+  .q-meta { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:6px; font-size:11.5px; color:var(--muted); white-space:normal; }
+  .q-meta .q-cancel { background:none; border:1px solid var(--line); color:var(--muted); border-radius:999px; padding:2px 10px; font:inherit; cursor:pointer; }
+  .q-meta .q-cancel:hover { color:var(--text); }
   .row.user .att img { width:160px; height:auto; max-height:200px; margin:0; }
   .row.user .att, .row.ai .att { padding:4px; }
   .row.ai .atts { margin-top:8px; } .row.ai .att img { width:220px; height:auto; max-height:260px; margin:0; }
@@ -1342,6 +1350,9 @@ async function pollWatched() {
   for (const m of added) { chat.messages.push(m); renderMsg(m); }
   // A note to an AI changes once that AI's next step picks it up.
   for (const m of fresh.messages.filter((x) => x.dev === 'steer' && known.has(x.id))) Object.assign(chat.messages.find((old) => old.id === m.id), m);
+  // Queued messages change as the AIs read them; the line under each says where it is.
+  for (const m of fresh.messages.filter((x) => x.dev === 'queued' && known.has(x.id))) Object.assign(chat.messages.find((old) => old.id === m.id), m);
+  refreshQueued();
   for (const m of fresh.messages.filter(m => m.dev === 'thinking' && known.has(m.id))) {
     const previous = chat.messages.find(old => old.id === m.id);
     if (previous.thinking === m.thinking && previous.thinkingTokens === m.thinkingTokens) continue;
@@ -1517,6 +1528,12 @@ function renderDevNote(m) {
   b.innerHTML = '<div class="meta"><span class="n"></span></div><div class="md"></div>';
   b.querySelector('.n').textContent = { test: 'Tests', summary: 'Dev desk · your turn', claims: 'File claims', claim: 'Task claims', failover: 'Failover', left: 'Left out', handover: 'Handover' }[m.dev] || 'Dev desk';
   row.append(b); setBody(row, m.text, false); row._text = m.text;
+  if (m.dev === 'left' && m.files?.length) { // the list only on request
+    const more = document.createElement('details'); more.className = 'left-files';
+    more.innerHTML = '<summary>Show files</summary><div class="list"></div>';
+    more.querySelector('.list').textContent = m.files.join(String.fromCharCode(10));
+    b.append(more);
+  }
   log.append(row); scrollDown(false);
   return row;
 }
@@ -1598,7 +1615,7 @@ const devTeamIds = (d) => [...new Set([...(d.builders || []), ...(d.reviewers ||
 const devRole = (d, id) => d.lead === id ? 'lead' : (d.builders || []).includes(id) ? 'builder' : 'reviewer';
 // Same routing as subChatFor() in dev-mode.js.
 const subChatOf = (messages, id) => (messages || []).filter((m) => m && m.dev && (
-  (m.dev === 'steer' ? m.to === id : m.who === id) ||
+  (m.dev === 'steer' ? m.to === id : m.dev === 'queued' ? (m.takenBy || []).includes(id) : m.who === id) ||
   (m.dev === 'review' && m.owner === id && m.who !== id) ||
   ((m.dev === 'handover' || m.dev === 'failover') && (m.from === id || m.to === id))));
 // AI steps the main chat shows as one line; the plan stays whole there, next to the lead's summary.
@@ -1629,12 +1646,12 @@ function openSubChat(id) {
 function subChatItem(m, id, liveThinking) {
   const it = document.createElement('div'); it.dataset.id = m.id;
   if (m.dev === 'handover' || m.dev === 'failover') { it.className = 'sub-note'; it.textContent = m.text; return it; }
-  const mine = m.dev === 'steer', theirs = !mine && m.who !== id;
+  const mine = m.dev === 'steer' || m.dev === 'queued', theirs = !mine && m.who !== id;
   it.className = 'sub-msg ' + (mine ? 'me' : theirs ? 'other' : 'ai') + (m.error ? ' err' : '');
   const b = document.createElement('div'); b.className = 'bubble';
   if (mine) {
     const t = document.createElement('div'); t.textContent = m.text;
-    const meta = document.createElement('div'); meta.className = 'sub-meta'; meta.textContent = m.delivered ? 'Sent with its next step' : 'Waits for its next step';
+    const meta = document.createElement('div'); meta.className = 'sub-meta'; meta.textContent = m.dev === 'queued' ? 'To the whole team' : m.delivered ? 'Sent with its next step' : 'Waits for its next step';
     b.append(t, meta); it.append(b); return it;
   }
   const meta = document.createElement('div'); meta.className = 'sub-meta';
@@ -1775,9 +1792,34 @@ function openDevStart(existing, prefillRepo = '') {
 async function devRun(text) {
   if (!text.trim()) return;
   try {
-    await api('/api/chats/' + chat.id + '/dev/run', { method: 'POST', body: { text } });
+    const r = await api('/api/chats/' + chat.id + '/dev/run', { method: 'POST', body: { text } });
+    // The AIs are working: the message waits in the queue, and each reads it at its next step.
+    if (r.queued) { chat.messages.push(r.message); renderMsg(r.message); scrollDown(); return; }
     chat.running = true; renderDevBoard(); watchChat(chat.id); pollWatched();
   } catch (e) { note('⚠️ ' + e.message); $('#input').value = text; autoGrow(); }
+}
+// Where a queued message is: waiting, read by some AIs, started the next run, or cancelled.
+function queuedMeta(row, m) {
+  const read = (m.takenBy || []).map(devWho);
+  row.classList.toggle('cancelled', !!m.cancelled);
+  row.querySelector('.q-text').innerHTML = m.cancelled ? 'Cancelled'
+    : m.started ? 'Started the next run'
+    : read.length ? 'Read by ' + read.join(', ')
+    : chat?.running ? 'Queued · each AI reads it at its next step' : 'Queued · goes with your next run';
+  row.querySelector('.q-cancel').hidden = !!(m.cancelled || m.started || read.length);
+}
+function refreshQueued() {
+  for (const m of chat?.messages || []) {
+    if (m.dev !== 'queued') continue;
+    const row = log.querySelector('[data-id="' + CSS.escape(m.id) + '"]');
+    if (row) queuedMeta(row, m);
+  }
+}
+async function unqueue(id) {
+  try {
+    const r = await api('/api/chats/' + chat.id + '/dev/unqueue', { method: 'POST', body: { id } });
+    Object.assign(chat.messages.find((m) => m.id === id) || {}, r.message); refreshQueued();
+  } catch (e) { note('⚠️ ' + e.message); }
 }
 function renderReport(m) {
   const row = document.createElement('div'); row.dataset.id = m.id; row.className = 'row ai report';
@@ -1813,6 +1855,13 @@ function renderMsg(m) {
     const b = document.createElement('div'); b.className = 'bubble';
     if (m.attachments?.length) { const a = document.createElement('div'); a.className = 'atts'; m.attachments.forEach((f) => a.append(attEl(f))); b.append(a); }
     const t = document.createElement('div'); t.textContent = m.text; b.append(t); row.append(acts, b);
+    if (m.dev === 'queued') {
+      row.classList.add('queued'); acts.remove();
+      const q = document.createElement('div'); q.className = 'q-meta';
+      q.innerHTML = '<span class="q-text"></span><button type="button" class="q-cancel">Cancel</button>';
+      q.querySelector('.q-cancel').onclick = () => unqueue(m.id);
+      b.append(q); queuedMeta(row, m);
+    }
   } else {
     const p = P(m.who);
     row.className = 'row ai' + (m.error ? ' err' : '');
