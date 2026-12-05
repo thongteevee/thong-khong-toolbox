@@ -21,6 +21,7 @@ namespace Toolbox.Roundtable
         private readonly Button launch = new Button { Content = "▶  Start", MinHeight = 44, MinWidth = 140, Margin = new Thickness(0, 0, 8, 6), FontSize = 15 };
         private readonly Button stop = new Button { Content = "Stop", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
         private readonly Button openData = new Button { Content = "Open chats folder", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
+        private readonly Button openBrowser = new Button { Content = "Open in browser", MinHeight = 44, Margin = new Thickness(0, 0, 8, 6) };
         private readonly StackPanel requirements = new StackPanel();
         private readonly TextBlock versionText = new TextBlock();
         private readonly Expander diagnostics = new Expander { Header = "Installation details" };
@@ -72,7 +73,7 @@ namespace Toolbox.Roundtable
                 actions.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             }
             launch.SetResourceReference(StyleProperty, "PrimaryButton");
-            actions.Children.Add(launch); actions.Children.Add(stop); actions.Children.Add(openData);
+            actions.Children.Add(launch); actions.Children.Add(openBrowser); actions.Children.Add(stop); actions.Children.Add(openData);
             Grid.SetColumn(stop, 1);
             Grid.SetColumn(openData, 2);
             var toolbar = new Grid();
@@ -168,6 +169,7 @@ namespace Toolbox.Roundtable
             launch.Click += async delegate { await Launch(); };
             stop.Click += async delegate { await Run("Stopping…", () => this.stopServer()); };
             openData.Click += delegate { Guard(RoundtableLauncher.OpenDataFolder); };
+            openBrowser.Click += delegate { Guard(RoundtableLauncher.OpenInBrowser); };
             poll.Tick += async delegate { if (!busy && IsVisible) await RefreshState(); };
             IsVisibleChanged += async delegate { if (IsVisible) { poll.Start(); await RefreshState(); } else poll.Stop(); };
             tools.IsExpanded = RenderRequirements();
@@ -236,6 +238,7 @@ namespace Toolbox.Roundtable
             launch.Content = up ? "▶  Launch" : "▶  Start";
             launch.IsEnabled = !busy && (up || bundled != null || installed != null);
             stop.IsEnabled = !busy && up;
+            openBrowser.IsEnabled = !busy && up;
             versionText.Text = "Bundled with this Toolbox: " + (bundled ?? "none") + "   ·   Installed: " + (installed ?? "not yet") +
                 "\nApp files: " + RoundtableLauncher.Root + "\nChats and memory (kept across updates): " + RoundtableLauncher.DataFolder;
         }

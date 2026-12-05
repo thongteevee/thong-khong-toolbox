@@ -14,6 +14,8 @@
     <ApplicationIcon>..\..\assets\toolbox.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
+    <!-- Run on .NET 8 or any newer desktop runtime the PC has. -->
+    <RollForward>Major</RollForward>
     <StartupObject>Roundtable.Desktop.Program</StartupObject>
     <Version>1.0.0</Version>
   </PropertyGroup>

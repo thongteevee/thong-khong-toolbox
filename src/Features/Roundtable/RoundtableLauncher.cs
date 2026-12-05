@@ -454,6 +454,13 @@ namespace Toolbox.Roundtable
         // Opens Roundtable as its own app window (Edge app mode, separate profile), like a game launched from Steam.
         internal static void OpenWindow()
         {
+            // The native desktop app (Roundtable.exe, .NET 8 + WebView2) when it's installed and can run here.
+            var desktop = DesktopAppPath();
+            if (desktop != null)
+            {
+                Process.Start(new ProcessStartInfo(desktop, "--url " + Url) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(desktop) });
+                return;
+            }
             var edge = FindEdge();
             var profile = Path.Combine(Root, "window-profile");
             if (edge != null)
@@ -463,6 +470,47 @@ namespace Toolbox.Roundtable
                 Process.Start(new ProcessStartInfo(edge, arguments) { UseShellExecute = false });
             }
             else Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+        }
+
+        // The browser version: same server and chats, in the user's default browser.
+        internal static void OpenInBrowser()
+        {
+            Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+        }
+
+        // <installed app>\desktop\Roundtable.exe, or null if it's missing or the .NET 8 Desktop Runtime isn't installed
+        // (then the Edge app window is used instead).
+        internal static string DesktopAppPath()
+        {
+            var folder = InstalledFolder();
+            if (folder == null) return null;
+            var exe = Path.Combine(folder, "desktop", "Roundtable.exe");
+            return File.Exists(exe) && DesktopRuntimeInstalled() ? exe : null;
+        }
+
+        internal static bool DesktopRuntimeInstalled()
+        {
+            foreach (var root in new[] { Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet") })
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                var shared = Path.Combine(root, "shared", "Microsoft.WindowsDesktop.App");
+                try
+                {
+                    if (!Directory.Exists(shared)) continue;
+                    // Roundtable.exe targets .NET 8 and rolls forward to newer major versions.
+                    foreach (var version in Directory.GetDirectories(shared))
+                    {
+                        var name = Path.GetFileName(version);
+                        var dot = name.IndexOf('.');
+                        int major;
+                        if (dot > 0 && int.TryParse(name.Substring(0, dot), out major) && major >= 8) return true;
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return false;
         }
 
         // The app window has no address bar, so a microphone "Block" saved by Edge can't be undone from the window.

@@ -5,6 +5,13 @@ Goal: move Roundtable, one safe step at a time, from "Node server + Edge window"
 ## Decisions (from the user, 2026-12-05)
 
 - **Roundtable becomes its own app** with its own window and taskbar icon, like Claude desktop. The Toolbox installs, updates and launches it, the way Steam launches a game, but has little or no control over it once it's running. The Toolbox launcher page shrinks to Install / Update / Launch and a status line.
+- **Two versions stay, like ChatGPT and Claude:**
+  - The **desktop app** is Roundtable.exe.
+  - The **browser version** is any browser on this PC or the phone, at the same address.
+  - Both use the same server and the same chats, so a chat started in one shows up in the other.
+  - The web UI stays the single UI. Desktop-only features (tray, close behavior, native dialogs) appear only when `window.chrome.webview` exists. Everything else works the same in both.
+  - The Toolbox Launch button opens the desktop app, and "Open in browser" stays available.
+  - Every backend move in Phase 3 keeps serving the browser version.
 - **What closing the window does is a Roundtable setting:** hide to tray and keep running, or quit.
 - **WebView2 is approved.** Use Microsoft's WebView2 package from nuget.org.
 - **Plan on .NET 8.** The new Roundtable app is a new project, so it can start on .NET 8 right away without touching the Toolbox. The Toolbox moves to .NET 8 later, in its own release.

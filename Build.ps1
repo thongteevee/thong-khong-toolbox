@@ -61,6 +61,20 @@ if ($RoundtableDirectory) {
         $source = Join-Path $roundtable $item
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $roundtableStage -Recurse }
     }
+    # The native desktop window (Roundtable.exe, .NET 8 + WebView2) goes in desktop\. Without the .NET SDK the
+    # bundle has no desktop app and the Toolbox opens the Edge app window instead.
+    $desktopProject = Join-Path $project 'apps\Roundtable.Desktop\Roundtable.Desktop.csproj'
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+    if (-not $dotnet -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'))) { $dotnet = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe' }
+    $hasSdk = $dotnet -and ((& $dotnet --list-sdks 2>$null) -match '^(8|9|1\d)\.')
+    if ((Test-Path -LiteralPath $desktopProject) -and $hasSdk) {
+        $desktopOut = Join-Path $roundtableStage 'desktop'
+        & $dotnet publish $desktopProject -c Release -o $desktopOut --nologo -v q -p:DebugType=none "-p:Version=$Version" | Out-Host
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $desktopOut 'Roundtable.exe'))) { throw 'Building the Roundtable desktop app failed.' }
+        Write-Host 'Bundled the Roundtable desktop app'
+    } else {
+        Write-Warning 'Roundtable desktop app not bundled (install the .NET 8 SDK). The Toolbox will open Roundtable in an Edge app window.'
+    }
     $roundtableBundle = Join-Path $metadata 'Roundtable.App.zip'
     [System.IO.Compression.ZipFile]::CreateFromDirectory($roundtableStage, $roundtableBundle, [System.IO.Compression.CompressionLevel]::Optimal, $false)
     $resources += "/resource:$roundtableBundle,Roundtable.App.zip"
