@@ -130,7 +130,10 @@
       if (!document.querySelector('#chatList input')) refreshTopics().catch(() => {});
     }, 5000);
     const quotaTimer = setInterval(() => { if (document.visibilityState === 'visible') refreshLimits(); }, 60000);
-    root.addEventListener('pagehide', () => { clearInterval(timer); clearInterval(quotaTimer); });
+    // polls skip hidden tabs, so catch up as soon as the tab is shown again
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    root.addEventListener('pagehide', () => { clearInterval(timer); clearInterval(quotaTimer); document.removeEventListener('visibilitychange', onVisible); });
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = { formatQuota, resetText };
   else root.RoundtableUsage = { mount };

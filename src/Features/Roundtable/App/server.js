@@ -1365,6 +1365,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/usage/refresh' && req.method === 'POST') {
       if (Date.now() - quotaCheckedAt > 30000) refreshQuotas().catch(() => {});
+      // wait briefly so the page's next read already has the limits (readers time out at 10s; the Claude probe can take longer)
+      if (quotaRefresh) await Promise.race([quotaRefresh.catch(() => {}), new Promise((r) => setTimeout(r, 12000))]);
       return json(res, { queued: !!quotaRefresh });
     }
     if (p === '/api/meta' && req.method === 'GET') {
