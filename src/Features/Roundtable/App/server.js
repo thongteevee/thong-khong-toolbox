@@ -84,7 +84,19 @@ const winArg = (a) => `"${String(a).replace(/[\r\n]+/g, ' ').replace(/["%^&|<>]/
 
 // ---------- Run one CLI call. Streams deltas via onDelta, resolves with final text ----------
 // workdir + write: dev mode runs the AI inside a git worktree, with file-edit tools when write is true.
-async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onActivity, files = [], onImages, folder, workdir, write = false, timeoutMs, purpose = 'reply' } = {}) {
+// An AI whose CLI blocked a tool it tried (Gemini's terminal) and then gave no answer is asked once more, told not to use it.
+const BLOCKED_RETRY = 'Your last try used a tool that is blocked here (a terminal command), so it ended with no answer. ' +
+  'Do not run any commands, scripts or code this time. Work it out yourself and write your answer.';
+async function runCLI(id, prompt, opts = {}) {
+  try { return await runCLIOnce(id, prompt, opts); }
+  catch (e) {
+    if (!e.blockedEmpty || opts.signal?.aborted) throw e;
+    opts.onActivity?.('Retrying without the terminal');
+    try { return await runCLIOnce(id, BLOCKED_RETRY + '\n\n' + prompt, opts); }
+    catch (again) { throw again.blockedEmpty ? new Error(again.message + ' It was asked again and still gave no answer.') : again; }
+  }
+}
+async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, onThinking, onActivity, files = [], onImages, folder, workdir, write = false, timeoutMs, purpose = 'reply' } = {}) {
   const startedAt = Date.now();
   let reportedUsage = null, firstTokenMs = null, completed = false;
   const a = ADAPTERS[id];
@@ -131,7 +143,7 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onAc
     fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow } }));
   }
   const args = a.args({ usageFile, model, effort, system: a.supportsSystem ? system : undefined, outFile, files: local, folder, workdir, write, promptFile, settingsFile, tempDir: dir });
-  let streamed = '', final, lineErr;
+  let streamed = '', final, lineErr, denied;
   try {
     const stdout = await new Promise((resolve, reject) => {
       const child = spawn(a.cmd, IS_WIN ? args.map(winArg) : args, {
@@ -169,7 +181,9 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onAc
           } catch { continue; }
           if (!r) continue;
           if (r.delta) { if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt; streamed += r.delta; onDelta?.(r.delta); }
+          if (r.thinking || r.thinkingTokens) onThinking?.({ text: r.thinking || '', tokens: r.thinkingTokens || 0 });
           if (r.final !== undefined) final = r.final;
+          if (r.denied) denied = r.denied;
           if (r.error) lineErr = r.error;
         }
       });
@@ -177,7 +191,7 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onAc
       child.on('error', (e) => { clearTimeout(timer); reject(new Error(`Can't start "${a.cmd}". Is it installed and on PATH? (${e.code || e.message})`)); });
       child.on('close', (code) => {
         if (buf.trim().startsWith('{')) {
-          try { const event = JSON.parse(buf.trim()); reportedUsage = usageFromEvent(id, event) || reportedUsage; const parsed = a.parseLine?.(event); if (parsed?.final !== undefined) final = parsed.final; if (parsed?.error) lineErr = parsed.error; } catch { }
+          try { const event = JSON.parse(buf.trim()); reportedUsage = usageFromEvent(id, event) || reportedUsage; const parsed = a.parseLine?.(event); if (parsed?.final !== undefined) final = parsed.final; if (parsed?.denied) denied = parsed.denied; if (parsed?.error) lineErr = parsed.error; } catch { }
         }
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
@@ -190,6 +204,9 @@ async function runCLI(id, prompt, { model, effort, system, signal, onDelta, onAc
     });
     let text = a.usesOutFile && fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8')
       : final !== undefined ? final : a.parseLine ? streamed : stdout;
+    if (!String(text || '').trim() && !streamed.trim() && denied?.length) {
+      throw Object.assign(new Error(`${a.name} tried to use ${denied.join(', ')}, which Roundtable blocks, and gave no answer.`), { blockedEmpty: true });
+    }
     if (onImages) { // files the AI created in its folder (e.g. Gemini's image tool) come back as attachments
       const inputs = new Set(local.map((f) => f.name));
       const made = [];
@@ -765,6 +782,13 @@ function makeSpeaker(chat, send, signal) {
           }
         },
         onActivity: activity,
+        // What the AI shares of its reasoning: summary text (GPT) or a token count (Claude, Gemini).
+        onThinking: ({ text, tokens }) => {
+          activity('Reasoning');
+          if (text && (msg.thinking || '').length < 20000) msg.thinking = ((msg.thinking || '') + text).slice(0, 20000);
+          if (tokens) msg.thinkingTokens = Math.max(msg.thinkingTokens || 0, tokens);
+          send({ type: 'thinking', id: msg.id, text: text || '', tokens: msg.thinkingTokens || 0 });
+        },
         onDelta: (d) => { activity('Writing reply'); send({ type: 'delta', id: msg.id, text: d }); },
       });
       const side = extractSideRequest(cleanReply(id, raw));

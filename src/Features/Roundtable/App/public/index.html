@@ -334,6 +334,17 @@
   .btn.primary:hover:not(:disabled) { filter:brightness(1.08); background:var(--accent); }
   .btn.primary:disabled { opacity:.45; cursor:default; }
   .activity-log { margin-top:4px; font-size:12px; }
+  .think-box { margin:2px 0 8px; font-size:12.5px; color:var(--muted); }
+  .think-box > summary { cursor:pointer; list-style:none; display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 8px; border:1px solid var(--line); border-radius:999px; max-width:100%; }
+  .think-box > summary::-webkit-details-marker { display:none; }
+  .think-box > summary::before { content:''; width:5px; height:5px; border-right:1.5px solid var(--dim); border-bottom:1.5px solid var(--dim); transform:rotate(-45deg); transition:transform .15s; flex-shrink:0; }
+  .think-box[open] > summary::before { transform:rotate(45deg); }
+  .think-box > summary .lbl { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .think-box.live > summary .lbl { background:linear-gradient(90deg, var(--muted) 30%, var(--text) 50%, var(--muted) 70%); background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:shimmer 1.8s linear infinite; }
+  @keyframes shimmer { from { background-position:100% 0; } to { background-position:-100% 0; } }
+  .think-box .tk { color:var(--dim); font:11px var(--mono); }
+  .think-box .body { margin:8px 0 0 4px; padding-left:12px; border-left:2px solid var(--line); white-space:pre-wrap; max-height:320px; overflow-y:auto; }
+  .think-box .body:empty::before { content:'This AI does not share its reasoning text, only how much it thought.'; color:var(--dim); font-style:italic; }
   .activity-log summary { cursor:pointer; }
   .activity-log ol { padding-inline-start:20px; }
   #send, #stop { width:34px; height:34px; border-radius:var(--radius-sm); border:none; display:grid; place-items:center; transition:filter .12s, opacity .12s; }
@@ -491,31 +502,41 @@
   #devDiffBody .add { color:var(--good); } #devDiffBody .del { color:var(--err); } #devDiffBody .hunk { color:var(--accent); }
 
   /* ---------- Dev mode board ---------- */
-  .dev-board { position:sticky; top:0; z-index:3; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); margin:0 0 6px; font-size:13px; box-shadow:0 10px 24px -18px rgba(0,0,0,.6); }
-  .dev-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 12px 8px; }
+  #devPanel { display:none; width:340px; flex-shrink:0; background:var(--side); border-left:1px solid var(--line); flex-direction:column; min-height:0; }
+  body.dev #devPanel { display:flex; }
+  body.dev.dev-closed #devPanel { display:none; }
+  #devPanel > header { display:flex; align-items:center; gap:8px; height:52px; padding:0 8px 0 16px; border-bottom:1px solid var(--line); font-weight:650; font-size:13.5px; flex-shrink:0; }
+  #devPanel > .panel-body { flex:1; min-height:0; overflow-y:auto; }
+  #toggleDevPanel { display:none; } body.dev #toggleDevPanel { display:inline-flex; }
+  body.dev:not(.dev-closed) #toggleDevPanel { color:var(--accent); }
+  .dev-board { font-size:13px; }
+  .dev-head { display:flex; align-items:center; gap:8px 10px; flex-wrap:wrap; padding:14px 16px 10px; }
   .dev-head .status { font-weight:650; }
   .dev-head .waiting { color:var(--muted); font-size:12.5px; }
-  .dev-head .acts { display:flex; gap:6px; margin-left:auto; flex-wrap:wrap; }
+  .dev-head .acts { display:flex; gap:6px; flex-wrap:wrap; width:100%; }
+  .dev-head .waiting { width:100%; }
   .dev-head button, .dev-line button { background:none; border:1px solid var(--line2); color:var(--text); border-radius:var(--radius-sm); height:28px; padding:0 10px; cursor:pointer; font-size:12px; font-weight:550; }
   .dev-head button:hover:not(:disabled) { border-color:var(--accent-line); background:var(--panel2); }
   .dev-head button:disabled { opacity:.4; cursor:default; }
   .dev-head button.stop { color:var(--err); border-color:color-mix(in srgb, var(--err) 45%, var(--line2)); }
   .dev-head button.go { background:var(--accent); color:var(--accent-ink); border-color:transparent; }
-  .stages { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:3px; padding:0 12px 10px; }
-  .stage { display:flex; flex-direction:column; gap:5px; min-width:0; }
-  .stage i { height:3px; border-radius:999px; background:var(--line); }
+  .stages { display:flex; flex-direction:column; gap:0; padding:4px 16px 14px; }
+  .stage { display:flex; align-items:center; gap:10px; min-width:0; position:relative; height:24px; }
+  .stage i { width:9px; height:9px; border-radius:999px; background:var(--line); flex-shrink:0; position:relative; z-index:1; }
+  .stage:not(:last-child)::after { content:''; position:absolute; left:4px; top:17px; width:1px; height:14px; background:var(--line); }
   .stage span { font:600 10px/1 var(--mono); text-transform:uppercase; letter-spacing:.08em; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .stage.done i { background:var(--accent-line); } .stage.done span { color:var(--muted); }
   .stage.now i { background:var(--accent); animation:pulse 1.6s ease-in-out infinite; } .stage.now span { color:var(--accent); }
   .stage.halt i { background:var(--err); } .stage.halt span { color:var(--err); }
   .stage.skip { opacity:.35; }
   .dev-board > details { border-top:1px solid var(--line); }
-  .dev-board > details > summary { list-style:none; cursor:pointer; padding:8px 12px; color:var(--muted); font-size:12px; }
+  .dev-board > details > summary { list-style:none; cursor:pointer; padding:10px 16px; color:var(--muted); font-size:12px; }
   .dev-board > details > summary::-webkit-details-marker { display:none; }
   .dev-board > details > summary::before { content:''; width:5px; height:5px; border-right:1.5px solid var(--dim); border-bottom:1.5px solid var(--dim); transform:rotate(-45deg); margin:0 8px 2px 2px; display:inline-block; vertical-align:middle; transition:transform .15s; }
   .dev-board > details[open] > summary::before { transform:rotate(45deg); }
   .dev-board code { font-size:11.5px; }
-  .dev-body { padding:0 12px 12px; display:flex; flex-direction:column; gap:10px; max-height:min(46vh, 520px); overflow-y:auto; }
+  .dev-body { padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; }
+  .dev-facts { flex-direction:column; }
   .dev-tasks { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:var(--radius-sm); overflow:hidden; }
   .dev-task { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:8px 10px; border-top:1px solid var(--line); }
   .dev-task:first-child { border-top:0; }
@@ -546,7 +567,11 @@
   body.dev #seatsBar, body.dev .modeWrap, body.dev #keepTalking, body.dev #quickConversation, body.dev .chip:has(#podcastHost), body.dev #mic { display:none !important; }
   /* ---------- Small screens ---------- */
   @media (max-width:900px) { .seat span:not(.until) { display:none; } .seat { padding:0 5px; } }
+  @media (max-width:1100px) {
+    #devPanel { position:fixed; right:0; top:0; height:100%; z-index:14; box-shadow:-16px 0 48px rgba(0,0,0,.45); }
+  }
   @media (max-width:800px) {
+    #devPanel { width:min(340px, 92vw); }
     #side { position:fixed; height:100%; z-index:15; box-shadow:16px 0 48px rgba(0,0,0,.45); }
     #side.hidden { margin-left:-280px; box-shadow:none; }
     #top { padding:0 8px; gap:4px; }
@@ -596,6 +621,7 @@
       <button id="modeBtn"><span id="modeLabel"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg></button>
       <div id="modeMenu"></div>
     </div>
+    <button class="icon-btn" id="toggleDevPanel" title="Show or hide the dev run panel" aria-label="Dev run panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
     <button class="icon-btn" id="exportChat" title="Export chat as Markdown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
     <button class="icon-btn" id="openSettings" title="Chat settings (this chat only)" aria-label="Chat settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
@@ -632,6 +658,7 @@
     <div id="podcastFloor"></div>
   </div>
 </main>
+<aside id="devPanel" aria-label="Dev run"><header>Dev run<div class="spacer"></div><button class="icon-btn" id="closeDevPanel" title="Hide the dev panel" aria-label="Hide the dev panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div class="panel-body" id="devPanelBody"></div></aside>
 
 <div id="scrim"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="Chat settings" inert>
@@ -1389,6 +1416,22 @@ function renderSideBanner() {
   }
   log.append(bar);
 }
+// ---------- Thinking: what an AI shares of its reasoning, folded above its reply ----------
+function setThinking(row, bubble, text, tokens, live) {
+  if (!bubble) return;
+  let box = bubble.querySelector('.think-box');
+  if (!box) {
+    box = document.createElement('details'); box.className = 'think-box';
+    box.innerHTML = '<summary><span class="lbl"></span><span class="tk"></span></summary><div class="body"></div>';
+    (bubble.querySelector('.md') || bubble.firstChild)?.before(box);
+  }
+  box.classList.toggle('live', !!live);
+  // The newest summary heading (GPT writes **Short title** lines) names what it is thinking about right now.
+  const heads = [...String(text).matchAll(/\*\*(.+?)\*\*/g)].map((x) => x[1]);
+  box.querySelector('.lbl').textContent = live ? (heads.at(-1) ? heads.at(-1) + '…' : 'Thinking…') : 'Thought';
+  box.querySelector('.tk').textContent = tokens ? '~' + (tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'k' : tokens) + ' tokens' : '';
+  box.querySelector('.body').textContent = String(text).replace(/\*\*(.+?)\*\*/g, '$1').trim();
+}
 // ---------- Dev mode: the AIs build in a git worktree ----------
 const devStatusText = { idle: 'Ready for a goal', planning: 'Planning', claiming: 'AIs are claiming tasks', building: 'Building', testing: 'Running tests', reviewing: 'Everyone is reviewing',
   checking: 'Lead is checking the work', fixing: 'Fixing', ready: 'Your turn: commit or discard', committed: 'Committed', merged: 'Merged into your branch', stopped: 'Stopped', failed: 'Failed' };
@@ -1418,6 +1461,7 @@ function renderDevBoard() {
   if (!chat?.dev) return;
   log.querySelector('.empty')?.remove();
   const d = chat.dev, busy = !!chat.running;
+  const keep = $('#devPanelBody').scrollTop;
   const el = document.createElement('div'); el.id = 'devBoard'; el.className = 'dev-board';
   // Stage track: where the run is now. Claims only appear when the AIs pick their own tasks.
   const order = ['planning', ...(d.pick === 'claim' ? ['claiming'] : []), 'building', 'testing', 'reviewing', 'checking', 'fixing', 'ready'];
@@ -1448,7 +1492,7 @@ function renderDevBoard() {
     `branch <code>${escapeHtml(d.branch)}</code>`, d.testCmd ? `tests <code>${escapeHtml(d.testCmd)}</code>` : 'no test command',
     d.lastTest ? `last test <b class="${d.lastTest.ok ? 'ok' : 'bad'}">${d.lastTest.ok ? 'passed' : 'failed'}</b>` : '',
   ].filter(Boolean).map((f) => `<span>${f}</span>`).join('');
-  const open = busy || d.status === 'ready' || !d.tasks?.length;
+  const open = true; // the side panel has room: tasks stay visible
   el.innerHTML = `<div class="dev-head"><span class="led ${busy ? 'live' : halted ? '' : 'on'}"></span><span class="status">${escapeHtml(devStatusText[d.status] || d.status)}</span><span class="waiting">${waiting}</span>` +
     `<div class="acts"><button type="button" class="stop" data-act="stop" ${busy ? '' : 'hidden'}>Stop</button><button type="button" data-act="diff">View changes</button>` +
     `<button type="button" data-act="test" ${busy || !d.testCmd ? 'hidden' : ''}>Run tests</button>` +
@@ -1463,7 +1507,7 @@ function renderDevBoard() {
     (last ? `<div class="small">Last commit <code>${last.sha.slice(0, 8)}</code> on <code>${escapeHtml(d.branch)}</code>${d.mergedSha ? ` · merged into <code>${escapeHtml(d.mergedBranch || 'main')}</code> (<code>${d.mergedSha.slice(0, 8)}</code>)` : ''}. <button type="button" class="linkish" data-act="copymerge">Copy git merge</button></div>` : '') +
     (record ? `<details><summary class="small">Track record: what each AI does best</summary>${record}</details>` : '') + '</div></details>';
   el.onclick = (e) => { const act = e.target.closest('[data-act]')?.dataset.act; if (act) devAction(act); };
-  log.prepend(el);
+  $('#devPanelBody').append(el); $('#devPanelBody').scrollTop = keep;
 }
 async function devAction(act) {
   const base = '/api/chats/' + chat.id + '/dev';
@@ -1592,6 +1636,7 @@ function renderMsg(m) {
       const t = await rtDialog.prompt({ title: 'Save to shared memory', label: 'Edit it shorter if you like', value: (row._text || m.text).slice(0, 300), confirmText: 'Save', multiline: true });
       if (t?.trim()) { await api('/api/memory/append', { method: 'POST', body: { text: t } }); note('🧠 Saved to shared memory'); }
     };
+    if (m.thinking || m.thinkingTokens) setThinking(row, b, m.thinking || '', m.thinkingTokens || 0, false);
     if (m.activity?.length) {
       const details = document.createElement('details'); details.className = 'activity-log';
       const summary = document.createElement('summary'); summary.textContent = 'Activity';
@@ -1702,7 +1747,8 @@ async function send(text, attachments = []) {
           row._started = Date.now(); row._phase = 'Waiting for reply'; updateClocks();
         }
         else if (ev.type === 'activity' && rows[ev.id]) { rows[ev.id]._phase = ev.step.phase; updateClocks(); }
-        else if (ev.type === 'delta') { const r = rows[ev.id]; if (r) { setBody(r, (r._text || '') + ev.text, false, true); scrollDown(); } }
+        else if (ev.type === 'thinking' && rows[ev.id]) { const r = rows[ev.id]; r._thinking = (r._thinking || '') + ev.text; setThinking(r, r.querySelector('.bubble'), r._thinking, ev.tokens, true); }
+        else if (ev.type === 'delta') { const r = rows[ev.id]; if (r) { r.querySelector('.think-box.live')?.classList.remove('live'); setBody(r, (r._text || '') + ev.text, false, true); scrollDown(); } }
         else if (ev.type === 'end') {
           chat.messages.splice(ev.index ?? chat.messages.length, 0, ev.message);
           const old = rows[ev.message.id]; delete rows[ev.message.id]; const fresh = renderMsg(ev.message); old?.replaceWith(fresh); scrollDown();
@@ -2047,6 +2093,15 @@ $('#autoSpeak').onchange = (e) => { store.set('autoSpeak', e.target.checked); if
 $('#newChat').onclick = () => openChat(null);
 $('#main').addEventListener('click', (e) => { if (isMobile() && !e.target.closest('#toggleSide')) $('#side').classList.add('hidden'); });
 $('#toggleSide').onclick = () => $('#side').classList.toggle('hidden');
+// Dev run panel on the right. Remembered when wide; on narrow windows it slides over the chat and starts closed.
+const narrowDev = () => matchMedia('(max-width:1100px)').matches;
+const setDevPanel = (open, remember = true) => {
+  document.body.classList.toggle('dev-closed', !open);
+  if (remember && !narrowDev()) try { localStorage.setItem('rt.devPanel', open ? 'open' : 'closed'); } catch { }
+};
+setDevPanel(!narrowDev() && (() => { try { return localStorage.getItem('rt.devPanel') !== 'closed'; } catch { return true; } })(), false);
+$('#toggleDevPanel').onclick = () => setDevPanel(document.body.classList.contains('dev-closed'));
+$('#closeDevPanel').onclick = () => setDevPanel(false);
 
 // ---------- Settings ----------
 async function patch(p) {
