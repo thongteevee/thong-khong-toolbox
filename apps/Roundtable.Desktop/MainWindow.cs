@@ -12,8 +12,10 @@ namespace Roundtable.Desktop
     // The app window: one WebView2 showing the local Roundtable page.
     public sealed class MainWindow : Window
     {
-        internal static readonly string Root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ThongKhongToolbox", "Roundtable");
+        // Settings, WebView profile and chats (the data folder). ROUNDTABLE_DESKTOP_ROOT points it elsewhere for tests and screenshots.
+        internal static readonly string Root = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ROUNDTABLE_DESKTOP_ROOT"))
+            ? Path.GetFullPath(Environment.GetEnvironmentVariable("ROUNDTABLE_DESKTOP_ROOT")!)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ThongKhongToolbox", "Roundtable");
 
         private readonly Uri home;
         private readonly DesktopSettings settings;
@@ -22,6 +24,14 @@ namespace Roundtable.Desktop
 
         // Set by Program when really quitting or when Windows is ending the session.
         public bool AllowClose { get; set; }
+
+        // Completes when the Roundtable server answers; until then the window shows a starting page.
+        public System.Threading.Tasks.Task Ready { get; set; } = System.Threading.Tasks.Task.CompletedTask;
+
+        private const string StartingPage = "<!doctype html><html><head><meta charset='utf-8'><style>html,body{height:100%;margin:0;background:#0d1117;color:#c9d1d9;" +
+            "font:15px 'Segoe UI',system-ui,sans-serif;display:grid;place-items:center}.b{display:flex;flex-direction:column;align-items:center;gap:14px}" +
+            ".s{width:28px;height:28px;border-radius:50%;border:3px solid #30363d;border-top-color:#58a6ff;animation:r .9s linear infinite}" +
+            "@keyframes r{to{transform:rotate(360deg)}}</style></head><body><div class='b'><div class='s'></div><div>Starting Roundtable…</div></div></body></html>";
 
         public MainWindow(Uri home, DesktopSettings settings)
         {
@@ -54,6 +64,9 @@ namespace Roundtable.Desktop
                 await web.EnsureCoreWebView2Async(env);
                 web.CoreWebView2.PermissionRequested += OnPermissionRequested;
                 web.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+                if (!Ready.IsCompleted) web.CoreWebView2.NavigateToString(StartingPage);
+                try { await Ready; }
+                catch (Exception) { return; } // Program shows what went wrong and quits
                 web.CoreWebView2.Navigate(home.ToString());
             };
         }
@@ -90,18 +103,37 @@ namespace Roundtable.Desktop
             Left = left; Top = top; Width = width; Height = height;
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct NativePoint { public int X, Y; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(NativePoint pt, uint flags);
+        [System.Runtime.InteropServices.DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+
+        // A monitor's own scale (the app is per-monitor DPI aware, so monitors can differ). Falls back to the system DPI.
+        private static double MonitorScale(System.Windows.Forms.Screen screen)
+        {
+            try
+            {
+                var b = screen.Bounds;
+                var monitor = MonitorFromPoint(new NativePoint { X = b.Left + b.Width / 2, Y = b.Top + b.Height / 2 }, 2);
+                if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out var dpiX, out _) == 0 && dpiX > 0) return dpiX / 96.0;
+            }
+            catch (Exception error) when (error is DllNotFoundException || error is EntryPointNotFoundException) { }
+            using var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero);
+            return g.DpiX > 0 ? g.DpiX / 96.0 : 1;
+        }
+
         // True when a usable part of the title bar lies inside some monitor's work area.
-        // Screen reports pixels; WPF uses DIPs. The app is system-DPI aware, so one scale fits all.
+        // Screen reports pixels; WPF uses DIPs. Each monitor is converted with its own DPI, so saved bounds on a
+        // monitor scaled differently from the main one are judged on that monitor.
         private static bool TitleBarReachable(Rect window)
         {
-            double scale;
-            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
-            if (scale <= 0) scale = 1;
-
             var titleBar = new Rect(window.Left, window.Top, window.Width, 32);
             foreach (var screen in System.Windows.Forms.Screen.AllScreens)
             {
                 var a = screen.WorkingArea;
+                var scale = MonitorScale(screen);
                 var work = new Rect(a.Left / scale, a.Top / scale, a.Width / scale, a.Height / scale);
                 var visible = Rect.Intersect(titleBar, work);
                 if (!visible.IsEmpty && visible.Width >= 120 && visible.Height >= 16) return true;

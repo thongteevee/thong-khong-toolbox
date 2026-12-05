@@ -31,6 +31,7 @@ namespace Toolbox.Tests
                 CheckRequirementsAndScripts();
                 CheckHostBridgeApi();
                 CheckMicrophoneUnblock();
+                CheckSharedServer();
                 var marker = Path.Combine(RoundtableLauncher.DataFolder, "preserve-fixture.txt");
                 File.WriteAllText(marker, "Created by this test run; preserve across install and launch.");
                 var timer = Stopwatch.StartNew();
@@ -56,6 +57,98 @@ namespace Toolbox.Tests
                 if (launcher != null && launcher.OwnsServer) launcher.StopAsync().GetAwaiter().GetResult();
             }
         }
+        // RoundtableServer, shared by the launcher and Roundtable.exe: start when none answers, reuse a running one
+        // (never a second process), stop only its own, and clear errors. Uses a small fake server.js in a fixture folder.
+        private static void CheckSharedServer()
+        {
+            var node = RoundtableServer.FindNode();
+            Require(node != null, "Node.js is needed for the shared server checks.");
+            var fixture = Directory.CreateDirectory(Path.Combine(RoundtableLauncher.DataFolder, "server-" + Guid.NewGuid().ToString("N"))).FullName;
+            var starts = Path.Combine(fixture, "starts.log");
+            File.WriteAllText(Path.Combine(fixture, "server.js"),
+                "const http = require('http'), fs = require('fs');\n" +
+                "fs.appendFileSync(" + JsString(starts) + ", process.pid + ' ' + process.env.DATA_DIR + '\\n');\n" +
+                "const server = http.createServer((req, res) => {\n" +
+                "  if (req.url === '/api/meta') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{}'); }\n" +
+                "  if (req.url === '/api/shutdown' && req.method === 'POST') { res.end('{}'); return setTimeout(() => process.exit(0), 50); }\n" +
+                "  res.writeHead(404); res.end();\n" +
+                "});\n" +
+                "server.listen(Number(process.env.PORT), process.env.HOST);\n");
+            var port = FreePort();
+            Func<int> startCount = () => File.Exists(starts) ? File.ReadAllLines(starts).Length : 0;
+            RoundtableServer first = null, second = null;
+            try
+            {
+                // Start: nothing answers, so it starts the server, hidden, and waits until it is healthy.
+                first = new RoundtableServer(fixture, port, null);
+                first.Environment["DATA_DIR"] = Path.Combine(fixture, "data");
+                Require(first.EnsureRunningAsync(TimeSpan.FromSeconds(15), CancellationToken.None).GetAwaiter().GetResult(), "First start should start a server.");
+                Require(first.Owned && !first.Reused && RoundtableServer.IsServerUp(first.BaseUrl), "Started server is healthy and owned.");
+                Require(startCount() == 1 && File.ReadAllText(starts).Contains(Path.Combine(fixture, "data")), "Server started once, with the extra environment.");
+                Require(first.EnsureRunningAsync(TimeSpan.FromSeconds(15), CancellationToken.None).GetAwaiter().GetResult() && startCount() == 1,
+                    "Asking the owner again does not start another server.");
+
+                // Reuse: a second launcher (Roundtable.exe next to the Toolbox) finds it running and starts nothing.
+                second = new RoundtableServer(fixture, port, null);
+                Require(!second.EnsureRunningAsync(TimeSpan.FromSeconds(15), CancellationToken.None).GetAwaiter().GetResult(), "Second start should reuse.");
+                Require(second.Reused && !second.Owned && startCount() == 1, "Never a second server on the same port.");
+
+                // Stop only its own: the reuser's stop leaves the server running; the owner's stop ends it.
+                second.StopAsync().GetAwaiter().GetResult();
+                Require(RoundtableServer.IsServerUp(first.BaseUrl), "Stopping a reused server must not stop it.");
+                var pid = first.ProcessId;
+                first.StopAsync().GetAwaiter().GetResult();
+                Require(!RoundtableServer.IsServerUp(first.BaseUrl) && !first.Owned, "The owner's stop ends its server.");
+                Require(!ProcessRunning(pid), "The owner's server process has exited.");
+            }
+            finally
+            {
+                if (first != null && first.Owned) first.StopAsync().GetAwaiter().GetResult();
+            }
+
+            // Clear errors, each with a fix, and no process left behind.
+            Func<RoundtableServer, string> failure = s =>
+            {
+                try { s.EnsureRunningAsync(TimeSpan.FromSeconds(10), CancellationToken.None).GetAwaiter().GetResult(); return null; }
+                catch (RoundtableServer.StartException error) { Require(!string.IsNullOrEmpty(error.Fix) && !s.Owned, "Errors come with a fix."); return error.Message; }
+            };
+            var noNode = new RoundtableServer(fixture, FreePort(), null) { NodePath = Path.Combine(fixture, "missing", "node.exe") };
+            Require((failure(noNode) ?? "").StartsWith("Node.js was not found"), "Missing Node.js is named.");
+            Require((failure(new RoundtableServer(Path.Combine(fixture, "nowhere"), FreePort(), null)) ?? "").Contains("server files were not found"), "Missing server.js is named.");
+            var broken = Directory.CreateDirectory(Path.Combine(fixture, "broken")).FullName;
+            File.WriteAllText(Path.Combine(broken, "server.js"), "console.error('fixture boom'); process.exit(3);\n");
+            var crash = failure(new RoundtableServer(broken, FreePort(), null)) ?? "";
+            Require(crash.Contains("stopped while starting (exit code 3)") && crash.Contains("fixture boom"), "A crashing server shows its last output: " + crash);
+            var busy = new TcpListener(IPAddress.Loopback, 0);
+            busy.Start();
+            try
+            {
+                var busyPort = ((IPEndPoint)busy.LocalEndpoint).Port;
+                var taken = new RoundtableServer(fixture, busyPort, null);
+                Require((failure(taken) ?? "").Contains("Another program is using port " + busyPort), "A port taken by another program is named.");
+            }
+            finally { busy.Stop(); }
+            Require(startCount() == 1, "No error case started the fake server.");
+            Console.WriteLine("Passed shared server: start, reuse without a second server, stop only its own, and clear errors.");
+        }
+
+        private static int FreePort()
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        private static bool ProcessRunning(int pid)
+        {
+            try { using (var p = Process.GetProcessById(pid)) return !p.HasExited; }
+            catch (ArgumentException) { return false; }
+        }
+
+        private static string JsString(string value) { return "'" + value.Replace("\\", "\\\\").Replace("'", "\\'") + "'"; }
+
         private static void CheckNodeLookup()
         {
             var fixture = Path.Combine(RoundtableLauncher.DataFolder, Guid.NewGuid().ToString("N"));

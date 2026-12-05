@@ -27,7 +27,7 @@ namespace Toolbox.Roundtable
         internal static string Url { get { return "http://127.0.0.1:" + Port + "/"; } }
         private static string CurrentMarker { get { return Path.Combine(Root, "current.txt"); } }
 
-        private Process server;
+        private RoundtableServer server;
         private RoundtableHostBridge hostBridge;
         private readonly Action<string> log;
         private readonly int serverPort;
@@ -119,135 +119,22 @@ namespace Toolbox.Roundtable
         private static Stream Bundle() { return Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName); }
 
         // ---------- Requirements ----------
-        internal static string FindNode()
-        {
-            var found = FindOnPath("node", ".exe");
-            if (found != null) return found;
-            foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
-            {
-                if (string.IsNullOrEmpty(folder)) continue;
-                var candidate = Path.Combine(folder, "nodejs", "node.exe");
-                if (File.Exists(candidate)) return candidate;
-            }
-            return null;
-        }
+        // Node lookup and PATH search are shared with Roundtable.exe (RoundtableServer.cs).
+        internal static string FindNode() { return RoundtableServer.FindNode(); }
 
         internal static string BuildExtraPathString()
         {
-            return string.Join(Path.PathSeparator.ToString(), new List<string>(ExtraSearchFolders()).ToArray());
+            return string.Join(Path.PathSeparator.ToString(), new List<string>(RoundtableServer.ExtraSearchFolders()).ToArray());
         }
 
-        private static IEnumerable<string> ExtraSearchFolders()
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return new[]
-            {
-                Path.Combine(home, ".local", "bin"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links"),
-                Path.Combine(home, ".grok", "bin"),
-            };
-        }
-
-        // Optimization: resolve multiple commands in one deduplicated pass over PATH directories instead of repeating
-        // PATH splitting and file checks N times (used by RoundtableHostBridge GET /tools).
         internal static Dictionary<string, string> FindManyOnPath(IEnumerable<string> commands, params string[] extensions)
         {
-            if (extensions.Length == 0) extensions = new[] { ".exe", ".cmd", ".bat", "" };
-            var targetList = new List<string>();
-            var resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var command in commands)
-            {
-                if (string.IsNullOrWhiteSpace(command) || resolved.ContainsKey(command)) continue;
-                targetList.Add(command);
-                resolved[command] = null;
-            }
-            if (targetList.Count == 0) return resolved;
-
-            var path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            var rawFolders = new List<string>(path.Split(Path.PathSeparator));
-            rawFolders.AddRange(ExtraSearchFolders());
-            var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int remaining = targetList.Count;
-            foreach (var folder in rawFolders)
-            {
-                if (remaining == 0 || string.IsNullOrWhiteSpace(folder)) continue;
-                // A relative PATH entry would resolve against the current folder, such as Downloads.
-                var directory = folder.Trim().Trim('"');
-                if (!IsAbsoluteDirectory(directory) || !seenDirs.Add(directory) || !Directory.Exists(directory)) continue;
-                Dictionary<string, string> filesByName = null;
-                try
-                {
-                    filesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var fullPath in Directory.GetFiles(directory))
-                    {
-                        var fileName = Path.GetFileName(fullPath);
-                        if (!filesByName.ContainsKey(fileName)) filesByName[fileName] = fullPath;
-                    }
-                }
-                catch (ArgumentException) { continue; }
-                catch (UnauthorizedAccessException) { continue; }
-                catch (IOException) { continue; }
-                foreach (var command in targetList)
-                {
-                    if (resolved[command] != null) continue;
-                    foreach (var extension in extensions)
-                    {
-                        string hit;
-                        if (filesByName.TryGetValue(command + extension, out hit))
-                        {
-                            resolved[command] = hit;
-                            remaining--;
-                            break;
-                        }
-                    }
-                }
-            }
-            return resolved;
+            return RoundtableServer.FindManyOnPath(commands, extensions);
         }
 
-        // Finds a command on PATH the way cmd.exe does (npm installs .cmd shims).
-        internal static string FindOnPath(string command, params string[] extensions)
-        {
-            /* Old unbatched loop kept for clarity; delegated to deduplicated FindManyOnPath:
-            if (extensions.Length == 0) extensions = new[] { ".exe", ".cmd", ".bat", "" };
-            var path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            var extra = new List<string>(path.Split(Path.PathSeparator));
-            extra.AddRange(ExtraSearchFolders());
-            foreach (var folder in extra)
-            {
-                if (string.IsNullOrWhiteSpace(folder)) continue;
-                var directory = folder.Trim().Trim('"');
-                if (!IsAbsoluteDirectory(directory)) continue;
-                foreach (var extension in extensions)
-                {
-                    try
-                    {
-                        var candidate = Path.Combine(directory, command + extension);
-                        if (File.Exists(candidate)) return candidate;
-                    }
-                    catch (ArgumentException) { }
-                }
-            }
-            return null;
-            */
-            string hit;
-            return FindManyOnPath(new[] { command }, extensions).TryGetValue(command, out hit) ? hit : null;
-        }
+        internal static string FindOnPath(string command, params string[] extensions) { return RoundtableServer.FindOnPath(command, extensions); }
 
-        private static bool IsAbsoluteDirectory(string directory)
-        {
-            // GetPathRoot distinguishes drive-absolute and UNC paths from C:folder and \folder on .NET Framework.
-            try
-            {
-                var root = Path.GetPathRoot(directory);
-                return !string.IsNullOrEmpty(root) && (root.StartsWith(@"\\", StringComparison.Ordinal) ||
-                    (root.Length == 3 && root[1] == ':' && (root[2] == '\\' || root[2] == '/')));
-            }
-            catch (ArgumentException) { return false; }
-        }
+        private static bool IsAbsoluteDirectory(string directory) { return RoundtableServer.IsAbsoluteDirectory(directory); }
 
         internal sealed class Requirement
         {
@@ -361,19 +248,9 @@ namespace Toolbox.Roundtable
             return IsServerUp(Url);
         }
 
-        internal static bool IsServerUp(string baseUrl)
-        {
-            try
-            {
-                var request = (HttpWebRequest)WebRequest.Create(baseUrl + "api/meta");
-                request.Timeout = 1200;
-                request.Proxy = null;
-                using (var response = (HttpWebResponse)request.GetResponse()) return response.StatusCode == HttpStatusCode.OK;
-            }
-            catch (WebException) { return false; }
-        }
+        internal static bool IsServerUp(string baseUrl) { return RoundtableServer.IsServerUp(baseUrl); }
 
-        internal bool OwnsServer { get { return server != null && !server.HasExited; } }
+        internal bool OwnsServer { get { return server != null && server.Owned; } }
 
         internal async Task StartAsync(string userName, CancellationToken token)
         {
@@ -385,67 +262,22 @@ namespace Toolbox.Roundtable
                 folder = await Task.Run(() => Install());
                 log("Installed to " + folder);
             }
-            var node = FindNode();
-            if (node == null) throw new InvalidOperationException("Node.js was not found. Install it from nodejs.org, then choose Start again.");
-            var info = new ProcessStartInfo(node, "server.js")
-            {
-                WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-            };
-            var searchPath = new List<string>((info.EnvironmentVariables["PATH"] ?? "").Split(Path.PathSeparator));
-            searchPath.RemoveAll(entry => !IsAbsoluteDirectory(entry.Trim().Trim('"')));
-            var nodeDir = Path.GetDirectoryName(node);
-            if (!string.IsNullOrEmpty(nodeDir) && !searchPath.Exists(entry => string.Equals(entry, nodeDir, StringComparison.OrdinalIgnoreCase))) searchPath.Add(nodeDir);
-            foreach (var directory in ExtraSearchFolders())
-            {
-                if (IsAbsoluteDirectory(directory) && Directory.Exists(directory)
-                    && !searchPath.Exists(entry => string.Equals(entry, directory, StringComparison.OrdinalIgnoreCase)))
-                    searchPath.Add(directory);
-            }
-            info.EnvironmentVariables["PATH"] = string.Join(Path.PathSeparator.ToString(), searchPath.ToArray());
-            info.EnvironmentVariables["DATA_DIR"] = DataFolder;
-            info.EnvironmentVariables["PORT"] = serverPort.ToString();
-            info.EnvironmentVariables["HOST"] = "127.0.0.1";
             if (hostBridge == null) hostBridge = new RoundtableHostBridge(log);
-            info.EnvironmentVariables["ROUNDTABLE_HOST_URL"] = hostBridge.BaseUrl;
-            info.EnvironmentVariables["ROUNDTABLE_HOST_TOKEN"] = hostBridge.Token;
-            if (!string.IsNullOrWhiteSpace(userName)) info.EnvironmentVariables["USER_NAME"] = userName.Trim();
-            server = new Process { StartInfo = info, EnableRaisingEvents = true };
-            server.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) { if (args.Data != null) log(args.Data); };
-            server.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) { if (args.Data != null) log(args.Data); };
-            server.Exited += delegate { log("Roundtable server stopped."); };
-            log("Starting server…");
-            server.Start();
-            server.BeginOutputReadLine();
-            server.BeginErrorReadLine();
-            var startupTime = Stopwatch.StartNew();
-            while (startupTime.Elapsed < TimeSpan.FromSeconds(20))
-            {
-                token.ThrowIfCancellationRequested();
-                if (server.HasExited) throw new InvalidOperationException("The Roundtable server exited. See the log below.");
-                if (await Task.Run(() => IsServerUp(ServerUrl))) { log("Ready at " + ServerUrl); return; }
-                await Task.Delay(250, token);
-            }
-            throw new TimeoutException("The Roundtable server did not answer within 20 seconds.");
+            server = new RoundtableServer(folder, serverPort, log);
+            server.Environment["DATA_DIR"] = DataFolder;
+            server.Environment["ROUNDTABLE_HOST_URL"] = hostBridge.BaseUrl;
+            server.Environment["ROUNDTABLE_HOST_TOKEN"] = hostBridge.Token;
+            if (!string.IsNullOrWhiteSpace(userName)) server.Environment["USER_NAME"] = userName.Trim();
+            await server.EnsureRunningAsync(TimeSpan.FromSeconds(20), token);
         }
 
-        // Asks the server to shut down (it stops its AI processes), then ends our process tree if still running.
+        // Stops the Roundtable server on this port, whoever started it (the Toolbox's Stop button), then ends our own
+        // process tree if it is still running.
         internal async Task StopAsync()
         {
-            try
-            {
-                var request = (HttpWebRequest)WebRequest.Create(ServerUrl + "api/shutdown");
-                request.Method = "POST"; request.Timeout = 3000; request.Proxy = null; request.ContentLength = 0;
-                await Task.Run(() => { using (request.GetResponse()) { } });
-            }
-            catch (WebException) { }
+            await RoundtableServer.RequestShutdownAsync(ServerUrl);
             for (var waited = 0; waited < 4000 && await Task.Run(() => IsServerUp(ServerUrl)); waited += 250) await Task.Delay(250);
-            if (OwnsServer) server.WaitForExit(3000);
-            if (OwnsServer)
-            {
-                var kill = new ProcessStartInfo("taskkill", "/PID " + server.Id + " /T /F") { UseShellExecute = false, CreateNoWindow = true };
-                using (var process = Process.Start(kill)) process.WaitForExit(5000);
-            }
+            if (server != null) await server.StopAsync();
             server = null;
             if (hostBridge != null) { hostBridge.Dispose(); hostBridge = null; }
         }

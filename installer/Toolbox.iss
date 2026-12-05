@@ -30,12 +30,19 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Source: "{#ToolboxExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "UserAgreement.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "PrivacyPolicy.txt"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef RoundtableSetup
+Source: "{#RoundtableSetup}"; DestDir: "{tmp}"; Flags: deleteafterinstall
+#endif
 
 [Icons]
 Name: "{group}\Thong Khong Toolbox"; Filename: "{app}\ThongKhongToolbox.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\Thong Khong Toolbox"; Filename: "{app}\ThongKhongToolbox.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+#ifdef RoundtableSetup
+; Installing the Toolbox installs Roundtable too, with its own installer (its own Start menu entry and uninstaller).
+Filename: "{tmp}\RoundtableSetup.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"; StatusMsg: "Installing Roundtable..."; Flags: waituntilterminated
+#endif
 Filename: "{app}\ThongKhongToolbox.exe"; Description: "Launch Thong Khong Toolbox"; Flags: postinstall nowait skipifsilent unchecked
 
 [Code]

@@ -1,6 +1,6 @@
 # Releasing the Toolbox (for any AI or person)
 
-A release is only done once it is on GitHub with all three files. Users get it through **Update now** in the app, and the website links to GitHub's latest release.
+A release is only done once it is on GitHub with all four files. Users get it through **Update now** in the app, and the website links to GitHub's latest release.
 
 ## Rules
 
@@ -24,15 +24,15 @@ A release is only done once it is on GitHub with all three files. Users get it t
    ```powershell
    .\Build-Release.ps1 -Version 0.1.40 -InnoCompiler "$PWD\dist\installer-tools\Inno\ISCC.exe" -PlaywrightCoreDirectory "$PWD\dist\release-0.1.24-0ccb5ddbe0e64b1f8b6d9c554f537ed8\dependencies\playwright-core"
    ```
-   The output is `dist\v0.1.40\ThongKhongToolbox.exe`, `ThongKhongToolboxSetup.exe` and `SHA256SUMS.txt`. Roundtable is bundled from `src\Features\Roundtable\App` automatically.
+   The output is `dist\v0.1.40\ThongKhongToolbox.exe`, `ThongKhongToolboxSetup.exe`, `RoundtableSetup.exe` and `SHA256SUMS.txt`. Roundtable is bundled from `src\Features\Roundtable\App` automatically. `RoundtableSetup.exe` is Roundtable's own installer (building it needs the .NET 8 SDK). The Toolbox installer carries it and runs it silently, so installing the Toolbox installs Roundtable too.
 5. **Check the build.** The EXE's product version matches, and the hashes match `SHA256SUMS.txt`:
    ```powershell
    (Get-Item dist\v0.1.40\ThongKhongToolbox.exe).VersionInfo.ProductVersion
    ```
-6. **Publish on GitHub** with the matching tag, on `main`, with the three files and short release notes:
+6. **Publish on GitHub** with the matching tag, on `main`, with the four files and short release notes:
    ```powershell
-   gh release create v0.1.40 --target main --title "v0.1.40 — short summary" --notes-file notes.md dist\v0.1.40\ThongKhongToolbox.exe dist\v0.1.40\ThongKhongToolboxSetup.exe dist\v0.1.40\SHA256SUMS.txt
+   gh release create v0.1.40 --target main --title "v0.1.40 — short summary" --notes-file notes.md dist\v0.1.40\ThongKhongToolbox.exe dist\v0.1.40\ThongKhongToolboxSetup.exe dist\v0.1.40\RoundtableSetup.exe dist\v0.1.40\SHA256SUMS.txt
    ```
-   Notes style: a few short **bold-titled** paragraphs in plain words. If Roundtable changed, end with "After updating, stop and restart Roundtable to load the new version." Always end with "The portable EXE, installer and SHA-256 checksums are included."
-7. **Verify it's live.** `gh release view --json tagName,isLatest,assets` shows the new tag as latest with all three files. Download the files back into a new empty folder (`gh release download v0.1.40`) and confirm their hashes match `SHA256SUMS.txt`. The file has Windows line endings, so in Git Bash use `tr -d '\r' < SHA256SUMS.txt | sha256sum -c -`.
+   Notes style: a few short **bold-titled** paragraphs in plain words. If Roundtable changed, end with "After updating, stop and restart Roundtable to load the new version." Always end with "The portable EXE, the Toolbox and Roundtable installers and SHA-256 checksums are included."
+7. **Verify it's live.** `gh release view --json tagName,isLatest,assets` shows the new tag as latest with all four files. Download the files back into a new empty folder (`gh release download v0.1.40`) and confirm their hashes match `SHA256SUMS.txt`. The file has Windows line endings, so in Git Bash use `tr -d '\r' < SHA256SUMS.txt | sha256sum -c -`.
 8. **Tell the user** the version and link. The installed app updates through **Update now** in the app.

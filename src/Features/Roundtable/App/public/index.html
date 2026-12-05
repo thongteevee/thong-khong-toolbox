@@ -505,7 +505,13 @@
   #devDiffBody .add { color:var(--good); } #devDiffBody .del { color:var(--err); } #devDiffBody .hunk { color:var(--accent); }
 
   /* ---------- Dev mode board ---------- */
-  #devPanel { display:none; width:340px; flex-shrink:0; background:var(--side); border-left:1px solid var(--line); flex-direction:column; min-height:0; }
+  #devPanel { display:none; width:var(--dev-w, 340px); flex-shrink:0; background:var(--side); border-left:1px solid var(--line); flex-direction:column; min-height:0; position:relative; }
+  /* Drag the panel's left edge to resize it; double-click resets it */
+  #devPanelResize { position:absolute; left:-4px; top:0; bottom:0; width:8px; cursor:col-resize; z-index:2; touch-action:none; }
+  #devPanelResize::after { content:''; position:absolute; left:3px; top:0; bottom:0; width:2px; border-radius:2px; background:transparent; transition:background .15s; }
+  #devPanelResize:hover::after, body.dev-resizing #devPanelResize::after { background:var(--accent-line); }
+  body.dev-resizing { cursor:col-resize; user-select:none; }
+  body.dev-resizing iframe, body.dev-resizing #log { pointer-events:none; }
   body.dev #devPanel { display:flex; }
   body.dev.dev-closed #devPanel { display:none; }
   #devPanel > header { display:flex; align-items:center; gap:8px; height:52px; padding:0 8px 0 16px; border-bottom:1px solid var(--line); font-weight:650; font-size:13.5px; flex-shrink:0; }
@@ -619,7 +625,7 @@
     #devPanel { position:fixed; right:0; top:0; height:100%; z-index:14; box-shadow:-16px 0 48px rgba(0,0,0,.45); }
   }
   @media (max-width:800px) {
-    #devPanel { width:min(340px, 92vw); }
+    #devPanel { width:min(var(--dev-w, 340px), 92vw); }
     #side { position:fixed; height:100%; z-index:15; box-shadow:16px 0 48px rgba(0,0,0,.45); }
     #side.hidden { margin-left:-280px; box-shadow:none; }
     #top { padding:0 8px; gap:4px; }
@@ -706,7 +712,7 @@
     <div id="podcastFloor"></div>
   </div>
 </main>
-<aside id="devPanel" aria-label="Dev run"><header>Dev run<div class="spacer"></div><button class="icon-btn" id="closeDevPanel" title="Hide the dev panel" aria-label="Hide the dev panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div class="panel-body" id="devPanelBody"></div></aside>
+<aside id="devPanel" aria-label="Dev run"><div id="devPanelResize" role="separator" aria-orientation="vertical" aria-label="Resize the dev panel" title="Drag to resize · double-click to reset" tabindex="0"></div><header>Dev run<div class="spacer"></div><button class="icon-btn" id="closeDevPanel" title="Hide the dev panel" aria-label="Hide the dev panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div class="panel-body" id="devPanelBody"></div></aside>
 
 <div id="scrim"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="Chat settings" inert>
@@ -2305,6 +2311,36 @@ const setDevPanel = (open, remember = true) => {
 setDevPanel(!narrowDev() && (() => { try { return localStorage.getItem('rt.devPanel') !== 'closed'; } catch { return true; } })(), false);
 $('#toggleDevPanel').onclick = () => setDevPanel(document.body.classList.contains('dev-closed'));
 $('#closeDevPanel').onclick = () => setDevPanel(false);
+// The dev panel's width: drag its left edge (or use the arrow keys on it). Remembered on this device.
+(() => {
+  const handle = $('#devPanelResize'), min = 280;
+  const max = () => Math.max(min, Math.min(900, window.innerWidth * 0.6));
+  const apply = (w, save) => {
+    const width = Math.round(Math.min(max(), Math.max(min, w)));
+    document.documentElement.style.setProperty('--dev-w', width + 'px');
+    if (save) try { localStorage.setItem('rt.devPanelWidth', String(width)); } catch { }
+    return width;
+  };
+  try { const saved = Number(localStorage.getItem('rt.devPanelWidth')); if (saved) apply(saved, false); } catch { }
+  handle.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); handle.setPointerCapture(e.pointerId); document.body.classList.add('dev-resizing');
+    const right = $('#devPanel').getBoundingClientRect().right;
+    handle.onpointermove = (m) => apply(right - m.clientX, false);
+    handle.onpointerup = handle.onpointercancel = (u) => {
+      handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+      document.body.classList.remove('dev-resizing');
+      apply(right - u.clientX, true);
+    };
+  };
+  handle.ondblclick = () => { document.documentElement.style.removeProperty('--dev-w'); try { localStorage.removeItem('rt.devPanelWidth'); } catch { } };
+  handle.onkeydown = (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    apply($('#devPanel').getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 24 : -24), true);
+  };
+  addEventListener('resize', () => { const w = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dev-w')); if (w > max()) apply(w, false); });
+})();
 
 // ---------- Settings ----------
 async function patch(p) {

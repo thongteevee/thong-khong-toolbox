@@ -18,10 +18,18 @@
     <RollForward>Major</RollForward>
     <StartupObject>Roundtable.Desktop.Program</StartupObject>
     <Version>1.0.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF app: the per-monitor DPI setting belongs in app.manifest (the WinForms hint is for WinForms apps). -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared with the Toolbox launcher: Node lookup and starting, reusing and stopping the server. -->
+    <Compile Include="..\..\src\Features\Roundtable\RoundtableServer.cs" Link="Shared\RoundtableServer.cs" />
   </ItemGroup>
 
   <ItemGroup>
