@@ -74,4 +74,93 @@ namespace Roundtable.Desktop
             }
         }
     }
+
+    // When Roundtable last asked GitHub for an update, in its own create-only stamp files next to desktop.json.
+    // Kept apart from desktop.json so an update check can never rewrite the user's settings.
+    internal static class UpdateCheckStamp
+    {
+        private sealed class Data
+        {
+            public DateTimeOffset? LastCheck { get; set; }
+        }
+
+        private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            PropertyNameCaseInsensitive = true,
+        };
+
+        // Older builds kept a single update-check.json; it is still read, never written.
+        public static string LegacyFilePath => Path.Combine(MainWindow.Root, "update-check.json");
+        private const string StampPrefix = "update-check-";
+        // Only the newest few stamps are read, so start-up stays fast however many accumulate.
+        private const int MaxStampsRead = 20;
+
+        // Newest valid timestamp from the update-check-*.json stamps, falling back to the old update-check.json.
+        // Missing or bad files -> null (a check is due). Never deletes, moves or rewrites any file.
+        public static DateTimeOffset? Load()
+        {
+            DateTimeOffset? newest = ReadStamp(LegacyFilePath);
+            try
+            {
+                if (Directory.Exists(MainWindow.Root))
+                {
+                    // Names start with fixed-width UTC ticks, so ordinal name order is write order.
+                    var stamps = Directory.GetFiles(MainWindow.Root, StampPrefix + "*.json", SearchOption.TopDirectoryOnly);
+                    Array.Sort(stamps, StringComparer.Ordinal);
+                    var read = 0;
+                    for (var i = stamps.Length - 1; i >= 0 && read < MaxStampsRead; i--)
+                    {
+                        if (!Path.GetFileName(stamps[i]).StartsWith(StampPrefix, StringComparison.Ordinal)) continue;
+                        read++;
+                        var when = ReadStamp(stamps[i]);
+                        if (when != null && (newest == null || when > newest)) newest = when;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // Keep whatever was read so far.
+            }
+            return newest;
+        }
+
+        private static DateTimeOffset? ReadStamp(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var info = new FileInfo(path);
+                if (info.Length > 4096) return null; // not one of ours
+                return JsonSerializer.Deserialize<Data>(File.ReadAllText(path), Options)?.LastCheck;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
+                                       || ex is JsonException || ex is NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        // Records this check in a new, create-only file update-check-<utcticks>-<guid>.json. Never replaces,
+        // rewrites or deletes an existing file. Never throws for disk trouble; returns false when the attempt
+        // could not be recorded (the start-up check then skips GitHub).
+        public static bool Save(DateTimeOffset when)
+        {
+            try
+            {
+                Directory.CreateDirectory(MainWindow.Root);
+                var name = StampPrefix + DateTime.UtcNow.Ticks.ToString("D19", System.Globalization.CultureInfo.InvariantCulture)
+                           + "-" + Guid.NewGuid().ToString("N") + ".json";
+                var path = Path.Combine(MainWindow.Root, name);
+                using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                JsonSerializer.Serialize(stream, new Data { LastCheck = when }, Options);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
+                                       || ex is NotSupportedException || ex is JsonException)
+            {
+                return false;
+            }
+        }
+    }
 }

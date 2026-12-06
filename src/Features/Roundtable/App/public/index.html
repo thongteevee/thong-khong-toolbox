@@ -270,6 +270,7 @@
   .left-files { margin-top:6px; font-size:12.5px; color:var(--muted); }
   .left-files summary { cursor:pointer; width:max-content; }
   .left-files .list { margin-top:6px; max-height:220px; overflow:auto; white-space:pre; font-family:var(--mono, ui-monospace, monospace); font-size:12px; }
+  .fold-output .list { max-height:360px; }
   .q-meta { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:6px; font-size:11.5px; color:var(--muted); white-space:normal; }
   .q-meta .q-cancel { background:none; border:1px solid var(--line); color:var(--muted); border-radius:999px; padding:2px 10px; font:inherit; cursor:pointer; }
   .q-meta .q-cancel:hover { color:var(--text); }
@@ -1564,7 +1565,21 @@ function renderDevNote(m) {
     const more = Number((String(text).match(/and (\d+) more/) || [])[1]) || 0, count = files.length + more;
     text = `${count} changed file${count > 1 ? 's' : ''} no task owns. Not reviewed or committed.` + (more ? ` (The list below shows the first ${files.length}.)` : '');
   }
-  row.append(b); setBody(row, text, false); row._text = text;
+  // Test results and the end-of-run summary: just the short lines. The test output and the changed-file list sit behind
+  // a click, closed by default. Works for older messages too, since it reads the fenced blocks out of the text.
+  let folded = '';
+  if ((m.dev === 'test' || m.dev === 'summary') && /```/.test(text || '')) {
+    const blocks = [];
+    text = String(text).replace(/\n*```[^\n]*\n([\s\S]*?)\n?```\n*/g, (_, body) => { blocks.push(body.replace(/\s+$/, '')); return '\n\n'; }).trim();
+    folded = blocks.filter(Boolean).join('\n\n');
+  }
+  row.append(b); setBody(row, text, false); row._text = m.text;
+  if (folded) {
+    const more = document.createElement('details'); more.className = 'left-files fold-output';
+    more.innerHTML = `<summary>${m.dev === 'test' ? 'Show test output' : 'Show changed files'}</summary><div class="list"></div>`;
+    more.querySelector('.list').textContent = folded;
+    b.append(more);
+  }
   if (m.dev === 'left' && files?.length) { // the list only on request
     const more = document.createElement('details'); more.className = 'left-files';
     more.innerHTML = '<summary>Show files</summary><div class="list"></div>';

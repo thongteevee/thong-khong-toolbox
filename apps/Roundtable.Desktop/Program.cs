@@ -38,6 +38,13 @@ namespace Roundtable.Desktop
             // Open the event before the mutex so a second launch can signal before the listener starts.
             using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
             using var mutex = new Mutex(true, InstanceName, out bool created);
+            // Started again by setup after an update: the old Roundtable may still be shutting down, so wait for it
+            // to let go instead of handing over to an app that is about to exit.
+            if (!created && HasFlag(args, "--after-update"))
+            {
+                try { created = mutex.WaitOne(TimeSpan.FromSeconds(60)); }
+                catch (AbandonedMutexException) { created = true; } // the old app ended without releasing: it is ours now
+            }
             if (!created)
             {
                 showSignal.Set();
@@ -54,7 +61,7 @@ namespace Roundtable.Desktop
             app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             window = new MainWindow(home, Settings);
             window.Ready = StartServerAsync();
-            tray = new TrayIcon(() => window.ShowFromTray(), () => _ = QuitAsync());
+            tray = new TrayIcon(() => window.ShowFromTray(), () => _ = QuitAsync(), () => _ = CheckFromTrayAsync());
             window.Closed += (_, _) => app.Shutdown();
             app.SessionEnding += (_, _) =>
             {
@@ -70,6 +77,8 @@ namespace Roundtable.Desktop
             }) { IsBackground = true };
             window.Show();
             listener.Start();
+            // Start on the dispatcher so the check's continuations (tray, settings) stay on the UI thread.
+            app.Dispatcher.BeginInvoke(new Action(() => _ = StartupUpdateCheckAsync()));
             int exitCode = app.Run();
             showSignal.Set();
             listener.Join();
@@ -77,7 +86,27 @@ namespace Roundtable.Desktop
             StopOwnServer();
             mutex.ReleaseMutex();
             GC.KeepAlive(mutex);
+            // An update chosen in the updater starts only now: the server is stopped and the single-instance lock is
+            // free, so the Roundtable that setup reopens runs instead of signalling this exiting one.
+            var setup = pendingSetup;
+            if (setup != null)
+            {
+                try { UpdateService.StartVerified(setup); } // checks the hash again before running
+                catch (Exception error) when (error is InvalidDataException || error is IOException
+                                              || error is UnauthorizedAccessException || error is System.ComponentModel.Win32Exception)
+                {
+                    MessageBox.Show("Roundtable couldn't install the update: " + error.Message
+                        + "\n\nOpen Roundtable and try again.", "Roundtable", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
             return exitCode;
+        }
+
+        private static bool HasFlag(string[] args, string name)
+        {
+            foreach (var arg in args)
+                if (string.Equals(arg, name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         // Starts or reuses the server. A failure is shown with what to do, then the app quits.
@@ -144,6 +173,101 @@ namespace Roundtable.Desktop
                 window.Close();
                 app.Shutdown();
             });
+        }
+
+        // Updates. ROUNDTABLE_DESKTOP_NO_UPDATES=1 turns the start-up check off (tests, screenshots).
+        private static UpdaterWindow? updater;
+        private static UpdateRelease? knownUpdate;
+        private static Task<UpdateRelease?>? inFlight; // the one check talking to GitHub right now, if any
+        private static VerifiedSetup? pendingSetup;
+
+        // From the updater: remember the verified setup and quit. Main starts it once the lock is released.
+        // Does nothing once a quit has begun, so a manual quit never ends with setup starting.
+        private static Task InstallAndQuitAsync(VerifiedSetup setup)
+        {
+            if (Volatile.Read(ref quitting) == 1) return Task.CompletedTask;
+            pendingSetup = setup;
+            return QuitAsync();
+        }
+
+        // Starts a check, or joins the one already running, so there is never a second request at the same time.
+        // The attempt is recorded in update-check.json when it starts (never in desktop.json), so a check that
+        // fails offline is not retried on every restart: the start-up check runs at most once a day.
+        // Runs on the UI thread (started from the dispatcher and the tray), so inFlight needs no lock.
+        // The start-up path records its own attempt first (and skips GitHub when it can't); manual tray checks
+        // always run and only try to record theirs.
+        private static Task<UpdateRelease?> RunCheckAsync(bool stampSaved = false)
+        {
+            if (inFlight != null) return inFlight;
+            if (!stampSaved) UpdateCheckStamp.Save(DateTimeOffset.Now);
+            inFlight = CheckOnceAsync();
+            return inFlight;
+        }
+
+        private static async Task<UpdateRelease?> CheckOnceAsync()
+        {
+            try
+            {
+                var release = await UpdateService.FindUpdateAsync(CancellationToken.None);
+                // A completed check replaces the cached result (a release fixed or pulled since); a failed one keeps it.
+                if (quitting == 0 && !UpdateService.LastCheckFailed)
+                {
+                    knownUpdate = release;
+                    // Only a release that can be verified is advertised as ready to install; otherwise the
+                    // tray item goes back to plain "Check for updates" (release pulled or SHA256SUMS.txt removed).
+                    if (release != null && release.CanVerify) tray.ShowUpdateAvailable(release.Version);
+                    else tray.ClearUpdateAvailable();
+                }
+                return release;
+            }
+            finally { inFlight = null; }
+        }
+
+        // On start, at most once a day: look for a newer release and mention it in the tray. Quiet when offline.
+        private static async Task StartupUpdateCheckAsync()
+        {
+            if (Environment.GetEnvironmentVariable("ROUNDTABLE_DESKTOP_NO_UPDATES") == "1") return;
+            if (!UpdateMath.IsCheckDue(UpdateCheckStamp.Load(), DateTimeOffset.Now)) return;
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            // A tray check may have started during the delay (it records its attempt): never send a second request.
+            if (quitting == 1 || inFlight != null || knownUpdate != null) return;
+            if (!UpdateMath.IsCheckDue(UpdateCheckStamp.Load(), DateTimeOffset.Now)) return;
+            // If the attempt can't be recorded, skip the automatic request, or every restart would contact GitHub.
+            if (!UpdateCheckStamp.Save(DateTimeOffset.Now)) return;
+            var release = await RunCheckAsync(stampSaved: true);
+            if (quitting == 1 || release == null || !release.CanVerify || updater != null) return;
+            tray.Notify("Roundtable " + release.Version + " is ready", "Click to see what's new.", ShowUpdater);
+        }
+
+        // Tray "Check for updates": an open updater is just brought forward. Otherwise it always asks GitHub again
+        // (or joins the check already running), so a release fixed since the last check is picked up, then opens
+        // the updater when there is one or says so.
+        private static async Task CheckFromTrayAsync()
+        {
+            if (updater != null) { ShowUpdater(); return; }
+            var release = await RunCheckAsync();
+            if (quitting == 1) return;
+            if (release != null && knownUpdate != null)
+                ShowUpdater();
+            else if (UpdateService.LastCheckFailed)
+                tray.Notify("Couldn't check for updates", "Check your connection and try again.");
+            else
+                tray.Notify("Roundtable is up to date", "You have " + UpdateService.CurrentVersion + ".");
+        }
+
+        private static void ShowUpdater()
+        {
+            if (quitting == 1) return;
+            if (updater != null)
+            {
+                updater.Activate();
+                return;
+            }
+            if (knownUpdate == null) return;
+            updater = new UpdaterWindow(knownUpdate, InstallAndQuitAsync);
+            updater.Closed += (_, _) => updater = null;
+            updater.Show();
+            updater.Activate();
         }
 
         private static void StopOwnServer()

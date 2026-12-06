@@ -11,7 +11,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>Roundtable</AssemblyName>
     <RootNamespace>Roundtable.Desktop</RootNamespace>
-    <ApplicationIcon>..\..\assets\toolbox.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\Roundtable.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <!-- Run on .NET 8 or any newer desktop runtime the PC has. -->
@@ -33,7 +33,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\..\assets\toolbox.ico" LogicalName="Roundtable.ico" />
+    <EmbeddedResource Include="Assets\Roundtable.ico" LogicalName="Roundtable.ico" />
+    <None Remove="Assets\*.bmp;Assets\*.png;Assets\*.ps1;Assets\README.md" />
   </ItemGroup>
 
 </Project>
