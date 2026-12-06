@@ -64,10 +64,18 @@ function mergeByOwner(tasks) {
 
 // The plan is JSON in a ```json block (or the last {...} in the reply).
 // Lead mode: each task has an owner from the team. Claim mode: owners are ignored; the team claims tasks next.
+// What the user reads first: a few plain sentences. An AI that writes more is cut at a sentence end.
+const PLAN_NOTE_MAX = 500;
+function shortNote(text, max = PLAN_NOTE_MAX) {
+  const t = String(text || '').replace(/\n{3,}/g, '\n\n').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max), end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.\n'), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+  return (end > max / 3 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '…').trim();
+}
 function parsePlan(raw, team, lead, { claim = false } = {}) {
   const text = String(raw || '');
   const plan = lastJson(text, 'tasks');
-  const explanation = text.replace(/```(?:json)?[\s\S]*?```/gi, '').trim() || 'Plan ready.';
+  const explanation = shortNote(text.replace(/```(?:json)?[\s\S]*?```/gi, '').trim()) || 'Plan ready.';
   const claimed = new Set(); const list = [];
   for (const t of plan?.tasks || []) {
     const owner = claim ? null : team.includes(t.owner) ? t.owner : undefined;
@@ -453,7 +461,9 @@ Read the code you need (do not edit anything in this step), then plan the work s
 - Make each task's details precise enough that its owner can do it without asking: what to change, names, behavior, and how it connects to the other tasks.
 - Tag each task with one kind: ${KINDS.join(', ')}.
 ${claim ? '- Leave "owner" out: the AIs will claim the tasks they do best.\n' : ''}
-Reply with a short explanation for ${user}, then this JSON in a \`\`\`json block:
+Then write to ${user} the way a teammate would talk: plain words, at most 3 short sentences. If the goal asks ${user} a question, answer it
+first, in one sentence. Then say what the team will do. No file paths, function names or code details (they go in the tasks), and no
+remarks about the tools, the session or which AI is available. After that, this JSON in a \`\`\`json block:
 {"tasks":[{${claim ? '' : `"owner":"${dev.builders[0]}",`}"kind":"server","title":"short title","files":["path/one.js"],"details":"what to do"}],"commitMessage":"one line describing the change"}`;
   }
 
@@ -907,11 +917,27 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     if (uncommitted.length) throw Object.assign(new Error('Commit the uncommitted changes on ' + dev.branch + ' first, then merge.'), { status: 409 });
     if (!dev.commits?.length) throw Object.assign(new Error('No committed AI changes on ' + dev.branch + ' to merge yet.'), { status: 409 });
     const targetBranch = (await git(dev.repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).out.trim() || 'HEAD';
+    const list = (files) => files.slice(0, 5).join(', ') + (files.length > 5 ? ` and ${files.length - 5} more` : '');
+    // First, without touching your checkout: would the two sides clash? (git merge-tree, Git 2.38+; older Git skips this.)
+    // Its output: the tree id, the clashing files, a blank line, then messages.
+    const dry = await git(dev.repo, ['merge-tree', '--write-tree', '--name-only', 'HEAD', dev.branch]);
+    if (dry.code === 1) {
+      const lines = dry.out.split(/\r?\n/).slice(1);
+      const files = lines.slice(0, lines.findIndex((l) => !l.trim()) < 0 ? lines.length : lines.findIndex((l) => !l.trim())).map((l) => l.trim());
+      throw Object.assign(new Error(`${dev.branch} and ${targetBranch} both changed ${files.length ? list(files) : 'the same lines'}, so it can't merge on its own. ` +
+        `Merge it by hand, or start a new dev session from today's ${targetBranch}. Nothing was changed.`), { status: 409 });
+    }
     const res = await git(dev.repo, ['merge', '--no-edit', dev.branch]);
     if (res.code) {
       const merging = await git(dev.repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
       if (merging.code === 0) await git(dev.repo, ['merge', '--abort']);
-      throw Object.assign(new Error('Could not merge ' + dev.branch + ' cleanly into ' + targetBranch + ': ' + (res.err || res.out).trim().slice(0, 400)), { status: 409 });
+      const raw = (res.err || res.out).replace(/^warning:.*$/gim, '').trim();
+      const local = raw.match(/(?:local changes to the following files|untracked working tree files) would be (?:overwritten|removed)[^\n]*\n((?:[ \t]+\S.*(?:\n|$))+)/i);
+      if (local) {
+        const files = local[1].split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        throw Object.assign(new Error(`Your checkout has unsaved changes in ${list(files)}, and this merge changes ${files.length > 1 ? 'them' : 'it'} too. Commit or set them aside, then merge. Nothing was changed.`), { status: 409 });
+      }
+      throw Object.assign(new Error(`Could not merge ${dev.branch} into ${targetBranch}. Nothing was changed. Git said: ${raw.split('\n')[0].slice(0, 200)}`), { status: 409 });
     }
     const sha = (await git(dev.repo, ['rev-parse', 'HEAD'])).out.trim();
     dev.mergedSha = sha; dev.mergedBranch = targetBranch; dev.mergedAt = Date.now(); dev.status = 'merged';
@@ -948,4 +974,4 @@ function suggestTestCmd(folder) {
   return '';
 }
 
-module.exports = { createDevMode, subChatFor, trimHistory, subChatMemory, SUB_CHAT_BUDGET, MAX_ROUNDS, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };
+module.exports = { createDevMode, shortNote, subChatFor, trimHistory, subChatMemory, SUB_CHAT_BUDGET, MAX_ROUNDS, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };

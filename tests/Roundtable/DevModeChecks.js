@@ -151,6 +151,20 @@ let server;
   const onDemandTest = await api('/api/chats/' + chat.id + '/dev/test', 'POST');
   assert.equal(onDemandTest.ok, true, 'on-demand dev test pass succeeds');
   assert.equal(onDemandTest.dev.status, 'committed');
+  // A merge that can't happen says why in one plain sentence and changes nothing.
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'mine');
+  const dirty = await call('/api/chats/' + chat.id + '/dev/merge', 'POST');
+  assert.equal(dirty.status, 409);
+  assert.match(dirty.body.error, /^Your checkout has unsaved changes in b\.txt, and this merge changes it too\..*Nothing was changed\.$/, dirty.body.error);
+  assert(!/warning:|Aborting|strategy/.test(dirty.body.error), 'no raw git output');
+  assert.equal(fs.readFileSync(path.join(repo, 'b.txt'), 'utf8'), 'mine', 'your file is untouched');
+  fs.rmSync(path.join(repo, 'b.txt'));
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'main side'); gitIn(repo, 'add', 'a.txt'); gitIn(repo, 'commit', '-q', '-m', 'main also adds a.txt');
+  const clash = await call('/api/chats/' + chat.id + '/dev/merge', 'POST');
+  assert.equal(clash.status, 409);
+  assert.match(clash.body.error, /both changed a\.txt, so it can't merge on its own\..*Nothing was changed\.$/, clash.body.error);
+  assert.equal(gitIn(repo, 'status', '--porcelain'), '', 'no half-done merge left in your checkout');
+  gitIn(repo, 'reset', '-q', '--hard', mainHead); // this test's own fixture repo: back to before the clash
   const merged = await api('/api/chats/' + chat.id + '/dev/merge', 'POST');
   assert.equal(merged.dev.status, 'merged');
   assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'A1', 'merged changes reach main repo checkout');
@@ -270,8 +284,17 @@ let server;
   assert.equal(fs.readFileSync(path.join(stubChat.dev.worktree, 'b.txt'), 'utf8'), 'B-S-fixed');
 
   // 7) Unit: claim assignment and tie-breaks.
-  const { assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath, MAX_ROUNDS } = require(path.join(fixture, 'dev-mode.js'));
+  const { assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath, MAX_ROUNDS, shortNote, parsePlan } = require(path.join(fixture, 'dev-mode.js'));
   assert.equal(MAX_ROUNDS, 8);
+  // The plan note the user reads stays short: a long one is cut at a sentence end, a short one is kept as is.
+  assert.equal(shortNote('Yes, it can. The team adds the queue.'), 'Yes, it can. The team adds the queue.');
+  const rambling = 'Short answer first. ' + 'This sentence goes on about worktrees and host checkouts and other things. '.repeat(12);
+  const cut = shortNote(rambling);
+  assert(cut.length <= 500 && cut.startsWith('Short answer first.') && cut.endsWith('.'), 'cut at a sentence end: ' + cut.slice(-60));
+  assert(shortNote('x'.repeat(900)).length <= 501, 'no sentence end: cut at the limit');
+  const longPlan = parsePlan(rambling + '\n```json\n{"tasks":[{"owner":"claude","kind":"docs","title":"T","files":["a.txt"],"details":"d"}]}\n```', ['claude'], 'claude');
+  assert(longPlan.explanation.length <= 500 && longPlan.tasks.length === 1, 'the plan keeps its tasks; only the note is cut');
+  assert(fs.readFileSync(path.join(fixture, 'dev-mode.js'), 'utf8').includes('at most 3 short sentences'), 'the lead is asked to write plainly');
   assert.equal((await api('/api/chats/' + stubChat.id + '/dev', 'PATCH', { rounds: 99 })).rounds, 8, 'max rounds is capped');
   // Strict verdicts: only an explicit first nonempty line counts.
   for (const [raw, want] of [
