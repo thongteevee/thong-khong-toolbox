@@ -1527,11 +1527,18 @@ function renderDevNote(m) {
   const b = document.createElement('div'); b.className = 'bubble';
   b.innerHTML = '<div class="meta"><span class="n"></span></div><div class="md"></div>';
   b.querySelector('.n').textContent = { test: 'Tests', summary: 'Dev desk · your turn', claims: 'File claims', claim: 'Task claims', failover: 'Failover', left: 'Left out', handover: 'Handover' }[m.dev] || 'Dev desk';
-  row.append(b); setBody(row, m.text, false); row._text = m.text;
-  if (m.dev === 'left' && m.files?.length) { // the list only on request
+  // Older "Left out" notes listed every file in the text: show them short like new ones, the list behind "Show files".
+  let files = m.files, text = m.text;
+  if (m.dev === 'left' && !files && /^Left out:/.test(text || '')) {
+    files = [...String(text).matchAll(/`([^`]+)`/g)].map((x) => x[1]);
+    const more = Number((String(text).match(/and (\d+) more/) || [])[1]) || 0, count = files.length + more;
+    text = `${count} changed file${count > 1 ? 's' : ''} no task owns. Not reviewed or committed.` + (more ? ` (The list below shows the first ${files.length}.)` : '');
+  }
+  row.append(b); setBody(row, text, false); row._text = text;
+  if (m.dev === 'left' && files?.length) { // the list only on request
     const more = document.createElement('details'); more.className = 'left-files';
     more.innerHTML = '<summary>Show files</summary><div class="list"></div>';
-    more.querySelector('.list').textContent = m.files.join(String.fromCharCode(10));
+    more.querySelector('.list').textContent = files.join(String.fromCharCode(10));
     b.append(more);
   }
   log.append(row); scrollDown(false);

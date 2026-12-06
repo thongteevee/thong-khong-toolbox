@@ -279,7 +279,13 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
       if (Date.now() - lastSaved >= 1000) { saveChat(chat, false); lastSaved = Date.now(); }
     };
     const proc = kernel.spawn({ kind: 'dev', priority: PRIORITY.FOREGROUND, chatId: `${chat.id}:${purpose}:${id}:${newId()}`, parentChatId: chat.id, purpose: `${purpose} (${names[id]})`,
-      task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, onThinking, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev' }) });
+      task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, onThinking, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev',
+        onModelFallback: (model, reason) => { // said once per AI and model in this dev session; the step goes on with the default model
+          const key = `${chat.id}:${id}:${model}`;
+          if (modelNoted.has(key)) return;
+          modelNoted.add(key);
+          post(chat, 'dev', `${names[id]} can't use ${model} (${reason}). It works with its default model instead. Pick another model in Setup.`, { dev: 'note', error: true });
+        } }) });
     if (!procs.has(chat.id)) procs.set(chat.id, new Set());
     procs.get(chat.id).add(proc.pid);
     const onAbort = () => kernel.kill(proc.pid, 'stopped');
@@ -345,6 +351,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
       (team.length ? `\n\nThe user wrote to the whole team while you were working:\n${team.map((m) => '- ' + m.text).join('\n')}\n` : '') +
       (taken.length ? `Take this into account in this step, and answer it in your reply${verdictFirst ? ' after the VERDICT line' : ', first'}.` : '');
   }
+  const modelNoted = new Set(); // "chat:ai:model" already told: that AI's model was refused
   const live = new Map(); // chatId -> the chat object a run is working on, so steering reaches it
   function steer(chat, to, text) {
     const target = live.get(chat.id) || chat, dev = target.dev;

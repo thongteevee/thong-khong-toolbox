@@ -21,7 +21,7 @@ const { getToolsStatus, installTool, launchToolLogin, refreshWindowsPathSync } =
 const { checkExtraSignIn, EXTRA_SIGNIN_HINTS } = require('./cli-adapters');
 const { openLiveCall } = require('./live-call');
 const { readCodexCatalog } = require('./model-catalog');
-const { createFailover, untilText } = require('./failover');
+const { createFailover, untilText, isLimitError } = require('./failover');
 
 const PORT = Number(process.env.PORT) || 3737;
 const HOST = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 to allow your phone on the same Wi-Fi
@@ -92,9 +92,30 @@ const BLOCKED_RETRY = 'Your last try used a tool that is blocked here (a termina
 const wakeWatch = createWakeWatch();
 const ASSUME_ONLINE = process.env.ROUNDTABLE_ASSUME_ONLINE ? async () => true : undefined; // tests only: skip the DNS check
 const NETWORK_TRIES = process.env.ROUNDTABLE_NETWORK_TRIES === undefined ? 3 : Number(process.env.ROUNDTABLE_NETWORK_TRIES);
-function runCLI(id, prompt, opts = {}) {
+function runCLIOnline(id, prompt, opts) {
   return withNetworkRetry(() => runCLITry(id, prompt, opts), { signal: opts.signal, tries: NETWORK_TRIES, sleptSince: wakeWatch.sleptSince, online: ASSUME_ONLINE,
     onWaiting: () => opts.onActivity?.('Connection lost. Waiting for the internet, then trying again') });
+}
+// The chosen model is refused (not on this account or plan, renamed, gone): use the AI's default model instead, and
+// keep doing so for that model until Roundtable restarts. onModelFallback(model, reason, first) lets the caller say so.
+const MODEL_REJECTED = /\bmodel\b[^\n]{0,120}?\b(?:is not supported|not supported|does not exist|not found|is not available|isn't available|unavailable|not allowed|do(?:es)? not have access|no access)|\b(?:unknown|invalid|unsupported) model\b|model_not_found/i;
+const rejectedModels = new Map(); // "id:model" -> the reason it was refused
+const isModelRejected = (message) => MODEL_REJECTED.test(String(message || '')) && !isLimitError(message);
+async function runCLI(id, prompt, opts = {}) {
+  const model = opts.model, key = id + ':' + model, custom = !!model && model !== 'default';
+  if (custom && rejectedModels.has(key)) {
+    opts.onModelFallback?.(model, rejectedModels.get(key), false);
+    return runCLIOnline(id, prompt, { ...opts, model: 'default' });
+  }
+  try { return await runCLIOnline(id, prompt, opts); }
+  catch (e) {
+    if (!custom || opts.signal?.aborted || !isModelRejected(e.message)) throw e;
+    const reason = String(e.message).split('\n').map((l) => l.trim()).find((l) => MODEL_REJECTED.test(l)) || String(e.message).split('\n')[0];
+    rejectedModels.set(key, reason.slice(0, 300));
+    opts.onModelFallback?.(model, rejectedModels.get(key), true);
+    opts.onActivity?.(`Model ${model} refused. Using the default model`);
+    return runCLIOnline(id, prompt, { ...opts, model: 'default' });
+  }
 }
 async function runCLITry(id, prompt, opts = {}) {
   try { return await runCLIOnce(id, prompt, opts); }
@@ -792,6 +813,10 @@ function makeSpeaker(chat, send, signal) {
           }
         },
         onActivity: activity,
+        onModelFallback: (model, reason, first) => {
+          msg.model = 'default';
+          if (first) send({ type: 'note', text: `⚠️ ${nameOf(id)} can't use ${model} (${reason}). It answers with its default model instead. Pick another model in Settings.` });
+        },
         // What the AI shares of its reasoning: summary text (GPT) or a token count (Claude, Gemini).
         onThinking: ({ text, tokens }) => {
           activity('Reasoning');
