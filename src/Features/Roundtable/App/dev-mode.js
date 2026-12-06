@@ -647,14 +647,26 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
   }
 
   // ---------- one run: plan, build, test, review, check, fix ----------
-  async function run(chat, goal, user, signal) {
+  // resume: the run was cut off (Roundtable closed, the PC shut down or crashed). With a plan already made it skips
+  // planning, builds only the tasks not built yet and goes on from the round it was in; otherwise it starts over.
+  async function run(chat, goal, user, signal, { resume = false } = {}) {
     const dev = chat.dev;
     live.set(chat.id, chat);
     dev.answering = {};
     const before = await git(dev.repo, ['status', '--porcelain']);
-    set(chat, { goal, status: 'planning', round: 0, tasks: [], waiting: [dev.lead], lastTest: null, started: Date.now(), error: null });
+    const resuming = resume && dev.tasks?.length > 0 && !['planning', 'claiming'].includes(dev.status);
+    dev.resumes = resume ? (dev.resumes || 0) + 1 : 0;
+    if (resuming) {
+      for (const t of dev.tasks) if (t.status === 'working') t.status = 'waiting';
+      set(chat, { status: 'building', waiting: [], error: null });
+      post(chat, 'dev', 'Picking up where the run stopped.', { dev: 'note' });
+    } else {
+      if (resume) post(chat, 'dev', 'Starting the run again: it stopped before the plan was ready.', { dev: 'note' });
+      set(chat, { goal, status: 'planning', round: 0, tasks: [], waiting: [dev.lead], lastTest: null, started: Date.now(), error: null });
+    }
     const stopped = () => signal.aborted;
     try {
+     if (!resuming) {
       // 1. plan
       let planner = dev.lead;
       const planRaw = await callSwap(chat, dev.lead, () => planPrompt(chat, user), { write: false, purpose: 'plan', signal, what: 'planning',
@@ -685,10 +697,12 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
         dev.tasks = mergeByOwner(assigned).map((t) => ({ ...t, status: 'waiting' }));
         saveChat(chat, false);
       }
+     }
 
-      // 2. build, every owner at once
-      set(chat, { status: 'building', waiting: dev.tasks.map((t) => t.owner) });
-      await Promise.all(dev.tasks.map(async (task) => {
+      // 2. build, every owner at once (on a resume, only the tasks not built yet)
+      const toBuild = dev.tasks.filter((t) => !resuming || t.status === 'waiting');
+      set(chat, { status: 'building', waiting: toBuild.map((t) => t.owner) });
+      await Promise.all(toBuild.map(async (task) => {
         setTask(chat, task, { status: 'working', tried: [task.owner] });
         try {
           const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task), { write: true, purpose: 'build', signal, what: `"${task.title}"`,
@@ -712,7 +726,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
       let anyChange = false, check = null, lastRound = 0;
       const leftSeen = new Set();
       const testsFail = (t) => !!(t && !t.ok);
-      for (let round = 0; ; round++) {
+      for (let round = resuming ? (dev.round || 0) : 0; ; round++) {
         set(chat, { round }); lastRound = round;
         const { files: changed, left } = await stage(dev);
         const newLeft = left.filter((f) => !leftSeen.has(f));
@@ -822,11 +836,16 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
         'Look at the changes, then **Commit to branch** or **Discard**. Nothing is merged into your checkout.',
       ].filter(Boolean).join('\n\n'), { dev: 'summary', rounds: lastRound });
       saveRecord(dev);
+      dev.resumes = 0;
       set(chat, { status: 'ready', waiting: [], record: recordFor(dev.builders) });
     } catch (e) {
       if (!stopped()) { post(chat, 'dev', 'Dev run failed: ' + e.message, { dev: 'note', error: true }); set(chat, { status: 'failed', error: e.message, waiting: [] }); }
     } finally {
-      if (stopped()) { set(chat, { status: 'stopped', waiting: [] }); post(chat, 'dev', 'Stopped. Changes so far stay in the worktree.', { dev: 'note' }); }
+      if (stopped() && pausing.has(chat.id)) { // Roundtable is closing: not your stop, so it picks up when Roundtable opens again
+        set(chat, { status: 'paused', waiting: [] });
+        post(chat, 'dev', 'Paused while Roundtable is closed. It picks up from here when Roundtable opens again.', { dev: 'note' });
+      } else if (stopped()) { dev.resumes = 0; set(chat, { status: 'stopped', waiting: [] }); post(chat, 'dev', 'Stopped. Changes so far stay in the worktree.', { dev: 'note' }); }
+      pausing.delete(chat.id);
       // Canary: the AIs work in the worktree only. If your checkout changed during the run, say so.
       try {
         const after = await git(dev.repo, ['status', '--porcelain']);
@@ -841,6 +860,12 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
   }
 
   function stop(chatId) { for (const pid of procs.get(chatId) || []) kernel.kill(pid, 'stopped'); }
+  // Roundtable is closing: the runs it stops now are paused, not stopped, and resume next time.
+  const pausing = new Set();
+  function pauseAll() { for (const id of live.keys()) pausing.add(id); }
+  // A run that was cut off: paused on close, or still in a working stage because the PC shut down or Roundtable crashed.
+  const RESUME_LIMIT = 3;
+  const interrupted = (dev) => !!dev && (dev.status === 'paused' || STAGES.includes(dev.status));
 
   async function diff(dev) {
     const { left } = await stage(dev);
@@ -898,7 +923,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     return result;
   }
 
-  return { start, update, run, stop, steer, queue, unqueue, takeLeftover, isRunning, diff, commit, merge, test, discard };
+  return { start, update, run, stop, pauseAll, interrupted, RESUME_LIMIT, steer, queue, unqueue, takeLeftover, isRunning, diff, commit, merge, test, discard };
 }
 
 function suggestTestCmd(folder) {

@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const ADAPTERS = require('./adapters');
 const { createMemoryStore, learnMemory } = require('./automatic-memory');
+const { withNetworkRetry, createWakeWatch } = require('./network-retry');
 const { updateTopic } = require('./automatic-topic');
 const { copilotTotals, usageFromEvent, claudeQuota, createUsageLedger } = require('./usage-metrics');
 const { createScheduler, PRIORITY } = require('./process-scheduler');
@@ -87,7 +88,15 @@ const winArg = (a) => `"${String(a).replace(/[\r\n]+/g, ' ').replace(/["%^&|<>]/
 // An AI whose CLI blocked a tool it tried (Gemini's terminal) and then gave no answer is asked once more, told not to use it.
 const BLOCKED_RETRY = 'Your last try used a tool that is blocked here (a terminal command), so it ended with no answer. ' +
   'Do not run any commands, scripts or code this time. Work it out yourself and write your answer.';
-async function runCLI(id, prompt, opts = {}) {
+// The internet dropped, or the PC slept during the call: wait for the internet, then try again (a few times at most).
+const wakeWatch = createWakeWatch();
+const ASSUME_ONLINE = process.env.ROUNDTABLE_ASSUME_ONLINE ? async () => true : undefined; // tests only: skip the DNS check
+const NETWORK_TRIES = process.env.ROUNDTABLE_NETWORK_TRIES === undefined ? 3 : Number(process.env.ROUNDTABLE_NETWORK_TRIES);
+function runCLI(id, prompt, opts = {}) {
+  return withNetworkRetry(() => runCLITry(id, prompt, opts), { signal: opts.signal, tries: NETWORK_TRIES, sleptSince: wakeWatch.sleptSince, online: ASSUME_ONLINE,
+    onWaiting: () => opts.onActivity?.('Connection lost. Waiting for the internet, then trying again') });
+}
+async function runCLITry(id, prompt, opts = {}) {
   try { return await runCLIOnce(id, prompt, opts); }
   catch (e) {
     if (!e.blockedEmpty || opts.signal?.aborted) throw e;
@@ -1207,10 +1216,10 @@ async function runJob(job, { signal, late }) {
 // Dev mode: AIs plan, build in parallel, test and review each other's work in a git worktree (dev-mode.js).
 const devMode = createDevMode({ dataRoot: DATA_ROOT, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText });
 // One dev run. When it ends (not stopped), queued messages no AI read start the next run, like a message sent after it.
-function startDevRun(chat, goal) {
+function startDevRun(chat, goal, opts = {}) {
   const ac = new AbortController();
   running.set(chat.id, { abort: () => { ac.abort(); devMode.stop(chat.id); } });
-  devMode.run(chat, goal, USER_NAME, ac.signal).catch(() => {}).finally(() => {
+  devMode.run(chat, goal, USER_NAME, ac.signal, opts).catch(() => {}).finally(() => {
     running.delete(chat.id);
     if (ac.signal.aborted) return; // stopped: the queue waits for the next run you start
     const left = devMode.takeLeftover(chat);
@@ -1219,6 +1228,25 @@ function startDevRun(chat, goal) {
     saveChat(chat);
     startDevRun(chat, left.join('\n\n'));
   });
+}
+// When Roundtable opens: dev runs that were cut off (Roundtable closed, the PC shut down or crashed) pick up again.
+// A run that keeps getting cut off stops resuming after a few tries, so a crash cannot loop.
+function resumeDevRuns() {
+  for (const { id } of listChats()) {
+    const chat = loadChat(id);
+    if (!chat?.dev || !devMode.interrupted(chat.dev) || running.has(chat.id)) continue;
+    if (!chat.dev.goal || !fs.existsSync(chat.dev.worktree || '')) {
+      chat.dev.status = 'stopped'; chat.dev.waiting = [];
+      chat.messages.push({ id: newId(), who: 'dev', dev: 'note', t: Date.now(), text: 'This run stopped when Roundtable closed and cannot pick up again (its working copy is gone). Send a message to start a new one.' });
+      saveChat(chat, false); continue;
+    }
+    if ((chat.dev.resumes || 0) >= devMode.RESUME_LIMIT) {
+      chat.dev.status = 'stopped'; chat.dev.waiting = []; chat.dev.resumes = 0;
+      chat.messages.push({ id: newId(), who: 'dev', dev: 'note', t: Date.now(), error: true, text: `This run was cut off ${devMode.RESUME_LIMIT} times in a row, so it no longer picks up on its own. Changes so far stay in the worktree. Send a message to go on.` });
+      saveChat(chat, false); continue;
+    }
+    startDevRun(chat, chat.dev.goal, { resume: true });
+  }
 }
 const automations = createAutomations({
   file: path.join(DATA_ROOT, 'jobs.json'), runsFile: path.join(DATA_ROOT, 'job-runs.jsonl'), runJob,
@@ -1342,6 +1370,7 @@ const server = http.createServer(async (req, res) => {
     if (!local) return json(res, { error: 'forbidden' }, 403);
     backgroundQueue.length = 0; clearTimeout(backgroundTimer);
     for (const job of memoryJobs) job.abort();
+    devMode.pauseAll(); // dev runs are paused, not stopped: they pick up when Roundtable opens again
     for (const ac of running.values()) ac.abort(); // kills running AI CLIs
     automations.stop(); kernel.shutdown();
     for (const call of calls.values()) call.stop();
@@ -1749,7 +1778,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (running.has(chat.id) || kernel.isForegroundBusy(chat.id)) return json(res, { error: 'This chat is already running' }, 409);
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-cache' });
-      const send = (o) => { if (!res.writableEnded) res.write(JSON.stringify(o) + '\n'); };
+      const send = (o) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(o) + '\n'); };
       const followUps = new Set();
       const proc = kernel.spawn({ kind: 'turn', chatId: chat.id, purpose: 'reply',
         task: async ({ signal }) => {
@@ -1765,7 +1794,8 @@ const server = http.createServer(async (req, res) => {
           .finally(() => followUps.delete(job));
         followUps.add(job);
       } });
-      res.on('close', () => kernel.kill(proc.pid, 'disconnected'));
+      // The page went away (closed, reloaded, phone asleep, Wi-Fi dropped): the reply keeps going and is saved to the
+      // chat; the page picks it up when it is back. Only Stop (/stop) ends a reply.
       try { await proc.promise; }
       catch (e) { if (!proc.signal.aborted) send({ type: 'error', text: e.message }); }
       finally { running.delete(chat.id); }
@@ -1790,6 +1820,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`AI Roundtable running at http://localhost:${PORT}`);
   automations.start(Number(process.env.ROUNDTABLE_JOB_TICK_MS) || 30000);
+  try { resumeDevRuns(); } catch (e) { console.warn('Could not resume dev runs: ' + e.message); }
   if (!IS_LOCAL_ONLY) {
     const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
     for (const ip of ips) console.log(`  On your phone (same Wi-Fi or Tailscale): http://${ip}:${PORT}`);
