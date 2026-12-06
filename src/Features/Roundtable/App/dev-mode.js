@@ -38,8 +38,9 @@ function cleanPath(p) {
 // Kinds of task, so the track record can say what each AI does best.
 const KINDS = ['ui', 'server', 'tests', 'docs', 'refactor', 'bugfix', 'research', 'other'];
 const cleanKind = (k) => { const s = String(k || '').toLowerCase().trim(); return KINDS.includes(s) ? s : 'other'; };
-// AIs whose write mode is limited to the worktree (checked by hand). Other CLIs can't join a dev team yet.
-const DEV_BUILDERS = ['claude', 'gpt', 'gemini'];
+// AIs whose write mode is limited to the worktree or linked folder (checked by hand: Claude file tools, Codex
+// workspace-write, Gemini accept-edits + sandbox, Grok path-scoped Edit/Write rules). Other CLIs can't join a dev team yet.
+const DEV_BUILDERS = ['claude', 'gpt', 'gemini', 'grok'];
 
 // Fenced code blocks, Markdown style: a fence is a line that starts (after at most 3 spaces) with ``` or ~~~,
 // and the block ends at a later line holding only a fence of the same kind and at least the same length, or at the
@@ -295,7 +296,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     const root = path.resolve(top.out.trim());
     const head = await git(root, ['rev-parse', 'HEAD']);
     if (head.code) throw Object.assign(new Error('The repository has no commits yet. Make one commit first.'), { status: 400 });
-    const team = [...new Set((builders.length ? builders : DEV_BUILDERS).filter(canBuild))];
+    const team = [...new Set((builders.length ? builders : DEV_BUILDERS.filter((id) => id !== 'grok')).filter(canBuild))];
     if (!team.length) throw Object.assign(new Error('Choose at least one AI: ' + DEV_BUILDERS.filter(canBuild).map((id) => names[id]).join(', ') + '.'), { status: 400 });
     const id = newId();
     const branch = 'roundtable/dev-' + id;
@@ -649,7 +650,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     if (task.status === 'failed' || task.status === 'no changes') return;
     const pool = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
     const others = pool.filter((id) => id !== task.owner);
-    const by = [...others, ...reviewTeam(dev.reviewers).filter(id => !isOut(id))];
+    const by = [...new Set([...others, ...reviewTeam(dev.reviewers).filter((id) => !isOut(id) && id !== task.owner)])];
     if (!by.length) by.push(task.owner);
     setTask(chat, task, { reviewer: by[0], reviews: [], status: 'in review' });
     set(chat, { waiting: [...new Set([...dev.waiting, ...by])] });

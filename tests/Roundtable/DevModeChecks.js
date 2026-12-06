@@ -645,5 +645,41 @@ let server;
   assert(/async function send\(text,\s*attachments\s*=\s*\[\]\)\s*\{[\s\S]{0,140}if\s*\(\s*chat\?\.dev\s*\)\s*return\s+devRun\(text,\s*attachments\)/.test(uiHtml), 'send routes dev chats to devRun');
   assert(/async function devRun\(text,\s*attachments\s*=\s*\[\]\)\s*\{[\s\S]{0,400}\/dev\/run/.test(uiHtml), 'devRun posts to /dev/run');
 
+  // 7f) Grok dev builder: worktree-scoped write args, stream-json parsing, DEV_BUILDERS, and Setup opt-in.
+  const { DEV_BUILDERS } = require(path.join(fixture, 'dev-mode.js'));
+  const { EXTRA_ADAPTERS, grokWriteRules } = require(path.join(fixture, 'cli-adapters.js'));
+  const W = 'C:\\wt\\abc';
+  const allowValues = (args) => args.flatMap((v, i) => (v === '--allow' ? [args[i + 1]] : []));
+  const wArgs = EXTRA_ADAPTERS.grok.args({ write: true, workdir: W, promptFile: 'p.md' });
+  assert.equal(EXTRA_ADAPTERS.grok.devTeam, true, 'grok has devTeam enabled');
+  assert.deepEqual(allowValues(wArgs), [`Edit(${W}\\**)`, `Write(${W}\\**)`, 'Read'], 'write args have exact worktree-scoped allow rules');
+  assert.deepEqual(grokWriteRules(W), [`Edit(${W}\\**)`, `Write(${W}\\**)`, 'Read'], 'grokWriteRules returns the three --allow values');
+  assert(!wArgs.includes('Edit') && !wArgs.includes('Write'), 'no arg equals bare Edit or Write');
+  assert(allowValues(wArgs).every((v) => !/^(Edit|Write)$/i.test(String(v))), 'no --allow value is bare Edit or Write');
+  assert(wArgs.every((a) => !/bash|shell/i.test(String(a))), 'no arg mentions Bash or shell');
+  assert(!wArgs.includes('--permission-mode') && !wArgs.includes('--sandbox'), 'write args omit --permission-mode and --sandbox');
+  assert.equal(wArgs[wArgs.indexOf('--output-format') + 1], 'stream-json', 'write args use stream-json');
+  assert.equal(wArgs[wArgs.indexOf('--cwd') + 1], W, 'write args pass --cwd W');
+  const wTrailArgs = EXTRA_ADAPTERS.grok.args({ write: true, workdir: W + '\\', promptFile: 'p.md' });
+  assert.deepEqual(allowValues(wTrailArgs), allowValues(wArgs), 'trailing backslash gives the same allow rules');
+  assert.deepEqual(grokWriteRules(W + '\\'), grokWriteRules(W), 'grokWriteRules strips trailing backslash');
+  assert.deepEqual(grokWriteRules(W + '/'), grokWriteRules(W), 'grokWriteRules strips trailing slash');
+  const noDirWriteArgs = EXTRA_ADAPTERS.grok.args({ write: true, promptFile: 'p.md' });
+  const readArgs = EXTRA_ADAPTERS.grok.args({ write: false, promptFile: 'p.md' });
+  const readDirArgs = EXTRA_ADAPTERS.grok.args({ write: false, workdir: W, promptFile: 'p.md' });
+  assert.deepEqual(noDirWriteArgs, readArgs, 'write:true with no targetDir falls back to read-only args');
+  for (const rArgs of [readArgs, readDirArgs]) {
+    assert.equal(rArgs[rArgs.indexOf('--permission-mode') + 1], 'plan', 'read-only args keep --permission-mode plan');
+    assert(!rArgs.includes('--allow'), 'read-only args contain no --allow');
+  }
+  assert(DEV_BUILDERS.includes('grok'), 'DEV_BUILDERS includes grok');
+  assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'result', result: 'All done.' }), { final: 'All done.' });
+  assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'result', is_error: true, result: 'permission required' }), { error: 'permission required' });
+  assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'error', error: { message: 'bad request' } }), { error: 'bad request' });
+  assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'text', data: 'hi' }), { delta: 'hi' });
+  assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'text', text: 'hi' }), { delta: 'hi' });
+  assert(/d\.builders\s*\|\|\s*ids\.filter\(\s*\(?\s*id\s*\)?\s*=>\s*id\s*!==\s*'grok'\s*\)/.test(uiHtml), 'Grok is opt-in in Setup builders');
+  assert(/rev\.closest\('label'\)\.hidden\s*=\s*asBuilder/.test(uiHtml), 'Setup hides Grok reviewer when checked as builder');
+
   console.log('Dev mode checks passed.');
 })().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { try { server?.kill(); } catch { } });

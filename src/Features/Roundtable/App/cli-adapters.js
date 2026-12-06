@@ -23,6 +23,7 @@ function parseStreamEvent(o, fallbackError = 'CLI error') {
   if (o.type === 'content' && typeof o.chunk === 'string') return { delta: o.chunk };
   if (o.type === 'text' && typeof o.data === 'string') return { delta: o.data }; // Grok streaming-json
   if (o.type === 'text' && typeof o.part?.text === 'string') return { delta: o.part.text };
+  if (o.type === 'text' && typeof o.text === 'string' && o.stopReason === undefined && o.sessionId === undefined) return { delta: o.text };
   if (o.type === 'assistant' && Array.isArray(o.message?.content)) {
     const hasTool = o.message.content.some((c) => c?.type === 'tool_use');
     const thinking = o.message.content.map((c) => (c?.type === 'thinking' && typeof c?.thinking === 'string' ? c.thinking : '')).join('');
@@ -137,14 +138,21 @@ async function checkExtraSignIn(id, { runExec, env = process.env, homeDir = os.h
   return null;
 }
 
+// Path-scoped allow rules for Grok write mode: restricts Edit/Write to `dir` (no bare Edit/Write, no Bash/shell).
+function grokWriteRules(dir) {
+  const cleanDir = String(dir || '').replace(/[\\/]+$/, '');
+  return [`Edit(${cleanDir}\\**)`, `Write(${cleanDir}\\**)`, 'Read'];
+}
+
 const EXTRA_ADAPTERS = {
-  // Security: extra CLIs lack a built-in workspace-only write sandbox, so `devTeam: false` keeps them
-  // off dev build/edit teams and no write/shell auto-approval flags are ever passed (chat/read-only only).
+  // Security: Grok supports `devTeam: true` only because write mode restricts edits via path-scoped `--allow` rules
+  // to the worktree or linked folder with no shell; bare `Edit`/`Write` rules are forbidden because they let Grok
+  // write outside the folder. Other extra CLIs below lack a workspace-only write sandbox (`devTeam: false`).
   grok: {
     name: 'Grok',
     short: 'Gr',
     color: '#6366f1',
-    devTeam: false,
+    devTeam: true,
     canReadFolder: true,
     strengths: 'fast synthesis, real-time web and X context, direct pragmatic coding and debugging',
     cmd: 'grok',
@@ -154,11 +162,25 @@ const EXTRA_ADAPTERS = {
     efforts: ['default', 'low', 'medium', 'high'],
     supportsSystem: false,
     // Grok's -p takes the prompt as an argument, so the prompt goes in a file instead.
-    // Its --sandbox is not enforced on Windows, so tools are limited to reading: no terminal, no writes, no web.
-    // streaming-messages-json separates intermediate pre-tool commentary from the final `result` reply.
+    // Its --sandbox is not enforced on Windows and --permission-mode acceptEdits is ignored headless.
+    // Read-only mode uses streaming-messages-json and plan/read tools; write mode uses stream-json + path-scoped rules.
     promptFile: true,
-    args: ({ model, folder, workdir, promptFile }) => {
-      const targetDir = workdir || folder;
+    args: ({ model, folder, workdir, promptFile, write }) => {
+      const rawDir = workdir || folder;
+      const targetDir = rawDir ? String(rawDir).replace(/[\\/]+$/, '') : '';
+      if (write && targetDir) {
+        // Security: in write mode, writes are limited by path-scoped allow rules to the worktree or linked folder;
+        // there is no shell; and bare Edit/Write rules are forbidden because they let Grok write outside the folder.
+        return [
+          '--no-auto-update',
+          ...(promptFile ? ['--prompt-file', promptFile] : ['-p']),
+          '--output-format', 'stream-json',
+          ...grokWriteRules(targetDir).flatMap((rule) => ['--allow', rule]),
+          '--no-subagents', '--no-memory', '--disable-web-search',
+          '--cwd', targetDir,
+          ...opt('-m', model),
+        ];
+      }
       return [
         '--no-auto-update',
         ...(promptFile ? ['--prompt-file', promptFile] : ['-p']),
@@ -167,7 +189,7 @@ const EXTRA_ADAPTERS = {
         '--tools', 'read_file,list_dir,grep',
         '--disallowed-tools', 'use_tool,search_tool',
         '--no-subagents', '--no-memory', '--disable-web-search',
-        ...(targetDir ? ['--cwd', targetDir] : []),
+        ...(rawDir ? ['--cwd', rawDir] : []),
         ...opt('-m', model),
       ];
     },
@@ -328,6 +350,7 @@ module.exports = {
   EXTRA_ADAPTERS,
   EXTRA_SIGNIN_HINTS,
   parseStreamEvent,
+  grokWriteRules,
   readGrokAuthFile,
   parseGrokAbout,
   checkGrokAuth,

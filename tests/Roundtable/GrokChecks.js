@@ -15,17 +15,26 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
   assert.deepEqual(grokAdapter.listModels, ['models']);
 
   // Verified live against Grok 1.0.100: -p takes the prompt as an argument, so Roundtable passes a prompt file;
-  // its --sandbox is not enforced on Windows, so tools are limited to reading.
+  // its --sandbox is not enforced on Windows, so read-only mode limits tools to reading and write mode uses path-scoped --allow rules.
   assert.equal(grokAdapter.promptFile, true);
   const readOnlyArgs = grokAdapter.args({ model: 'default', workdir: undefined, write: false, promptFile: 'C:\\tmp\\prompt.md' });
   assert.deepEqual(readOnlyArgs, ['--no-auto-update', '--prompt-file', 'C:\\tmp\\prompt.md', '--output-format', 'streaming-messages-json', '--permission-mode', 'plan', '--tools', 'read_file,list_dir,grep', '--disallowed-tools', 'use_tool,search_tool', '--no-subagents', '--no-memory', '--disable-web-search']);
   assert.ok(!readOnlyArgs.join(' ').includes('run_terminal'), 'Grok must not get its terminal tool.');
-  assert.equal(grokAdapter.devTeam, false, 'Grok must remain off dev write teams.');
+  assert.equal(grokAdapter.devTeam, true, 'Grok may join dev teams only with worktree-scoped rules');
 
   const devTurnArgs = grokAdapter.args({ model: 'grok-4.7', workdir: 'C:\\worktree', write: true, promptFile: 'p.md' });
-  assert.deepEqual(devTurnArgs, ['--no-auto-update', '--prompt-file', 'p.md', '--output-format', 'streaming-messages-json', '--permission-mode', 'plan', '--tools', 'read_file,list_dir,grep', '--disallowed-tools', 'use_tool,search_tool', '--no-subagents', '--no-memory', '--disable-web-search', '--cwd', 'C:\\worktree', '-m', 'grok-4.7']);
+  assert.deepEqual(devTurnArgs, ['--no-auto-update', '--prompt-file', 'p.md', '--output-format', 'stream-json', '--allow', 'Edit(C:\\worktree\\**)', '--allow', 'Write(C:\\worktree\\**)', '--allow', 'Read', '--no-subagents', '--no-memory', '--disable-web-search', '--cwd', 'C:\\worktree', '-m', 'grok-4.7']);
+  assert.ok(!devTurnArgs.includes('--permission-mode'), 'Grok write mode must not pass --permission-mode.');
+  assert.ok(!devTurnArgs.includes('--sandbox'), 'Grok write mode must not pass --sandbox.');
+  assert.ok(devTurnArgs.every((a) => !/bash|shell/i.test(String(a))), 'Grok write mode must not pass any Bash/shell rule.');
   const folderArgs = grokAdapter.args({ model: 'default', folder: 'C:\\proj', promptFile: 'p.md' });
   assert.equal(folderArgs[folderArgs.indexOf('--cwd') + 1], 'C:\\proj', 'Grok uses --cwd for linked workspace folders');
+  const folderWriteArgs = grokAdapter.args({ model: 'default', folder: 'C:\\proj', write: true, promptFile: 'p.md' });
+  assert.deepEqual(
+    folderWriteArgs.flatMap((v, i) => (v === '--allow' ? [folderWriteArgs[i + 1]] : [])),
+    ['Edit(C:\\proj\\**)', 'Write(C:\\proj\\**)', 'Read'],
+    'Grok write mode scopes Edit/Write rules to linked workspace folders'
+  );
   assert.equal(grokAdapter.canReadFolder, true);
   assert.deepEqual(parseGrokLine({ type: 'text', data: 'Hi' }), { delta: 'Hi' }, 'Grok streaming-json text events');
   assert.deepEqual(parseGrokLine({ type: 'assistant', message: { content: [{ type: 'text', text: "I'll inspect the files first." }, { type: 'tool_use', name: 'read_file' }] } }), undefined, 'Pre-tool narration is withheld from final text');

@@ -15,7 +15,7 @@ const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metr
   for (const id of expectedIds) {
     const adapter = EXTRA_ADAPTERS[id];
     assert.ok(adapter.name && adapter.short && adapter.color && adapter.cmd, `Missing metadata for ${id}`);
-    assert.equal(adapter.devTeam, false, `${id} must stay off dev write teams`);
+    assert.equal(adapter.devTeam, id === 'grok', id === 'grok' ? 'grok may join dev teams only with worktree-scoped rules' : `${id} must stay off dev write teams`);
     assert.ok(typeof EXTRA_SIGNIN_HINTS[id] === 'string' && EXTRA_SIGNIN_HINTS[id].length > 0, `Missing sign-in hint for ${id}`);
     for (const writeFlag of [false, true]) {
       const args = adapter.args({ model: 'default', effort: 'default', write: writeFlag });
