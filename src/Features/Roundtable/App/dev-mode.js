@@ -222,14 +222,15 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
 
   // ---------- one AI call, as a kernel process with access to the worktree ----------
   function call(chat, id, prompt, { write, purpose, signal }) {
+    if (signal?.aborted) return Promise.reject(new Error('stopped'));
     const settings = chat.settings?.participants?.[id] || {};
     const proc = kernel.spawn({ kind: 'dev', priority: PRIORITY.FOREGROUND, chatId: `${chat.id}:${purpose}:${id}:${newId()}`, parentChatId: chat.id, purpose: `${purpose} (${names[id]})`,
       task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev' }) });
     if (!procs.has(chat.id)) procs.set(chat.id, new Set());
     procs.get(chat.id).add(proc.pid);
     const onAbort = () => kernel.kill(proc.pid, 'stopped');
-    signal.addEventListener('abort', onAbort, { once: true });
-    return proc.promise.finally(() => { procs.get(chat.id)?.delete(proc.pid); signal.removeEventListener('abort', onAbort); });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    return proc.promise.finally(() => { procs.get(chat.id)?.delete(proc.pid); signal?.removeEventListener('abort', onAbort); });
   }
 
   // Like call(), but an AI that is (or runs) out of its limit hands the work to another builder.
@@ -246,7 +247,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
         }
       }
       try { return await call(chat, who, makePrompt(who), opts); }
-      catch (e) { if (opts.signal.aborted || !isOut(who) || tries >= 2) throw e; }
+      catch (e) { if (opts.signal?.aborted || !isOut(who) || !liveTeam(chat.dev).some((x) => x !== who) || tries >= 2) throw e; }
     }
   }
 
@@ -266,8 +267,8 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     const s = await git(dev.worktree, ['status', '--porcelain', '-uall']);
     return s.out.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop().replace(/\\/g, '/'));
   }
-  async function diffOf(dev, files) {
-    await git(dev.worktree, ['add', '-A']);
+  async function diffOf(dev, files, { stage = true } = {}) {
+    if (stage) await git(dev.worktree, ['add', '-A']);
     const args = ['diff', '--cached', '--no-color', dev.base, ...(files?.length ? ['--', ...files] : [])];
     const d = await git(dev.worktree, args);
     return d.out.length > MAX_DIFF ? d.out.slice(0, MAX_DIFF) + '\n... (diff cut; open the files to see the rest)' : d.out;
@@ -275,16 +276,28 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
 
   function runTests(dev, signal) {
     if (!dev.testCmd) return Promise.resolve(null);
+    if (signal?.aborted) return Promise.resolve({ code: 1, ok: false, tail: '', ms: 0, t: Date.now() });
     return new Promise((resolve) => {
       const started = Date.now();
       const child = spawn(dev.testCmd, { cwd: dev.worktree, shell: true, windowsHide: true, env: { ...process.env, NO_COLOR: '1' } });
-      let out = '';
+      let out = '', settled = false;
       const keep = (d) => { out += d; if (out.length > 200000) out = out.slice(-100000); };
       child.stdout.on('data', keep); child.stderr.on('data', keep);
-      const stop = () => { try { if (IS_WIN) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }); else child.kill(); } catch { } };
+      const stop = () => {
+        try {
+          if (IS_WIN && child?.pid) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }).on('error', () => {});
+          else child?.kill();
+        } catch { }
+      };
       const timer = setTimeout(() => { out += '\n(Stopped: tests ran longer than ' + TEST_TIMEOUT_MS / 60000 + ' minutes.)'; stop(); }, TEST_TIMEOUT_MS);
-      signal.addEventListener('abort', stop, { once: true });
-      const done = (code) => { clearTimeout(timer); signal.removeEventListener('abort', stop); resolve({ code, ok: code === 0, tail: out.slice(-3500).trim(), ms: Date.now() - started, t: Date.now() }); };
+      signal?.addEventListener('abort', stop, { once: true });
+      const done = (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
+        resolve({ code, ok: code === 0, tail: out.slice(-3500).trim(), ms: Date.now() - started, t: Date.now() });
+      };
       child.on('error', (e) => { out += e.message; done(1); });
       child.on('close', (code) => done(code ?? 1));
     });
@@ -383,7 +396,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       if (stopped()) return;
       const team = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
       const claimMode = dev.pick === 'claim' && team.length > 1;
-      const plan = parsePlan(planRaw, dev.builders, dev.lead, { claim: claimMode });
+      const plan = parsePlan(planRaw, dev.builders, planner, { claim: claimMode });
       const fresh = (t) => ({ id: newId(), ...t, status: 'waiting', summary: '', verdict: null, firstVerdict: null, reviewer: null, fixRounds: 0 });
       dev.tasks = plan.tasks.map(fresh);
       dev.commitMessage = plan.commitMessage || goal.slice(0, 72);
@@ -395,8 +408,10 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
         set(chat, { status: 'claiming', waiting: [...team] });
         const bids = {};
         await Promise.all(team.map(async (id) => {
+          if (stopped()) return;
           try { bids[id] = parseClaims(await call(chat, id, claimPrompt(chat, id), { write: false, purpose: 'claim', signal }), dev.tasks.length); }
           catch { bids[id] = []; }
+          if (stopped()) return;
           set(chat, { waiting: dev.waiting.filter((w) => w !== id) });
         }));
         if (stopped()) return;
@@ -408,12 +423,14 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
       }
 
       // 2. build, every owner at once
-      set(chat, { status: 'building', waiting: dev.tasks.map((t) => t.owner) });
+      const waitingFor = (list, status, key = 'owner') => [...new Set(list.filter((t) => t.status === status).map((t) => t[key]))];
+      for (const task of dev.tasks) task.status = 'working';
+      const workingWaiting = () => waitingFor(dev.tasks, 'working');
+      set(chat, { status: 'building', waiting: workingWaiting() });
       await Promise.all(dev.tasks.map(async (task) => {
-        setTask(chat, task, { status: 'working' });
         try {
           const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task), { write: true, purpose: 'build', signal, what: `"${task.title}"`,
-            busy: dev.tasks.map((t) => t.owner), onSwap: (sub) => { set(chat, { waiting: [...new Set(dev.waiting.map((w) => (w === task.owner ? sub : w)))] }); setTask(chat, task, { owner: sub }); } });
+            busy: dev.tasks.map((t) => t.owner), onSwap: (sub) => { setTask(chat, task, { owner: sub }); set(chat, { waiting: workingWaiting() }); } });
           if (stopped()) return;
           dev.notes.push(...notesFrom(task.owner, reply, names));
           setTask(chat, task, { status: 'built', summary: reply });
@@ -423,7 +440,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
           setTask(chat, task, { status: 'failed', summary: e.message });
           post(chat, task.owner, e.message, { dev: 'build', task: task.title, error: true });
         }
-        set(chat, { waiting: dev.waiting.filter((id) => id !== task.owner) });
+        if (!stopped()) set(chat, { waiting: workingWaiting() });
       }));
       if (stopped()) return;
 
@@ -432,6 +449,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
         set(chat, { round });
         // claims: flag files nobody owns, so reviewers and you can see them
         const changed = await changedFiles(dev);
+        if (stopped()) return;
         const owned = new Set(dev.tasks.flatMap((t) => t.files));
         const strays = dev.tasks.some((t) => !t.files.length) ? [] : changed.filter((f) => !owned.has(f));
         if (strays.length) post(chat, 'dev', `Changed files no task claimed: ${strays.map((f) => '`' + f + '`').join(', ')}. Reviewers will check them.`, { dev: 'claims' });
@@ -450,18 +468,27 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
 
         // 4. review: each task by a different AI, all at once
         const reviewable = dev.tasks.filter((t) => t.status !== 'failed' || t.files.length);
-        set(chat, { status: 'reviewing', waiting: [] });
-        await Promise.all(reviewable.map(async (task, i) => {
-          const pool = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
-          const others = pool.filter((id) => id !== task.owner);
-          let reviewer = others.length ? others[(Math.max(0, pool.indexOf(task.owner)) + i) % others.length] : task.owner;
-          setTask(chat, task, { reviewer, status: 'in review' });
-          set(chat, { waiting: [...new Set([...dev.waiting, reviewer])] });
+        const reviewPool = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
+        for (let i = 0; i < reviewable.length; i++) {
+          const task = reviewable[i];
+          const others = reviewPool.filter((id) => id !== task.owner);
+          task.reviewer = others.length ? others[(Math.max(0, reviewPool.indexOf(task.owner)) + i) % others.length] : task.owner;
+          task.status = 'in review';
+        }
+        const reviewWaiting = () => waitingFor(reviewable, 'in review', 'reviewer');
+        set(chat, { status: 'reviewing', waiting: reviewWaiting() });
+        if (reviewable.length) {
+          await git(dev.worktree, ['add', '-A']);
+          if (stopped()) return;
+        }
+        await Promise.all(reviewable.map(async (task) => {
+          let reviewer = task.reviewer;
           const files = task.files.length ? [...task.files, ...strays] : [];
-          const diff = await diffOf(dev, files);
+          const diff = await diffOf(dev, files, { stage: false });
+          if (stopped()) return;
           try {
             const reply = await callSwap(chat, reviewer, () => reviewPrompt(chat, task, diff, test), { write: false, purpose: 'review', signal, what: `the review of "${task.title}"`,
-              busy: [task.owner], onSwap: (sub) => { reviewer = sub; setTask(chat, task, { reviewer: sub }); } });
+              busy: [task.owner], onSwap: (sub) => { reviewer = sub; setTask(chat, task, { reviewer: sub }); set(chat, { waiting: reviewWaiting() }); } });
             if (stopped()) return;
             const verdict = parseVerdict(reply);
             if (verdict === 'invalid') {
@@ -477,6 +504,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
             setTask(chat, task, { verdict: 'failed', review: '', status: 'review failed', firstVerdict: task.firstVerdict || 'failed' });
             post(chat, reviewer, 'Review failed: ' + e.message, { dev: 'review', task: task.title, error: true });
           }
+          if (!stopped()) set(chat, { waiting: reviewWaiting() });
         }));
         if (stopped()) return;
 
@@ -484,9 +512,13 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
         const testsFailed = test && !test.ok;
         const toFix = dev.tasks.filter((t) => t.verdict === 'changes' || t.status === 'failed' || testsFailed);
         if (!toFix.length || round >= dev.rounds) break;
-        set(chat, { status: 'fixing', waiting: toFix.map((t) => t.owner) });
+        for (const task of toFix) {
+          task.status = 'fixing';
+          task.fixRounds = (task.fixRounds || 0) + 1;
+        }
+        const fixingWaiting = () => waitingFor(toFix, 'fixing');
+        set(chat, { status: 'fixing', waiting: fixingWaiting() });
         await Promise.all(toFix.map(async (task) => {
-          setTask(chat, task, { status: 'fixing', fixRounds: (task.fixRounds || 0) + 1 });
           const extra = [
             task.verdict === 'changes' ? `Review notes from ${names[task.reviewer]}:\n${String(task.review).slice(0, 4000)}` : '',
             testsFailed ? `The tests failed (${dev.testCmd}). Output:\n${test.tail.slice(-2500)}\nFix the failures caused by your files; if a failure is in another AI's file, say so with "@Name:".` : '',
@@ -494,7 +526,7 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
           ].filter(Boolean).join('\n\n');
           try {
             const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task, extra), { write: true, purpose: 'fix', signal, what: `the fixes for "${task.title}"`,
-              busy: toFix.map((t) => t.owner), onSwap: (sub) => setTask(chat, task, { owner: sub }) });
+              busy: toFix.map((t) => t.owner), onSwap: (sub) => { setTask(chat, task, { owner: sub }); set(chat, { waiting: fixingWaiting() }); } });
             if (stopped()) return;
             dev.notes.push(...notesFrom(task.owner, reply, names));
             setTask(chat, task, { status: 'built', summary: reply, verdict: null });
@@ -504,12 +536,18 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
             setTask(chat, task, { status: 'failed', summary: e.message });
             post(chat, task.owner, e.message, { dev: 'fix', task: task.title, error: true });
           }
+          if (!stopped()) set(chat, { waiting: fixingWaiting() });
         }));
         if (stopped()) return;
       }
 
       // 6. hand over to you
+      if (anyChange) {
+        await git(dev.worktree, ['add', '-A']);
+        if (stopped()) return;
+      }
       const stat = (await git(dev.worktree, ['diff', '--cached', '--stat', dev.base])).out.trim();
+      if (stopped()) return;
       const open = dev.tasks.filter((t) => t.verdict === 'changes' || t.status === 'failed');
       const unreviewed = dev.tasks.filter((t) => !open.includes(t) && t.verdict !== 'approve'); // invalid, failed or no review
       const allApproved = anyChange && dev.tasks.length > 0 && dev.tasks.every((t) => t.verdict === 'approve' && t.status !== 'failed');
@@ -531,7 +569,11 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
     } catch (e) {
       if (!stopped()) { post(chat, 'dev', 'Dev run failed: ' + e.message, { dev: 'note', error: true }); set(chat, { status: 'failed', error: e.message, waiting: [] }); }
     } finally {
-      if (stopped()) { set(chat, { status: 'stopped', waiting: [] }); post(chat, 'dev', 'Stopped. Changes so far stay in the worktree.', { dev: 'note' }); }
+      if (stopped()) {
+        for (const t of dev.tasks) if (['working', 'in review', 'fixing'].includes(t.status)) t.status = 'stopped';
+        set(chat, { status: 'stopped', waiting: [] });
+        post(chat, 'dev', 'Stopped. Changes so far stay in the worktree.', { dev: 'note' });
+      }
       // Canary: the AIs work in the worktree only. If your checkout changed during the run, say so.
       const after = await git(dev.repo, ['status', '--porcelain']);
       if (!before.code && !after.code && before.out !== after.out) {
@@ -589,12 +631,18 @@ First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered poin
   async function test(chat, signal) {
     const dev = chat.dev;
     if (!dev.testCmd) throw Object.assign(new Error('Set a test command in Setup first.'), { status: 400 });
+    const prevStatus = dev.status && dev.status !== 'testing' ? dev.status : (dev.commits?.length ? 'committed' : 'ready');
     set(chat, { status: 'testing', waiting: [] });
     const result = await runTests(dev, signal);
+    if (signal?.aborted) {
+      post(chat, 'dev', 'Tests stopped.', { dev: 'note' });
+      set(chat, { status: prevStatus, waiting: [] });
+      return result;
+    }
     dev.lastTest = result;
     post(chat, 'dev', (result.ok ? 'Tests passed' : `Tests failed (exit ${result.code})`) +
       (result.tail ? '\n```\n' + result.tail.slice(-2500) + '\n```' : ''), { dev: 'test', ok: result.ok });
-    set(chat, { status: dev.commits?.length ? 'committed' : 'ready', waiting: [] });
+    set(chat, { status: prevStatus, waiting: [] });
     return result;
   }
 

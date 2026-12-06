@@ -1,7 +1,7 @@
 // Dev mode: AIs plan, build in parallel inside a git worktree, run tests, review each other, fix, and hand the diff to
 // the user to commit or discard. All AIs are simulated by a fake CLI that edits files in its working folder.
 // Run: node tests/Roundtable/DevModeChecks.js
-const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), net = require('node:net');
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), net = require('node:net'), http = require('node:http');
 const { spawn, execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const appSource = path.resolve(__dirname, '../../src/Features/Roundtable/App');
@@ -28,8 +28,11 @@ const [id, mode] = process.argv.slice(2);
 if (mode==='auth') { console.log(JSON.stringify({loggedIn:true})); process.exit(0); }
 let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
   fs.appendFileSync(path.join(${JSON.stringify(fixture)},'prompts.log'), id+' '+mode+' cwd='+process.cwd()+'\\n'+input+'\\n=====\\n');
-  const wait = input.includes('SLOW') ? 4000 : 0;
+  const slow = input.includes('SLOWBUILD') ? input.includes('Your task:') : input.includes('SLOW');
+  const wait = slow ? 4000 : 0;
+  const late = slow ? setTimeout(() => fs.writeFileSync('late-write.txt', 'still alive'), 1200) : null;
   setTimeout(() => {
+    clearTimeout(late);
     if (input.includes('plan the work')) {
       if (mode !== 'read') { console.log('planner should be read-only'); return; }
       const claim = input.includes('Leave "owner" out');
@@ -139,6 +142,9 @@ let server;
   assert.equal(onDemandTest.dev.status, 'committed');
   const merged = await api('/api/chats/' + chat.id + '/dev/merge', 'POST');
   assert.equal(merged.dev.status, 'merged');
+  const mergedTest = await api('/api/chats/' + chat.id + '/dev/test', 'POST');
+  assert.equal(mergedTest.ok, true, 'on-demand dev test on merged session succeeds');
+  assert.equal(mergedTest.dev.status, 'merged', 'dev test on merged session preserves merged status');
   assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'A1', 'merged changes reach main repo checkout');
   assert.equal(fs.readFileSync(path.join(repo, 'b.txt'), 'utf8'), 'B2');
   const inspectInfo = await api('/api/workspace/inspect?folder=' + encodeURIComponent(repo));
@@ -152,10 +158,94 @@ let server;
   await api('/api/chats/' + chat.id + '/dev/stop', 'POST');
   const halted = await settle(chat.id);
   assert.equal(halted.dev.status, 'stopped');
+  assert.deepEqual(halted.dev.waiting, []);
+  await delay(1500);
+  assert(!fs.existsSync(path.join(dev.worktree, 'late-write.txt')), 'stopped CLI must not keep running or write files');
+
+  // 5b) Stop while tasks are working: in-flight working tasks become stopped and dev.waiting clears.
+  await call('/api/chats/' + chat.id + '/dev/run', 'POST', { text: 'SLOWBUILD change' });
+  for (let i = 0; i < 100; i++) {
+    const cur = await api('/api/chats/' + chat.id);
+    if (cur.dev.status === 'building' && cur.dev.tasks.some((t) => t.status === 'working')) break;
+    await delay(50);
+  }
+  await api('/api/chats/' + chat.id + '/dev/stop', 'POST');
+  const haltedBuild = await settle(chat.id);
+  assert.equal(haltedBuild.dev.status, 'stopped');
+  assert.deepEqual(haltedBuild.dev.waiting, [], 'stop clears dev.waiting');
+  assert(haltedBuild.dev.tasks.length > 0 && haltedBuild.dev.tasks.every((t) => t.status === 'stopped'), 'in-flight working tasks are marked stopped');
+  await delay(1500);
+  assert(!fs.existsSync(path.join(dev.worktree, 'late-write.txt')), 'stopped build CLIs must not write files');
+
   fs.writeFileSync(path.join(dev.worktree, 'scratch.txt'), 'leftover');
   await api('/api/chats/' + chat.id + '/dev/discard', 'POST');
   assert(!fs.existsSync(path.join(dev.worktree, 'scratch.txt')), 'discard cleans the worktree');
   assert(fs.existsSync(path.join(dev.worktree, 'a.txt')), 'committed work stays');
+
+  // 5c) Deleting a running chat aborts it and does not resurrect its file.
+  const delChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 0 });
+  const delFile = path.join(data, 'chats', delChat.id + '.json');
+  assert(fs.existsSync(delFile), 'chat file created before delete');
+  assert.equal((await call('/api/chats/' + delChat.id + '/dev/run', 'POST', { text: 'SLOW delete' })).status, 202);
+  await delay(400);
+  await api('/api/chats/' + delChat.id, 'DELETE');
+  assert.equal((await call('/api/chats/' + delChat.id)).status, 404, 'deleted chat returns 404 immediately');
+  assert(!fs.existsSync(delFile), 'deleted chat file is removed');
+  await delay(1500);
+  assert(!fs.existsSync(delFile), 'stopped run must not resurrect deleted chat file');
+  assert(!fs.existsSync(path.join(delChat.dev.worktree, 'late-write.txt')), 'deleted running chat aborts its CLI');
+
+  // 5d) Dev endpoint lifecycle guards: overlapping readBody requests see updated running / deleted state.
+  const openBody = (route, method, firstChunk) => {
+    let resolveResp, rejectResp;
+    const done = new Promise((resolve, reject) => { resolveResp = resolve; rejectResp = reject; });
+    const req = http.request(url + route, { method, headers: { 'Content-Type': 'application/json' } }, (res) => {
+      let raw = '';
+      res.on('data', (d) => { raw += d; });
+      res.on('end', () => {
+        try { resolveResp({ status: res.statusCode, body: JSON.parse(raw || '{}') }); }
+        catch (err) { rejectResp(err); }
+      });
+    });
+    req.on('error', rejectResp);
+    req.write(firstChunk);
+    return { sendRest: (tail) => { req.end(tail); return done; } };
+  };
+
+  const raceChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+  const slowPatch = openBody('/api/chats/' + raceChat.id + '/dev', 'PATCH', '{"rounds":');
+  const slowRun = openBody('/api/chats/' + raceChat.id + '/dev/run', 'POST', '{"text":');
+  const slowCommit = openBody('/api/chats/' + raceChat.id + '/dev/commit', 'POST', '{"message":');
+  await delay(100);
+  assert.equal((await call('/api/chats/' + raceChat.id + '/dev/run', 'POST', { text: 'SLOW race' })).status, 202);
+  assert.equal((await slowPatch.sendRest('3}')).status, 409, 'PATCH /dev re-checks running after readBody');
+  assert.equal((await slowRun.sendRest('"second"}')).status, 409, 'POST /dev/run re-checks running after readBody');
+  assert.equal((await slowCommit.sendRest('"msg"}')).status, 409, 'POST /dev/commit re-checks running after readBody');
+  await api('/api/chats/' + raceChat.id + '/dev/stop', 'POST');
+  const raced = await settle(raceChat.id);
+  assert.equal(raced.dev.rounds, 1, 'rejected PATCH /dev did not mutate dev settings');
+
+  const raceDelChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+  const raceDelFile = path.join(data, 'chats', raceDelChat.id + '.json');
+  const delPatch = openBody('/api/chats/' + raceDelChat.id + '/dev', 'PATCH', '{"rounds":');
+  const delRun = openBody('/api/chats/' + raceDelChat.id + '/dev/run', 'POST', '{"text":');
+  const delCommit = openBody('/api/chats/' + raceDelChat.id + '/dev/commit', 'POST', '{"message":');
+  await delay(100);
+  await api('/api/chats/' + raceDelChat.id, 'DELETE');
+  assert.equal((await delPatch.sendRest('3}')).status, 404, 'PATCH /dev returns 404 if chat deleted during readBody');
+  assert.equal((await delRun.sendRest('"after delete"}')).status, 404, 'POST /dev/run returns 404 if chat deleted during readBody');
+  assert.equal((await delCommit.sendRest('"msg"}')).status, 404, 'POST /dev/commit returns 404 if chat deleted during readBody');
+  assert.equal((await call('/api/chats/' + raceDelChat.id + '/dev/diff')).status, 404, 'GET /dev/diff returns 404 on deleted chat');
+  assert(!fs.existsSync(raceDelFile), 'deleted chat file stays absent after late /dev bodies');
+
+  const staleChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+  const staleRun = openBody('/api/chats/' + staleChat.id + '/dev/run', 'POST', '{"text":');
+  await delay(100);
+  const patched = await api('/api/chats/' + staleChat.id + '/dev', 'PATCH', { rounds: 3 });
+  assert.equal(patched.rounds, 3, 'PATCH /dev updated rounds while run body was open');
+  assert.equal((await staleRun.sendRest('"NOCHANGE stale check"}')).status, 202, 'POST /dev/run succeeds after reloadReady');
+  const staleDone = await settle(staleChat.id);
+  assert.equal(staleDone.dev.rounds, 3, 'POST /dev/run preserves updated rounds rather than overwriting with stale snapshot');
 
   // 6) Claim mode: the lead writes tasks without owners, each AI bids, the highest confidence wins, one task per AI.
   const claimChat = await api('/api/dev', 'POST', { repo, testCmd: 'node check.js', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1, pick: 'claim' });
@@ -208,7 +298,8 @@ let server;
   assert(idle.dev.tasks.every((t) => t.verdict !== 'approve'));
 
   // 7) Unit: claim assignment and tie-breaks.
-  const { assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath } = require(path.join(fixture, 'dev-mode.js'));
+  const { createDevMode, assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath } = require(path.join(fixture, 'dev-mode.js'));
+  const { createScheduler, PRIORITY } = require(path.join(fixture, 'process-scheduler.js'));
   // Strict verdicts: only an explicit first nonempty line counts.
   for (const [raw, want] of [
     ['VERDICT: APPROVE\nLooks right.', 'approve'], ['VERDICT: CHANGES\n1. fix', 'changes'], ['﻿\r\n  \r\nverdict:approve', 'approve'],
@@ -233,6 +324,142 @@ let server;
   assert.match(tie[2].claim, /added to its other task/, 'more tasks than AIs: merged into an AI that already has one');
   assert.deepEqual(parseClaims('```json\n{"claims":[{"task":2,"confidence":3},{"task":9},{"task":2}]}\n```', 3), [{ task: 1, confidence: 1, why: '' }]);
   assert.equal((await call('/api/dev', 'POST', { repo, builders: ['nobody'] })).status, 400, 'unknown or unsandboxed AIs cannot build');
+
+  // 7b) Unit: building waiting deduplicates, updates onSwap, and keeps shared owner while another task is still working.
+  const unitData = path.join(fixture, 'unit-data');
+  fs.mkdirSync(unitData, { recursive: true });
+  const unitOut = { claude: '', gpt: '' };
+  const buildingWaits = [];
+  const defer = () => { let res, rej; const p = new Promise((r, j) => { res = r; rej = j; }); return { p, res, rej }; };
+  const buildA = defer(), buildB = defer();
+  const unitMode = createDevMode({
+    dataRoot: unitData,
+    kernel: createScheduler(),
+    PRIORITY,
+    adapters: { claude: { name: 'Claude', strengths: 'test' }, gpt: { name: 'GPT', strengths: 'test' } },
+    nameOf: (id) => (id === 'dev' ? 'Dev desk' : id),
+    newId: () => crypto.randomBytes(6).toString('hex'),
+    outText: (id) => unitOut[id] || '',
+    saveChat: (c) => { if (c.dev?.status === 'building') buildingWaits.push([...c.dev.waiting]); },
+    runCLI: async (id, prompt) => {
+      if (prompt.includes('plan the work')) {
+        return 'Plan.\n```json\n' + JSON.stringify({
+          tasks: [
+            { owner: 'claude', kind: 'docs', title: 'Task A', files: ['a.txt'], details: 'A' },
+            { owner: 'gpt', kind: 'server', title: 'Task B', files: ['b.txt'], details: 'B' },
+          ],
+          commitMessage: 'Test',
+        }) + '\n```';
+      }
+      if (prompt.includes('Task A')) return buildA.p;
+      if (prompt.includes('Task B')) {
+        if (id === 'gpt') { unitOut.gpt = 'GPT out of quota'; throw new Error('quota'); }
+        return buildB.p;
+      }
+      return 'Plain';
+    },
+  });
+  const unitChat = {
+    id: 'unitbuild',
+    messages: [],
+    settings: {},
+    dev: await unitMode.start({ repo, builders: ['claude', 'gpt'], lead: 'claude', rounds: 0 }),
+  };
+  const unitRun = unitMode.run(unitChat, 'Build both', 'You', new AbortController().signal);
+  for (let i = 0; i < 100; i++) {
+    if (unitChat.dev.status === 'building' && unitChat.dev.tasks.every((t) => t.owner === 'claude')) break;
+    await delay(20);
+  }
+  assert.equal(unitChat.dev.tasks.length, 2);
+  assert.deepEqual(unitChat.dev.tasks.map((t) => t.owner), ['claude', 'claude'], 'Task B failed over to claude');
+  assert.deepEqual(unitChat.dev.waiting, ['claude'], 'waiting deduplicates shared owner after onSwap');
+  buildB.res('Built B');
+  for (let i = 0; i < 100; i++) {
+    if (unitChat.dev.tasks[1].status === 'built') break;
+    await delay(10);
+  }
+  assert.deepEqual(unitChat.dev.waiting, ['claude'], 'waiting keeps claude while Task A is still working');
+  buildA.res('Built A');
+  await unitRun;
+  assert.equal(unitChat.dev.status, 'ready');
+  assert.deepEqual(unitChat.dev.waiting, []);
+  assert(buildingWaits.some((w) => w.length === 2 && w.includes('claude') && w.includes('gpt')), 'initial building waiting has both owners');
+  assert(!buildingWaits.some((w) => w.length !== new Set(w).size), 'building waiting never contains duplicate owners');
+
+  // 7c) Unit: fixing waiting sets fixing/fixRounds before Promise.all, keeps later owners on sync onSwap, and deduplicates shared owners.
+  const fixOut = { claude: '', gpt: '', gemini: '' };
+  const fixingWaits = [];
+  const fixA = defer(), fixB = defer(), fixBQuota = defer();
+  const fixMode = createDevMode({
+    dataRoot: unitData,
+    kernel: createScheduler(),
+    PRIORITY,
+    adapters: { claude: { name: 'Claude', strengths: 'test' }, gpt: { name: 'GPT', strengths: 'test' }, gemini: { name: 'Gemini', strengths: 'test' } },
+    nameOf: (id) => (id === 'dev' ? 'Dev desk' : id),
+    newId: () => crypto.randomBytes(6).toString('hex'),
+    outText: (id) => fixOut[id] || '',
+    saveChat: (c) => { if (c.dev?.status === 'fixing') fixingWaits.push([...c.dev.waiting]); },
+    runCLI: async (id, prompt, opts) => {
+      if (prompt.includes('plan the work')) {
+        return 'Plan.\n```json\n' + JSON.stringify({
+          tasks: [
+            { owner: 'claude', kind: 'docs', title: 'Task A', files: ['a.txt'], details: 'A' },
+            { owner: 'gpt', kind: 'server', title: 'Task B', files: ['b.txt'], details: 'B' },
+          ],
+          commitMessage: 'Test fix',
+        }) + '\n```';
+      }
+      if (prompt.includes('VERDICT') && !prompt.includes('Your task:')) {
+        if (prompt.includes('Built A') || prompt.includes('Built B')) {
+          if (id === 'claude') fixOut.claude = 'Claude out of quota';
+          return 'VERDICT: CHANGES\n1. Fix it.';
+        }
+        return 'VERDICT: APPROVE\nLooks right.';
+      }
+      if (prompt.includes('This is a fix pass')) {
+        if (prompt.includes('Task A')) return fixA.p;
+        if (prompt.includes('Task B')) return id === 'gpt' ? fixBQuota.p : fixB.p;
+      }
+      if (prompt.includes('Your task:')) {
+        if (prompt.includes('Task A')) { fs.writeFileSync(path.join(opts.workdir, 'a.txt'), 'A1'); return 'Built A'; }
+        if (prompt.includes('Task B')) { fs.writeFileSync(path.join(opts.workdir, 'b.txt'), 'B1'); return 'Built B'; }
+      }
+      return 'Plain';
+    },
+  });
+  const fixChat = {
+    id: 'unitfix',
+    messages: [],
+    settings: {},
+    dev: await fixMode.start({ repo, builders: ['claude', 'gpt', 'gemini'], lead: 'claude', rounds: 1 }),
+  };
+  const fixRun = fixMode.run(fixChat, 'Fix both', 'You', new AbortController().signal);
+  for (let i = 0; i < 100; i++) {
+    if (fixChat.dev.status === 'fixing' && fixChat.dev.tasks[0].owner === 'gemini') break;
+    await delay(20);
+  }
+  assert.equal(fixChat.dev.status, 'fixing');
+  assert.deepEqual(fixChat.dev.tasks.map((t) => [t.status, t.fixRounds, t.owner]), [['fixing', 1, 'gemini'], ['fixing', 1, 'gpt']], 'both tasks enter fixing before onSwap and Task A swaps synchronously');
+  assert.deepEqual(fixChat.dev.waiting, ['gemini', 'gpt'], 'fixing waiting keeps second task owner after sync onSwap');
+  assert(fixingWaits.every((w) => w.includes('gpt')), 'second task owner gpt was never dropped from fixing waiting');
+  fixOut.gpt = 'GPT out of quota';
+  fixBQuota.rej(new Error('quota'));
+  for (let i = 0; i < 100; i++) {
+    if (fixChat.dev.tasks.every((t) => t.owner === 'gemini')) break;
+    await delay(10);
+  }
+  assert.deepEqual(fixChat.dev.waiting, ['gemini'], 'fixing waiting deduplicates shared owner after Task B failover');
+  fixB.res('Fixed B');
+  for (let i = 0; i < 100; i++) {
+    if (fixChat.dev.tasks[1].status === 'built') break;
+    await delay(10);
+  }
+  assert.deepEqual(fixChat.dev.waiting, ['gemini'], 'fixing waiting keeps gemini while Task A is still fixing');
+  fixA.res('Fixed A');
+  await fixRun;
+  assert.equal(fixChat.dev.status, 'ready');
+  assert.deepEqual(fixChat.dev.waiting, []);
+  assert(!fixingWaits.some((w) => w.length !== new Set(w).size), 'fixing waiting never contains duplicate owners');
 
   console.log('Dev mode checks passed.');
 })().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { try { server?.kill(); } catch { } });

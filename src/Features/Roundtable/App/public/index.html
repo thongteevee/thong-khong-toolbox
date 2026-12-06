@@ -69,8 +69,12 @@
   @keyframes pulse { 50% { opacity:.35; } }
 
   /* ---------- Sidebar ---------- */
-  #side { width:272px; background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; flex-shrink:0; transition:margin .2s ease; }
-  #side.hidden { margin-left:-272px; }
+  #side { --sidebar-width:272px; position:relative; width:var(--sidebar-width); background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; flex-shrink:0; transition:margin .2s ease; }
+  #side.hidden { margin-left:calc(0px - var(--sidebar-width)); }
+  #sidebarResizer { position:absolute; inset:0 -5px 0 auto; width:10px; z-index:2; cursor:col-resize; touch-action:none; user-select:none; }
+  #sidebarResizer::after { content:''; position:absolute; inset:0 4px; }
+  #sidebarResizer:is(:hover, :focus-visible, :active)::after { background:var(--accent); }
+  #side.hidden #sidebarResizer { display:none; }
   .brand { display:flex; align-items:center; gap:10px; padding:16px 16px 12px; font-weight:650; font-size:14.5px; letter-spacing:.01em; }
   .brand .mark { width:22px; height:22px; }
   .brand .tagline { margin-left:auto; }
@@ -338,8 +342,9 @@
   .activity-log ol { padding-inline-start:20px; }
   #send, #stop { width:34px; height:34px; border-radius:var(--radius-sm); border:none; display:grid; place-items:center; transition:filter .12s, opacity .12s; }
   #send { background:var(--accent); color:var(--accent-ink); } #send:hover:not(:disabled) { filter:brightness(1.1); } #send:disabled { opacity:.3; cursor:default; }
-  #stop { background:var(--err); color:#fff; display:none; }
+  #stop { background:var(--err); color:#fff; display:none; } #stop:disabled { opacity:.4; cursor:default; }
   body.busy #send:disabled { display:none; } body.busy #send:enabled { display:grid; } body.busy #stop { display:grid; }
+  body.dev.busy #send { display:none !important; }
   #mic.on { color:#fff; background:var(--err); }
   #podcastFloor:not(:empty) { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center; font-size:13px; }
   #talkStatus:not(:empty) { margin:8px 4px 0; font-size:13px; color:var(--text); }
@@ -407,6 +412,8 @@
   #appSettings .app-panes h3 { margin:10px 0 0; font-size:15px; font-weight:650; }
   #appSettings .app-panes h3:first-child { margin-top:0; }
   #appSettings .app-panes h3 + .small { margin-top:-6px; }
+  #desktopCloseAction { background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:6px 8px; color:var(--text); }
+  #desktopCloseAction:focus-visible { outline:none; border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-soft); }
   #toolsPanel { display:flex; flex-direction:column; gap:10px; }
   #toolsPanel .tools-global-mode { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   #toolsPanel .tools-global-mode:empty { display:none; }
@@ -545,8 +552,9 @@
   /* ---------- Small screens ---------- */
   @media (max-width:900px) { .seat span:not(.until) { display:none; } .seat { padding:0 5px; } }
   @media (max-width:800px) {
-    #side { position:fixed; height:100%; z-index:15; box-shadow:16px 0 48px rgba(0,0,0,.45); }
+    #side { position:fixed; width:272px; height:100%; z-index:15; box-shadow:16px 0 48px rgba(0,0,0,.45); }
     #side.hidden { margin-left:-280px; box-shadow:none; }
+    #sidebarResizer { display:none; }
     #top { padding:0 8px; gap:4px; }
     #title { font-size:13.5px; }
     #modeBtn .sub, #modeBtn b { display:none; } #modeBtn { padding:0 6px; }
@@ -581,6 +589,7 @@
   <input type="search" id="historySearch" aria-label="Search chats and messages" placeholder="Search    Ctrl K" title="Search chat titles and messages (Ctrl+K)">
   <div id="projArea"></div>
   <div id="chatList"></div>
+  <div id="sidebarResizer" role="separator" tabindex="0" aria-label="Resize chat sidebar" aria-orientation="vertical" aria-controls="side" aria-valuemin="220" aria-valuemax="480" aria-valuenow="272"></div>
   <section id="usagePanel" aria-label="AI usage"><div class="head"><b>Usage</b><button class="icon-btn" id="refreshUsage" title="Refresh account limits" aria-label="Refresh account limits">↻</button></div><div id="usageRows">Loading usage…</div></section>
 </aside>
 
@@ -724,6 +733,11 @@
           <div class="card">
             <div class="head"><b>Let AIs open side chats</b><label class="switch"><input type="checkbox" id="appAutoSide"><span></span></label></div>
             <div class="small">An AI can hand a self-contained sub-question to a side chat. It runs in the background with the same AIs and reports its answer back into the main chat. You can always split one off yourself from any message.</div>
+          </div>
+          <h3 id="desktopCloseHead" hidden>Window</h3>
+          <div class="card" id="desktopCloseCard" hidden>
+            <div class="head"><b>When I close the window</b><select id="desktopCloseAction" aria-label="When I close the window"><option value="tray" selected>Keep running in the tray</option><option value="quit">Quit Roundtable</option></select></div>
+            <div class="small">Keep running leaves Roundtable in the notification area. Open or quit it from the tray icon.</div>
           </div>
           <h3>Memory</h3>
           <div class="card">
@@ -1206,12 +1220,20 @@ function restoreDraft() {
   try { $('#input').value = localStorage.getItem(draftKey()) || ''; } catch { $('#input').value = ''; }
   const i = $('#input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 220) + 'px'; updateSend();
 }
+let openRequest = 0;
+const watched = new Set();
+let watchTimer = 0;
 async function openChat(id) {
+  const req = ++openRequest;
   mentionMenu.close(); stopReadAloud();
   podcast.stop();
   voiceConversation.stop();
+  clearTimeout(devStopPollTimer); devStopPollTimer = 0;
+  watched.clear(); clearInterval(watchTimer); watchTimer = 0;
   if (controller) controller.abort();
-  chat = id ? await api('/api/chats/' + id) : null;
+  const next = id ? await api('/api/chats/' + id) : null;
+  if (req !== openRequest) return;
+  chat = next;
   pending = []; renderPending();
   store.set('lastChat', id);
   log.innerHTML = '';
@@ -1219,15 +1241,15 @@ async function openChat(id) {
   if (!chat || !chat.messages.length) renderEmpty();
   else { renderSideBanner(); chat.messages.forEach((m) => renderMsg(m)); }
   renderDevBoard();
+  syncBusy();
   if (chat && (chat.running || chat.sideRunning)) watchChat(chat.id);
+  if (chat && devStoppingChatId === chat.id && chat.running) scheduleDevStopPoll(chat.id);
   restoreDraft();
   renderHeader(); refreshList(); scrollDown(true);
   if (isMobile()) $('#side').classList.add('hidden'); else $('#input').focus();
 }
 // A chat can change without this page sending anything: an AI's side chat answers in the background, then its
 // report lands in the main chat. Poll such a chat and append new messages until nothing is running for it.
-const watched = new Set();
-let watchTimer = 0;
 function watchChat(id) {
   if (!id) return;
   watched.add(id);
@@ -1249,7 +1271,9 @@ async function pollWatched() {
   Object.assign(chat, { running: fresh.running, sideRunning: fresh.sideRunning, reportedAt: fresh.reportedAt, title: fresh.title, dev: fresh.dev });
   if (retitled) $('#title').textContent = (currentProject ? currentProject.name + ' / ' : '') + (chat.title || 'New chat');
   for (const m of added) { chat.messages.push(m); renderMsg(m); }
+  if (!fresh.running && devStoppingChatId === id) { devStoppingChatId = null; clearTimeout(devStopPollTimer); devStopPollTimer = 0; }
   if (chat.dev) renderDevBoard();
+  syncBusy();
   const report = $('#reportBack');
   if (report && wasRunning !== fresh.running) { report.disabled = !!fresh.running; report.textContent = fresh.running ? 'Answering…' : fresh.reportedAt ? 'Report back again' : 'Report back'; }
   if (added.length) refreshList();
@@ -1257,7 +1281,10 @@ async function pollWatched() {
 }
 async function ensureChat() {
   if (chat) return chat;
-  chat = await api('/api/chats', { method: 'POST', body: { settings: store.get('defaults') || undefined, projectId: currentProject?.id } });
+  const req = openRequest;
+  const created = await api('/api/chats', { method: 'POST', body: { settings: store.get('defaults') || undefined, projectId: currentProject?.id } });
+  if (req !== openRequest || chat) return null;
+  chat = created;
   try { localStorage.removeItem(draftKey('new')); } catch {}
   saveDraft();
   store.set('lastChat', chat.id); renderHeader();
@@ -1386,7 +1413,23 @@ function renderSideBanner() {
 const devStatusText = { idle: 'Ready for a goal', planning: 'Planning', claiming: 'AIs are claiming tasks', building: 'Building', testing: 'Running tests', reviewing: 'Reviewing',
   fixing: 'Fixing', ready: 'Your turn: commit or discard', committed: 'Committed', merged: 'Merged into your branch', stopped: 'Stopped', failed: 'Failed' };
 const devWho = (id) => `<span style="color:${P(id)?.color}">${escapeHtml(P(id)?.name || id)}</span>`;
-let devEditing = null;
+let devEditing = null, devStoppingChatId = null, devStopPollTimer = 0;
+function syncBusy() {
+  const busy = Boolean(controller || chat?.running);
+  document.body.classList.toggle('busy', busy);
+  $('#stop').disabled = Boolean(chat?.dev && busy && devStoppingChatId === chat?.id);
+  updateSend();
+}
+function scheduleDevStopPoll(id) {
+  clearTimeout(devStopPollTimer); devStopPollTimer = 0;
+  if (!id || devStoppingChatId !== id || chat?.id !== id || !chat?.running) return;
+  watchChat(id);
+  devStopPollTimer = setTimeout(async () => {
+    devStopPollTimer = 0;
+    await pollWatched();
+    if (devStoppingChatId === id && chat?.id === id && chat?.running) scheduleDevStopPoll(id);
+  }, 250);
+}
 function devTag(m) {
   const stage = { plan: 'Plan', claim: 'Claims', build: 'Build', review: 'Review', fix: 'Fix' }[m.dev] || m.dev;
   const verdict = m.verdict ? ' · ' + (m.verdict === 'approve' ? 'approved' : 'changes asked') : '';
@@ -1402,22 +1445,30 @@ function renderDevNote(m) {
   log.append(row); scrollDown(false);
   return row;
 }
+const defaultPlaceholder = () => chat?.dev
+  ? 'Tell the team what to build or fix…'
+  : 'Message the roundtable…  (@' + meta.participants.map((p) => p.name).join(', @') + ' to pick who answers)';
 function renderDevBoard() {
   $('#devBoard')?.remove();
   document.body.classList.toggle('dev', !!chat?.dev); // dev sessions hide chat-only controls
-  $('#input').placeholder = chat?.dev ? 'Tell the team what to build or fix…' : 'Message the roundtable…';
+  $('#input').placeholder = defaultPlaceholder();
+  if (!chat?.running && devStoppingChatId && chat && devStoppingChatId === chat.id) {
+    devStoppingChatId = null; clearTimeout(devStopPollTimer); devStopPollTimer = 0;
+  }
+  syncBusy();
   if (!chat?.dev) return;
   log.querySelector('.empty')?.remove();
-  const d = chat.dev, busy = !!chat.running;
+  const d = chat.dev, busy = !!chat.running, stopping = busy && devStoppingChatId === chat.id;
   const el = document.createElement('div'); el.id = 'devBoard'; el.className = 'dev-board';
   // Stage track: where the run is now. Claims only appear when the AIs pick their own tasks.
   const order = ['planning', ...(d.pick === 'claim' ? ['claiming'] : []), 'building', 'testing', 'reviewing', 'fixing', 'ready'];
   const label = { planning: 'Plan', claiming: 'Claim', building: 'Build', testing: 'Test', reviewing: 'Review', fixing: 'Fix', ready: 'You' };
   const halted = d.status === 'stopped' || d.status === 'failed';
-  const at = d.status === 'committed' ? order.length : order.indexOf(d.status);
+  const doneAll = d.status === 'committed' || d.status === 'merged';
+  const at = doneAll ? order.length : order.indexOf(d.status);
   const reached = at >= 0 ? at : halted ? Math.max(0, order.indexOf(d.lastStage || 'planning')) : -1;
   const stages = order.map((s, i) => {
-    const cls = halted && i === reached ? 'halt' : i < reached || d.status === 'committed' ? 'done' : i === reached && busy ? 'now' : i === reached ? 'done' : '';
+    const cls = halted && i === reached ? 'halt' : i < reached || doneAll ? 'done' : i === reached && busy ? 'now' : i === reached ? 'done' : '';
     const skip = (s === 'testing' && !d.testCmd) || (s === 'fixing' && !d.rounds) ? ' skip' : '';
     return `<div class="stage ${cls}${skip}"><i></i><span>${label[s]}</span></div>`;
   }).join('');
@@ -1441,7 +1492,7 @@ function renderDevBoard() {
   ].filter(Boolean).map((f) => `<span>${f}</span>`).join('');
   const open = busy || d.status === 'ready' || !d.tasks?.length;
   el.innerHTML = `<div class="dev-head"><span class="led ${busy ? 'live' : halted ? '' : 'on'}"></span><span class="status">${escapeHtml(devStatusText[d.status] || d.status)}</span><span class="waiting">${waiting}</span>` +
-    `<div class="acts"><button type="button" class="stop" data-act="stop" ${busy ? '' : 'hidden'}>Stop</button><button type="button" data-act="diff">View changes</button>` +
+    `<div class="acts"><button type="button" class="stop" data-act="stop" ${busy ? '' : 'hidden'} ${stopping ? 'disabled' : ''}>${stopping ? 'Stopping…' : 'Stop'}</button><button type="button" data-act="diff">View changes</button>` +
     `<button type="button" data-act="test" ${busy || !d.testCmd ? 'hidden' : ''}>Run tests</button>` +
     `<button type="button" class="${d.status === 'ready' ? 'go' : ''}" data-act="commit" ${busy ? 'disabled' : ''}>Commit to branch</button>` +
     `<button type="button" class="${d.commits?.length && !d.mergedSha ? 'go' : ''}" data-act="merge" ${busy || !d.commits?.length ? 'disabled' : ''}>${d.mergedSha ? 'Merged ✓' : 'Merge into repo'}</button>` +
@@ -1457,28 +1508,65 @@ function renderDevBoard() {
   log.prepend(el);
 }
 async function devAction(act) {
-  const base = '/api/chats/' + chat.id + '/dev';
+  const target = chat;
+  if (!target) return;
+  const base = '/api/chats/' + target.id + '/dev';
   try {
-    if (act === 'stop') { await api(base + '/stop', { method: 'POST' }); note('Stopping the team…'); }
-    else if (act === 'diff') return showDevDiff(await api(base + '/diff'));
-    else if (act === 'test') { chat.running = true; renderDevBoard(); const r = await api(base + '/test', { method: 'POST' }); await openChat(chat.id); note(r.ok ? 'Tests passed ✓' : 'Tests failed'); return; }
-    else if (act === 'setup') return openDevStart(chat.dev);
-    else if (act === 'copymerge') { navigator.clipboard?.writeText('git merge ' + chat.dev.branch); return note('Copied'); }
-    else if (act === 'commit') {
-      const msg = await rtDialog.prompt({ title: 'Commit AI changes', label: 'Commit message for ' + chat.dev.branch + ' (not your own branch)', value: chat.dev.commitMessage || chat.dev.goal || '', confirmText: 'Commit', allowEmpty: true, multiline: true });
-      if (msg === null) return;
-      const r = await api(base + '/commit', { method: 'POST', body: { message: msg } });
-      chat.dev = r.dev; note('Committed ' + r.sha.slice(0, 8) + ' to ' + r.branch);
-    } else if (act === 'merge') {
-      if (!await rtDialog.confirm({ title: 'Merge into repository', message: `Merge committed changes from ${chat.dev.branch} into your checkout in ${chat.dev.repo}?`, confirmText: 'Merge' })) return;
-      const r = await api(base + '/merge', { method: 'POST' });
-      chat.dev = r.dev; note(`Merged ${chat.dev.branch} into ${r.targetBranch} (${r.sha.slice(0, 8)})`);
-    } else if (act === 'discard') {
-      if (!await rtDialog.confirm({ title: 'Discard changes', message: 'Discard every uncommitted change the AIs made in this session\'s copy? Committed work stays.', confirmText: 'Discard', danger: true })) return;
-      chat.dev = await api(base + '/discard', { method: 'POST' }); note('Discarded the uncommitted changes.');
+    if (act === 'stop') {
+      const targetId = target.id;
+      if (devStoppingChatId === targetId) return;
+      devStoppingChatId = targetId;
+      renderDevBoard();
+      try {
+        await api(base + '/stop', { method: 'POST' });
+      } catch (e) {
+        if (devStoppingChatId === targetId) devStoppingChatId = null;
+        throw e;
+      }
+      if (chat === target) {
+        note('Stopping the team…');
+        if (chat.running) scheduleDevStopPoll(targetId);
+      }
+      return;
     }
-  } catch (e) { note('⚠️ ' + e.message); }
-  renderDevBoard();
+    else if (act === 'diff') {
+      const diff = await api(base + '/diff');
+      if (chat === target) showDevDiff(diff);
+      return;
+    }
+    else if (act === 'test') {
+      target.running = true; renderDevBoard();
+      try {
+        const r = await api(base + '/test', { method: 'POST' });
+        target.running = false;
+        if (chat === target) { await openChat(target.id); if (chat?.id === target.id) note(r.ok ? 'Tests passed ✓' : 'Tests failed'); }
+      } catch (e) {
+        target.running = false;
+        throw e;
+      }
+      return;
+    }
+    else if (act === 'setup') return openDevStart(target.dev);
+    else if (act === 'copymerge') { navigator.clipboard?.writeText('git merge ' + target.dev.branch); return note('Copied'); }
+    else if (act === 'commit') {
+      const msg = await rtDialog.prompt({ title: 'Commit AI changes', label: 'Commit message for ' + target.dev.branch + ' (not your own branch)', value: target.dev.commitMessage || target.dev.goal || '', confirmText: 'Commit', allowEmpty: true, multiline: true });
+      if (msg === null || chat !== target) return;
+      const r = await api(base + '/commit', { method: 'POST', body: { message: msg } });
+      target.dev = r.dev;
+      if (chat === target) note('Committed ' + r.sha.slice(0, 8) + ' to ' + r.branch);
+    } else if (act === 'merge') {
+      if (!await rtDialog.confirm({ title: 'Merge into repository', message: `Merge committed changes from ${target.dev.branch} into your checkout in ${target.dev.repo}?`, confirmText: 'Merge' }) || chat !== target) return;
+      const r = await api(base + '/merge', { method: 'POST' });
+      target.dev = r.dev;
+      if (chat === target) note(`Merged ${target.dev.branch} into ${r.targetBranch} (${r.sha.slice(0, 8)})`);
+    } else if (act === 'discard') {
+      if (!await rtDialog.confirm({ title: 'Discard changes', message: 'Discard every uncommitted change the AIs made in this session\'s copy? Committed work stays.', confirmText: 'Discard', danger: true }) || chat !== target) return;
+      const nextDev = await api(base + '/discard', { method: 'POST' });
+      target.dev = nextDev;
+      if (chat === target) note('Discarded the uncommitted changes.');
+    }
+  } catch (e) { if (chat === target) note('⚠️ ' + e.message); }
+  if (chat === target) renderDevBoard();
 }
 function showDevDiff(r) {
   const pre = $('#devDiffBody'); pre.innerHTML = '';
@@ -1518,6 +1606,16 @@ function openDevStart(existing, prefillRepo = '') {
   $('#devTest').dataset.custom = String(!!keepCommand);
   $('#devTeam').innerHTML = builders.map((p) => `<label class="chk"><input type="checkbox" value="${p.id}" ${team.includes(p.id) ? 'checked' : ''}><span style="color:${p.color}">${escapeHtml(p.name)}</span></label>`).join('');
   $('#devLead').innerHTML = builders.map((p) => `<option value="${p.id}" ${p.id === (d.lead || team[0]) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+  const syncDevLead = () => {
+    const checked = new Set([...$('#devTeam').querySelectorAll('input:checked')].map((i) => i.value));
+    for (const opt of $('#devLead').options) opt.disabled = !checked.has(opt.value);
+    if (!checked.has($('#devLead').value)) {
+      const first = [...checked][0];
+      if (first) $('#devLead').value = first;
+    }
+  };
+  $('#devTeam').onchange = syncDevLead;
+  syncDevLead();
   $('#devPick').value = d.pick === 'claim' ? 'claim' : 'lead';
   $('#devRounds').value = String(d.rounds ?? 1);
   $('#devGo').textContent = existing ? 'Save' : 'Start dev session';
@@ -1526,11 +1624,16 @@ function openDevStart(existing, prefillRepo = '') {
   if (!existing && repoPath) suggestDevTestCmd(repoPath);
 }
 async function devRun(text) {
-  if (!text.trim()) return;
+  const target = chat;
+  if (!target || target.running || !text.trim()) return;
+  target.running = true; renderDevBoard();
   try {
-    await api('/api/chats/' + chat.id + '/dev/run', { method: 'POST', body: { text } });
-    chat.running = true; renderDevBoard(); watchChat(chat.id); pollWatched();
-  } catch (e) { note('⚠️ ' + e.message); $('#input').value = text; autoGrow(); }
+    await api('/api/chats/' + target.id + '/dev/run', { method: 'POST', body: { text } });
+    if (chat === target) { renderDevBoard(); syncBusy(); watchChat(target.id); pollWatched(); }
+  } catch (e) {
+    target.running = false;
+    if (chat === target) { renderDevBoard(); note('⚠️ ' + e.message); $('#input').value = text; autoGrow(); }
+  }
 }
 function renderReport(m) {
   const row = document.createElement('div'); row.dataset.id = m.id; row.className = 'row ai report';
@@ -1658,9 +1761,12 @@ async function send(text, attachments = []) {
   if (controller) return;
   if (chat?.dev) return devRun(text);
   voiceConversation.pause();
-  await ensureChat();
-  document.body.classList.add('busy'); $('#send').disabled = true;
+  const req = openRequest;
+  const targetChat = await ensureChat();
+  if (!targetChat || req !== openRequest || chat !== targetChat) return;
   controller = new AbortController();
+  const myController = controller;
+  syncBusy(); $('#send').disabled = true;
   const rows = {}; let statusNote = null;
   const updateClocks = () => {
     for (const row of Object.values(rows)) {
@@ -1669,25 +1775,28 @@ async function send(text, attachments = []) {
     }
   };
   const clock = setInterval(updateClocks, 1000);
+  const titlePrefix = () => currentProject ? currentProject.name + ' / ' : '';
   try {
-    const res = await fetch(`/api/chats/${chat.id}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, attachments }), signal: controller.signal });
+    const res = await fetch(`/api/chats/${targetChat.id}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, attachments }), signal: myController.signal });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '';
     while (true) {
       const { value, done } = await reader.read(); if (done) break;
+      if (chat !== targetChat || req !== openRequest) break;
       buf += dec.decode(value, { stream: true });
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
         if (!line.trim()) continue;
+        if (chat !== targetChat || req !== openRequest) break;
         const ev = JSON.parse(line);
-        if (ev.type === 'user') { chat.messages.push(ev.message); renderMsg(ev.message); if (ev.title && chat.title !== ev.title) { chat.title = ev.title; $('#title').textContent = ev.title; refreshList(); } }
+        if (ev.type === 'user') { targetChat.messages.push(ev.message); renderMsg(ev.message); if (ev.title && targetChat.title !== ev.title) { targetChat.title = ev.title; $('#title').textContent = titlePrefix() + ev.title; refreshList(); } }
         else if (ev.type === 'status') statusNote = note(ev.text);
         else if (ev.type === 'plan') {
           statusNote?.remove();
           statusNote = null;
         }
-        else if (ev.type === 'title' && chat?.id === ev.chatId) { chat.title = ev.title; $('#title').textContent = ev.title; refreshList(); }
+        else if (ev.type === 'title' && targetChat.id === ev.chatId) { targetChat.title = ev.title; $('#title').textContent = titlePrefix() + ev.title; refreshList(); }
         else if (ev.type === 'start') {
           const row = rows[ev.message.id] = renderMsg(ev.message);
           row._started = Date.now(); row._phase = 'Waiting for reply'; updateClocks();
@@ -1695,7 +1804,7 @@ async function send(text, attachments = []) {
         else if (ev.type === 'activity' && rows[ev.id]) { rows[ev.id]._phase = ev.step.phase; updateClocks(); }
         else if (ev.type === 'delta') { const r = rows[ev.id]; if (r) { setBody(r, (r._text || '') + ev.text, false, true); scrollDown(); } }
         else if (ev.type === 'end') {
-          chat.messages.splice(ev.index ?? chat.messages.length, 0, ev.message);
+          targetChat.messages.splice(ev.index ?? targetChat.messages.length, 0, ev.message);
           const old = rows[ev.message.id]; delete rows[ev.message.id]; const fresh = renderMsg(ev.message); old?.replaceWith(fresh); scrollDown();
           if ((voiceConversation.active || store.get('autoSpeak')) && !ev.message.error) speak(ev.message.who, ev.message.text, false, fresh.querySelector('.spk'));
         }
@@ -1707,22 +1816,27 @@ async function send(text, attachments = []) {
           const n = note(`↪ ${who} opened a side chat: "${ev.title}". The AIs are working on it there; the answer will be reported back here.`);
           const open = document.createElement('button'); open.type = 'button'; open.className = 'linkish'; open.textContent = 'Open it';
           open.onclick = () => openChat(ev.chatId); n.append(' ', open);
-          watchChat(chat.id); refreshList();
+          watchChat(targetChat.id); refreshList();
         }
         else if (ev.type === 'memory') { note('🧠 Remembered ' + ev.facts.length + ' useful detail(s)'); refreshMemory(); }
         else if (ev.type === 'session') onSession(ev);
       }
     }
   } catch (e) {
-    if (e.name === 'AbortError') note('Stopped'); else note('⚠️ ' + e.message);
+    if (chat === targetChat && req === openRequest) {
+      if (e.name === 'AbortError') note('Stopped'); else note('⚠️ ' + e.message);
+    }
   } finally {
     clearInterval(clock);
     Object.values(rows).forEach((r) => r.remove());
-    endSession(); document.body.classList.remove('busy'); controller = null; updateSend(); refreshList(); $('#input').focus(); voiceConversation.resume();
+    if (chat === targetChat) endSession();
+    if (controller === myController) controller = null;
+    syncBusy(); updateSend(); refreshList();
+    if (chat === targetChat && req === openRequest) { $('#input').focus(); voiceConversation.resume(); }
   }
 }
 const autoGrow = () => { const i = $('#input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 220) + 'px'; i.style.overflowY = i.scrollHeight > 220 ? 'auto' : 'hidden'; updateSend(); saveDraft(); };
-const updateSend = () => { $('#send').disabled = (!$('#input').value.trim() && !pending.some((f) => f.file)); };
+const updateSend = () => { $('#send').disabled = Boolean((chat?.dev && chat?.running) || (!$('#input').value.trim() && !pending.some((f) => f.file))); };
 
 // ---------- Live debate sessions ----------
 function onSession(ev) {
@@ -1763,7 +1877,7 @@ function tick() {
 function endSession() {
   if (session?.timer) clearInterval(session.timer);
   session = null; document.body.classList.remove('session'); $('#sessionBar').classList.remove('on');
-  $('#input').placeholder = chat?.dev ? 'Tell the team what to build or fix…' : 'Message the roundtable…  (@' + meta.participants.map((p) => p.name).join(', @') + ' to pick who answers)';
+  $('#input').placeholder = defaultPlaceholder();
   updateSend();
 }
 
@@ -1783,15 +1897,25 @@ function attEl(f, removable) {
 }
 function renderPending() { const el = $('#pending'); el.innerHTML = ''; pending.forEach((f) => el.append(attEl(f, true))); updateSend(); }
 async function addFiles(list) {
-  await ensureChat();
+  const target = await ensureChat();
+  if (!target) return;
   for (const file of list) {
+    if (chat !== target) return;
     if (file.size > 20 * 1024 * 1024) { note(`${file.name} is over 20 MB`); continue; }
     const f = { name: file.name || 'pasted.png', type: file.type, size: file.size, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null };
     pending.push(f); renderPending();
     try {
       const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-      Object.assign(f, await api(`/api/chats/${chat.id}/upload`, { method: 'POST', body: { name: f.name, type: f.type, data } }));
-    } catch (e) { pending = pending.filter((p) => p !== f); note(`Upload failed: ${e.message}`); }
+      if (chat !== target) return;
+      const uploaded = await api(`/api/chats/${target.id}/upload`, { method: 'POST', body: { name: f.name, type: f.type, data } });
+      if (chat !== target) return;
+      Object.assign(f, uploaded);
+    } catch (e) {
+      if (chat !== target) return;
+      pending = pending.filter((p) => p !== f);
+      note(`Upload failed: ${e.message}`);
+    }
+    if (chat !== target) return;
     renderPending();
   }
 }
@@ -1964,6 +2088,7 @@ workspaceDialog.querySelector('form').onsubmit = async event => {
   event.preventDefault();
   try {
     const target = await ensureChat();
+    if (!target) return;
     const pathVal = $('#workspacePath').value.trim().replace(/^"|"$/g, '');
     const body = { workspaceFolder: pathVal, workspaceWrite: pathVal || currentProject?.folder ? $('#workspaceWrite').checked : false };
     const result = await api('/api/chats/' + target.id, { method: 'PATCH', body });
@@ -1979,6 +2104,7 @@ const mentionMenu = mountComposerMenu($('#input'), $('#mentionMenu'), () => {
     { label: 'Timed debate', description: 'Choose a topic', value: 'Start a 10 minute debate about ' },
     { label: 'Study session', description: 'Choose a subject', value: 'Start a 15 minute study session on ' },
     { label: 'Remember', description: 'Save a shared memory', value: '/remember ' },
+    { label: 'Compact', description: 'Summarize earlier messages now', value: '/compact' },
   ];
 }, () => !!meta && !chat?.dev);
 $('#input').addEventListener('input', autoGrow);
@@ -1991,6 +2117,7 @@ $('#input').addEventListener('keydown', (e) => {
   }
 });
 $('#send').onclick = async () => {
+  if (chat?.dev && chat?.running) return;
   if (podcast.active) podcast.stop('Call ended. Switched to text chat.');
   const t = $('#input').value.trim(); const ready = pending.filter((f) => f.file);
   if (!t && !ready.length) return;
@@ -2010,7 +2137,14 @@ $('#send').onclick = async () => {
   $('#input').value = ''; pending = []; renderPending(); autoGrow();
   send(t, ready);
 };
-$('#stop').onclick = () => { stopReadAloud(); voiceConversation.stop(); if (chat) fetch(`/api/chats/${chat.id}/stop`, { method: 'POST' }); controller?.abort(); };
+$('#stop').onclick = () => {
+  stopReadAloud(); voiceConversation.stop();
+  if (chat?.dev) { devAction('stop'); return; }
+  const background = !controller && chat?.running;
+  const stopping = chat ? fetch(`/api/chats/${chat.id}/stop`, { method: 'POST' }) : null;
+  controller?.abort();
+  if (background) { watchChat(chat.id); stopping?.finally(() => pollWatched()); }
+};
 $('#keepTalking').onclick = () => { if (chat?.messages.length) send(''); };
 $('#callOn').onchange = (e) => patch({ callOn: e.target.checked });
 $('#maxReplies').oninput = () => ($('#maxRepliesVal').textContent = $('#maxReplies').value);
@@ -2131,7 +2265,18 @@ function hideDrawer() {
   $('#main').inert = $('#side').inert = false;
   (drawerOpener?.isConnected && drawerOpener.offsetWidth ? drawerOpener : $('#openSettings')).focus();
 }
+// Desktop app only: WebView2 exposes window.chrome.webview; plain browsers keep this section hidden.
+const desktopView = window.chrome?.webview;
+if (desktopView) {
+  $('#desktopCloseHead').hidden = $('#desktopCloseCard').hidden = false;
+  desktopView.addEventListener?.('message', (e) => {
+    const d = e.data;
+    if (d && d.type === 'closeAction' && (d.value === 'tray' || d.value === 'quit')) $('#desktopCloseAction').value = d.value;
+  });
+  $('#desktopCloseAction').onchange = (e) => desktopView.postMessage?.({ type: 'setCloseAction', value: e.target.value });
+}
 async function renderAppSettings() {
+  if (desktopView) desktopView.postMessage?.({ type: 'getCloseAction' });
   $('#autoSpeak').checked = !!store.get('autoSpeak');
   renderVoiceChoices();
   refreshMemory();
@@ -2273,6 +2418,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openDrawer
 $('#closeSettings').setAttribute('aria-label', 'Close chat settings');
 $('#closeProj').setAttribute('aria-label', 'Close project settings');
 RoundtableLayout.organize();
+RoundtableLayout.setupSidebar(store, isMobile);
 (async () => {
   meta = await api('/api/meta');
   for (const sel of ['#pjFolderBrowse', '#newProjFolderBrowse', '#devRepoBrowse', '#workspaceBrowse']) $(sel).hidden = !meta.canBrowseFolders;
