@@ -25,6 +25,7 @@ namespace Roundtable.Desktop.Tests
                 ("HashMatchesWithFixtures", TestHashMatchesWithFixtures),
                 ("IsDownloadUrl", TestIsDownloadUrl),
                 ("PickLatest", TestPickLatest),
+                ("UpdateCheckStampSingleFile", TestUpdateCheckStampSingleFile),
             };
 
             var passed = 0;
@@ -283,6 +284,94 @@ namespace Roundtable.Desktop.Tests
                         catch (UnauthorizedAccessException)
                         {
                         }
+                    }
+                }
+            }
+        }
+
+        // update-check.json is the only file Save writes; it is overwritten in place, old per-check stamps are
+        // read once for the newest time and left byte-for-byte untouched. Runs only in a new fixture folder.
+        private static void TestUpdateCheckStampSingleFile()
+        {
+            var tempRoot = Path.GetFullPath(Path.GetTempPath());
+            var normalizedTempRoot = tempRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var expectedPrefix = normalizedTempRoot + FixturePrefix;
+            var fixtureDir = Path.GetFullPath(Path.Combine(
+                tempRoot,
+                FixturePrefix + "stamp-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")));
+            if (Directory.Exists(fixtureDir))
+            {
+                throw new IOException("Refusing to reuse existing fixture directory: " + fixtureDir);
+            }
+
+            var createdFiles = new List<string>();
+            Directory.CreateDirectory(fixtureDir);
+            var stampPath = Path.Combine(fixtureDir, UpdateCheckStamp.FileName);
+            createdFiles.Add(stampPath); // written by Save below, inside this fixture only
+
+            try
+            {
+                var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+                var oldNewest = now.AddHours(-3);
+                var oldA = Path.Combine(fixtureDir, "update-check-0638800000000000000-" + new string('a', 32) + ".json");
+                var oldB = Path.Combine(fixtureDir, "update-check-0638800000000000001-" + new string('b', 32) + ".json");
+                var oldFuture = Path.Combine(fixtureDir, "update-check-0638800000000000002-" + new string('c', 32) + ".json");
+                var oldABytes = Encoding.UTF8.GetBytes("{\"lastCheck\":\"" + now.AddDays(-2).ToString("o", CultureInfo.InvariantCulture) + "\"}");
+                var oldBBytes = Encoding.UTF8.GetBytes("{\"lastCheck\":\"" + oldNewest.ToString("o", CultureInfo.InvariantCulture) + "\"}");
+                var oldFutureBytes = Encoding.UTF8.GetBytes("{\"lastCheck\":\"" + DateTimeOffset.Now.AddYears(5).ToString("o", CultureInfo.InvariantCulture) + "\"}");
+                WriteNewFile(oldA, oldABytes, createdFiles);
+                WriteNewFile(oldB, oldBBytes, createdFiles);
+                WriteNewFile(oldFuture, oldFutureBytes, createdFiles);
+
+                var first = UpdateCheckStamp.Load(fixtureDir, now);
+                Check(first == oldNewest, "Load should return the newest old stamp, skipping the future-dated one: " + first);
+
+                var saved1 = now.AddMinutes(-30);
+                Check(UpdateCheckStamp.Save(fixtureDir, saved1), "First Save should succeed");
+                Check(File.Exists(stampPath), "Save should write update-check.json");
+                Check(UpdateCheckStamp.Load(fixtureDir, now) == saved1, "Load should return the newer saved time");
+
+                var saved2 = now.AddMinutes(-5);
+                Check(UpdateCheckStamp.Save(fixtureDir, saved2), "Second Save should succeed");
+                Check(UpdateCheckStamp.Load(fixtureDir, now) == saved2, "Second Save should overwrite update-check.json in place");
+
+                // A future-dated update-check.json (clock moved back) can't outrank the old stamps.
+                Check(UpdateCheckStamp.Save(fixtureDir, now.AddDays(1)), "Future Save should succeed");
+                Check(UpdateCheckStamp.Load(fixtureDir, now) == oldNewest, "Future-dated update-check.json should be ignored");
+
+                // Old stamps were read once: a stamp added later is not picked up in this run.
+                var lateOld = Path.Combine(fixtureDir, "update-check-0638800000000000003-" + new string('d', 32) + ".json");
+                WriteNewFile(lateOld, Encoding.UTF8.GetBytes("{\"lastCheck\":\"" + now.AddMinutes(-1).ToString("o", CultureInfo.InvariantCulture) + "\"}"), createdFiles);
+                Check(UpdateCheckStamp.Load(fixtureDir, now) == oldNewest, "Old stamps should be read only once per folder");
+
+                var files = Directory.GetFiles(fixtureDir);
+                Check(files.Length == 5, "Only update-check.json plus the 4 fixture stamps should exist (no temp or new stamp files), found " + files.Length);
+                Check(Convert.ToHexString(File.ReadAllBytes(oldA)) == Convert.ToHexString(oldABytes), "Old stamp A must be untouched");
+                Check(Convert.ToHexString(File.ReadAllBytes(oldB)) == Convert.ToHexString(oldBBytes), "Old stamp B must be untouched");
+                Check(Convert.ToHexString(File.ReadAllBytes(oldFuture)) == Convert.ToHexString(oldFutureBytes), "Future old stamp must be untouched");
+            }
+            finally
+            {
+                var fullFixtureDir = Path.GetFullPath(fixtureDir);
+                if (fullFixtureDir.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var dirPrefix = fullFixtureDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    foreach (var file in createdFiles)
+                    {
+                        var fullFile = Path.GetFullPath(file);
+                        if (fullFile.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase) && File.Exists(fullFile))
+                        {
+                            try { File.Delete(fullFile); }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                    if (Directory.Exists(fullFixtureDir))
+                    {
+                        // Non-recursive: anything unexpected left behind keeps the folder (and is preserved).
+                        try { Directory.Delete(fullFixtureDir, recursive: false); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
                     }
                 }
             }

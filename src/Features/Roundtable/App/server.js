@@ -166,6 +166,8 @@ async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, 
     try { fs.copyFileSync(f.path, abs); } catch {}
     return { name: f.name, abs, image: IMAGE_EXT.test(f.name) };
   });
+  // Dev mode works in the worktree, so the copies are not in the AI's working folder: say where they are.
+  if (workdir && local.length) prompt += `\n\nAttached files (copies outside your working folder; open them by these full paths, do not copy them into it):\n${local.map((f) => `- ${f.name}${f.image ? ' (image)' : ''}: ${f.abs}`).join('\n')}`;
   if (!a.supportsSystem && system) prompt = system + '\n\n' + prompt;
   // CLIs that take the prompt only as an argument read it from prompt.md in their folder instead
   const promptFile = a.promptFile ? path.join(dir, 'prompt.md') : undefined;
@@ -1344,8 +1346,17 @@ async function runJob(job, { signal, late }) {
   return { chatId: chat.id, note: last?.error ? 'An AI failed: ' + String(last.text).slice(0, 160) : undefined };
 }
 // Dev mode: AIs plan, build in parallel, test and review each other's work in a git worktree (dev-mode.js).
-const devMode = createDevMode({ dataRoot: DATA_ROOT, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText });
+const devMode = createDevMode({ dataRoot: DATA_ROOT, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText,
+  attachmentPath: (chatId, file) => path.join(chatUploads(chatId), path.basename(String(file))) });
+// Attachments a message lists, kept only if they were uploaded to this chat (POST /upload) and are still there.
+function chatAttachments(chatId, list) {
+  const dir = chatUploads(chatId);
+  return (Array.isArray(list) ? list : [])
+    .filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir, path.basename(f.file))))
+    .map((f) => ({ name: path.basename(String(f.name)), file: path.basename(f.file), type: String(f.type || ''), size: Number(f.size) || 0, url: f.url }));
+}
 // One dev run. When it ends (not stopped), queued messages no AI read start the next run, like a message sent after it.
+// opts.attachments: files sent with the goal (and with queued messages it takes in).
 function startDevRun(chat, goal, opts = {}) {
   const ac = new AbortController();
   running.set(chat.id, { chat, abort: () => { ac.abort(); devMode.stop(chat.id); } });
@@ -1357,7 +1368,7 @@ function startDevRun(chat, goal, opts = {}) {
     if (!left.length) return;
     chat.messages.push({ id: newId(), who: 'dev', dev: 'note', text: 'Starting the next run with your queued message' + (left.length > 1 ? 's.' : '.'), t: Date.now() });
     saveChat(chat);
-    startDevRun(chat, left.join('\n\n'));
+    startDevRun(chat, left.map((x) => x.text).join('\n\n'), { attachments: left.flatMap((x) => x.attachments) });
   });
 }
 // When Roundtable opens: dev runs that were cut off (Roundtable closed, the PC shut down or crashed) pick up again.
@@ -1768,7 +1779,7 @@ const server = http.createServer(async (req, res) => {
       // it starts the next run.
       if (dm[2] === 'run' && req.method === 'POST' && busy && devMode.isRunning(chat.id)) {
         const b = await readBody(req);
-        try { return json(res, { queued: true, ...devMode.queue(chat, String(b.text || '')) }, 202); }
+        try { return json(res, { queued: true, ...devMode.queue(chat, String(b.text || ''), chatAttachments(chat.id, b.attachments)) }, 202); }
         catch (e) { return json(res, { error: e.message }, e.status || 500); }
       }
       if (dm[2] === 'unqueue' && req.method === 'POST') {
@@ -1788,12 +1799,14 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const blocked = reloadReady();
         if (blocked) return json(res, { error: blocked.error }, blocked.status);
-        const goal = String(b.text || '').trim().slice(0, 8000);
-        if (!goal) return json(res, { error: 'Write what the team should do.' }, 400);
+        const attachments = chatAttachments(chat.id, b.attachments);
+        const typed = String(b.text || '').trim().slice(0, 8000);
+        if (!typed && !attachments.length) return json(res, { error: 'Write what the team should do.' }, 400);
+        const goal = typed || 'See the attached files.';
         const left = devMode.takeLeftover(chat); // queued during a stopped run: they go with this one
-        chat.messages.push({ id: newId(), who: 'user', text: goal, t: Date.now() });
+        chat.messages.push({ id: newId(), who: 'user', text: goal, t: Date.now(), ...(attachments.length ? { attachments } : {}) });
         saveChat(chat);
-        startDevRun(chat, [...left, goal].join('\n\n'));
+        startDevRun(chat, [...left.map((x) => x.text), goal].join('\n\n'), { attachments: [...left.flatMap((x) => x.attachments), ...attachments] });
         return json(res, { ok: true, running: true }, 202);
       }
       if (dm[2] === 'commit' && req.method === 'POST') {
@@ -1925,10 +1938,7 @@ const server = http.createServer(async (req, res) => {
       if (!chat) return json(res, { error: 'not found' }, 404);
       if (chat.dev) return json(res, { error: 'This is a dev session: goals go to /dev/run.' }, 400);
       const body = await readBody(req);
-      const dir = chatUploads(chat.id);
-      const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
-        .filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir, path.basename(f.file))))
-        .map((f) => ({ name: path.basename(String(f.name)), file: path.basename(f.file), type: String(f.type || ''), size: Number(f.size) || 0, url: f.url }));
+      const attachments = chatAttachments(chat.id, body.attachments);
       const text = String(body.text || '').trim();
       const live = sessions.get(chat.id);
       if (live) { // interrupt a running debate: drop the message in, the next speaker answers it

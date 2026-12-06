@@ -329,6 +329,27 @@ let server;
   assert(!idleSummary.includes('Every task was approved'), idleSummary);
   assert(idle.dev.tasks.every((t) => t.verdict !== 'approve'));
 
+  // 6d) Attachments: files sent with a goal are stored like chat uploads, shown on the goal message, and every AI step
+  //     gets them (copied next to its run, full paths in its prompt). Files never uploaded to this chat are dropped.
+  const attChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 0 });
+  const upSpec = await api('/api/chats/' + attChat.id + '/upload', 'POST', { name: 'spec.txt', type: 'text/plain', data: Buffer.from('ATTACHED SPEC').toString('base64') });
+  const upShot = await api('/api/chats/' + attChat.id + '/upload', 'POST', { name: 'shot.png', type: 'image/png', data: Buffer.from('png bytes').toString('base64') });
+  assert.equal(fs.readFileSync(path.join(data, 'uploads', attChat.id, upSpec.file), 'utf8'), 'ATTACHED SPEC', 'stored like a chat upload');
+  assert.equal((await call('/api/chats/' + attChat.id + '/dev/run', 'POST', { text: '', attachments: [] })).status, 400, 'no text and no files is refused');
+  assert.equal((await call('/api/chats/' + attChat.id + '/dev/run', 'POST',
+    { text: 'ATTACHGOAL NOCHANGE', attachments: [upSpec, upShot, { name: 'x.txt', file: 'never-uploaded.txt' }] })).status, 202);
+  const attDone = await settle(attChat.id);
+  const attGoal = attDone.messages.find((m) => m.who === 'user' && !m.dev);
+  assert.deepEqual((attGoal.attachments || []).map((f) => f.name), ['spec.txt', 'shot.png'], 'the goal message keeps its uploads (shown in the dev chat)');
+  assert.deepEqual(attDone.dev.goalFiles.map((f) => f.file), [upSpec.file, upShot.file]);
+  const attPrompts = fs.readFileSync(path.join(fixture, 'prompts.log'), 'utf8').split('=====\n').filter((e) => e.includes('ATTACHGOAL'));
+  assert(attPrompts.some((e) => e.includes('plan the work')) && attPrompts.some((e) => e.includes('Your task:')), 'plan and build steps ran');
+  for (const e of attPrompts) {
+    assert(e.includes('The user attached files to the goal: spec.txt, shot.png'), 'every step is told about the files');
+    assert(/^- spec\.txt: .+spec\.txt$/m.test(e) && /^- shot\.png \(image\): .+shot\.png$/m.test(e), 'every step gets the full paths');
+    assert(!e.includes('never-uploaded'), 'unknown files are dropped');
+  }
+
   // 8) Junk and cross-review: three AIs, each task reviewed by both others; files no task owns are left out of review,
   //    diff, commit and merge, and never block the merge.
   const junkChat = await api('/api/dev', 'POST', { repo, testCmd: 'node check.js', builders: ['claude', 'gpt', 'gemini'], lead: 'claude', rounds: 2 });
@@ -388,6 +409,24 @@ let server;
   assert(shortNote('x'.repeat(900)).length <= 501, 'no sentence end: cut at the limit');
   const longPlan = parsePlan(rambling + '\n```json\n{"tasks":[{"owner":"claude","kind":"docs","title":"T","files":["a.txt"],"details":"d"}]}\n```', ['claude'], 'claude');
   assert(longPlan.explanation.length <= 500 && longPlan.tasks.length === 1, 'the plan keeps its tasks; only the note is cut');
+  // Backticks inside a sentence are not a fence: they must not pair with the plan's ```json block, which left a lone
+  // "fenced block of output." fragment in the note and lost the plan (a single "Do the goal" task).
+  const inlineTicks = 'Test output shows as a ``` fenced block of output. I fold it away.\n\n```json\n'
+    + JSON.stringify({ tasks: [{ owner: 'claude', kind: 'ui', title: 'Fold output', files: ['index.html'], details: 'd' }] }, null, 2) + '\n```\nThat is all.';
+  const inlinePlan = parsePlan(inlineTicks, ['claude'], 'claude');
+  assert.deepEqual(inlinePlan.tasks.map((t) => t.title), ['Fold output'], 'the plan is read, not replaced by "Do the goal"');
+  assert.equal(inlinePlan.explanation, 'Test output shows as a ``` fenced block of output. I fold it away.\n\nThat is all.', inlinePlan.explanation);
+  assert(!/"tasks"|```json|\{/.test(inlinePlan.explanation), 'no JSON left in the note');
+  // A bare plan (no fence) with a closing fence after it, and a pretty-printed one, are still read, and left out of the note.
+  const barePlan = parsePlan('Plan below.\n{"tasks":[{"owner":"claude","title":"Bare","files":[]}]}\n```', ['claude'], 'claude');
+  assert.deepEqual(barePlan.tasks.map((t) => t.title), ['Bare']);
+  assert.equal(barePlan.explanation, 'Plan below.');
+  assert.deepEqual(parsePlan('Plan.\n{\n  "tasks": [{"owner":"claude","title":"Pretty","files":[]}]\n}', ['claude'], 'claude').tasks.map((t) => t.title), ['Pretty']);
+  // An unclosed fence runs to the end, so its half is never shown.
+  assert.equal(parsePlan('Short plan.\n```json\n{"tasks":[', ['claude'], 'claude').explanation, 'Short plan.');
+  // A long note with no sentence end is cut at a line end, never halfway through a task line.
+  const listNote = shortNote('Steps:\n' + Array.from({ length: 30 }, (_, i) => '- **Claude**: step ' + i + ' of the goal · other').join('\n'));
+  assert(listNote.length <= 500 && /· other$/.test(listNote), 'cut after a whole line: ' + listNote.slice(-50));
   assert(fs.readFileSync(path.join(fixture, 'dev-mode.js'), 'utf8').includes('at most 3 short sentences'), 'the lead is asked to write plainly');
   assert.equal((await api('/api/chats/' + stubChat.id + '/dev', 'PATCH', { rounds: 99 })).rounds, 8, 'max rounds is capped');
   // Strict verdicts: only an explicit first nonempty line counts.
@@ -550,6 +589,61 @@ let server;
   assert.equal(fixChat.dev.status, 'ready');
   assert.deepEqual(fixChat.dev.waiting, []);
   assert(!fixingWaits.some((w) => w.length !== new Set(w).size), 'fixing waiting never contains duplicate owners');
+
+  // 7d) Unit: a queued message keeps its attachments; the step that reads it gets them with the goal's files, and
+  //     unread queued messages hand theirs on to the next run.
+  const qUploads = path.join(fixture, 'unit-uploads'); fs.mkdirSync(qUploads);
+  for (const f of ['goal-spec.txt', 'q-shot.png']) fs.writeFileSync(path.join(qUploads, f), f);
+  const qCalls = [], planGate = defer();
+  const qMode = createDevMode({
+    dataRoot: unitData, kernel: createScheduler(), PRIORITY,
+    adapters: { claude: { name: 'Claude', strengths: 'test' } },
+    nameOf: (id) => id, newId: () => crypto.randomBytes(6).toString('hex'), saveChat: () => {},
+    attachmentPath: (chatId, file) => path.join(qUploads, path.basename(file)),
+    runCLI: async (id, prompt, opts) => {
+      qCalls.push({ prompt, files: (opts.files || []).map((f) => f.name) });
+      if (prompt.includes('plan the work')) {
+        await planGate.p;
+        return 'Plan.\n```json\n' + JSON.stringify({ tasks: [{ owner: 'claude', kind: 'docs', title: 'Q', files: ['q.txt'], details: 'q' }] }) + '\n```';
+      }
+      return 'Done.';
+    },
+  });
+  const qChat = { id: 'unitqueue', messages: [], settings: {}, dev: await qMode.start({ repo, builders: ['claude'], lead: 'claude', rounds: 0 }) };
+  const goalAtt = { name: 'goal-spec.txt', file: 'goal-spec.txt', type: 'text/plain', size: 13 };
+  const qAtt = { name: 'q-shot.png', file: 'q-shot.png', type: 'image/png', size: 10 };
+  const qRun = qMode.run(qChat, 'Queue goal', 'You', new AbortController().signal, { attachments: [goalAtt, { name: 'gone.txt', file: 'gone.txt' }] });
+  for (let i = 0; i < 100 && !qCalls.length; i++) await delay(10);
+  const queued = qMode.queue(qChat, '', [qAtt]).message;
+  assert.deepEqual(queued.attachments, [qAtt], 'the queued message keeps its files (shown in the dev chat)');
+  assert.equal(queued.text, 'See the attached files.');
+  assert.throws(() => qMode.queue(qChat, '  ', []), /Write what the team should do/);
+  planGate.res();
+  await qRun;
+  assert.deepEqual(qCalls[0].files, ['goal-spec.txt'], 'plan step: the goal file only (missing ones dropped)');
+  const qBuild = qCalls.find((c) => c.prompt.includes('Your task: Q'));
+  assert.deepEqual(qBuild.files, ['goal-spec.txt', 'q-shot.png'], 'the step that reads the queued message gets its file too');
+  assert(qBuild.prompt.includes('(attached: q-shot.png)') && qBuild.prompt.includes('The user attached files to the goal: goal-spec.txt'), qBuild.prompt.slice(-400));
+  // An unread queued message: its files go with the next run.
+  const unread = qMode.queue(qChat, 'Later', [qAtt]).message;
+  assert.deepEqual(qMode.takeLeftover(qChat), [{ text: 'Later', attachments: [qAtt] }]);
+  assert(unread.started, 'taken into the next run');
+
+  // 7e) Source: sending during a running dev chat keeps Send visible beside Stop and posts to /dev/run.
+  const uiHtml = fs.readFileSync(path.join(fixture, 'public', 'index.html'), 'utf8');
+  assert(!/if\s*\(\s*chat\??\.dev\s*&&\s*chat\??\.running\s*\)\s*return/.test(uiHtml), 'early return blocking dev-chat queueing is gone');
+  assert(!/body\.dev\.busy\s+#send\s*\{[^}]*display\s*:\s*none/i.test(uiHtml), 'dev busy styling does not hide Send');
+  assert(/body\.dev\.busy\s+#send\s*\{[^}]*display\s*:\s*grid/i.test(uiHtml), 'dev busy styling keeps Send visible');
+  assert(/body\.busy\s+#stop\s*\{[^}]*display\s*:\s*grid/i.test(uiHtml), 'busy styling keeps Stop visible');
+  assert(/body\.busy\s+#send:disabled\s*\{\s*display:\s*none;\s*\}\s*body\.busy\s+#send:enabled\s*\{\s*display:\s*grid;\s*\}/.test(uiHtml), 'normal chats keep existing busy Send behavior');
+  const sendMatch = uiHtml.match(/\$\('#send'\)\.onclick\s*=\s*async\s*\(\)\s*=>\s*\{([\s\S]*?)\$\('#stop'\)\.onclick/);
+  assert(sendMatch, 'located #send onclick handler');
+  const sendHandler = sendMatch[1];
+  assert(/if\s*\(\s*controller\s*\|\|\s*\(\s*chat\?\.running\s*&&\s*!chat\.dev\s*\)\s*\)/.test(sendHandler), 'only non-dev running chats use /interrupt');
+  assert(/send\(t,\s*ready\)/.test(sendHandler), '#send onclick calls send(t, ready)');
+  assert(/e\.key\s*===\s*'Enter'[\s\S]{0,140}\$\('#send'\)\.click\(\)/.test(uiHtml), 'Enter triggers #send click');
+  assert(/async function send\(text,\s*attachments\s*=\s*\[\]\)\s*\{[\s\S]{0,140}if\s*\(\s*chat\?\.dev\s*\)\s*return\s+devRun\(text,\s*attachments\)/.test(uiHtml), 'send routes dev chats to devRun');
+  assert(/async function devRun\(text,\s*attachments\s*=\s*\[\]\)\s*\{[\s\S]{0,400}\/dev\/run/.test(uiHtml), 'devRun posts to /dev/run');
 
   console.log('Dev mode checks passed.');
 })().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { try { server?.kill(); } catch { } });

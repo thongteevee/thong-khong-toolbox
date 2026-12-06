@@ -41,11 +41,50 @@ const cleanKind = (k) => { const s = String(k || '').toLowerCase().trim(); retur
 // AIs whose write mode is limited to the worktree (checked by hand). Other CLIs can't join a dev team yet.
 const DEV_BUILDERS = ['claude', 'gpt', 'gemini'];
 
-// The last JSON object in a reply that has `key` as an array (```json block first, then a bare {"key"...}).
+// Fenced code blocks, Markdown style: a fence is a line that starts (after at most 3 spaces) with ``` or ~~~,
+// and the block ends at a later line holding only a fence of the same kind and at least the same length, or at the
+// end of the text. Backticks inside a sentence ("wrap it in ```json") are not fences, so they can't pair up with a
+// real block and swallow or leave behind half of the reply. -> [{ start, end, body }] as offsets into text.
+function fencedBlocks(text) {
+  const out = []; let open = null, offset = 0;
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!open) {
+      if (m && !(m[1][0] === '`' && m[2].includes('`'))) open = { fence: m[1], start: offset, lines: [] };
+    } else if (m && m[1][0] === open.fence[0] && m[1].length >= open.fence.length && !m[2].trim()) {
+      out.push({ start: open.start, end: Math.min(offset + raw.length + 1, text.length), body: open.lines.join('\n') });
+      open = null;
+    } else open.lines.push(line);
+    offset += raw.length + 1;
+  }
+  if (open) out.push({ start: open.start, end: text.length, body: open.lines.join('\n') });
+  return out;
+}
+// The text with every fenced block taken out.
+function withoutFences(text) {
+  let out = '', from = 0;
+  for (const b of fencedBlocks(text)) { out += text.slice(from, b.start); from = b.end; }
+  return out + text.slice(from);
+}
+// The balanced {...} that starts at `at` (strings and escapes respected), or '' when it never closes.
+function objectAt(text, at) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; }
+    else if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return text.slice(at, i + 1);
+  }
+  return '';
+}
+// The last JSON object in a reply that has `key` as an array (fenced blocks first, then a bare {"key"...}).
 function lastJson(text, key) {
-  const blocks = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
-  const at = text.lastIndexOf('{"' + key + '"');
-  for (const candidate of [...blocks.reverse(), at >= 0 ? text.slice(at) : '']) {
+  text = String(text || '');
+  const blocks = fencedBlocks(text).map((b) => b.body);
+  const bare = [...text.matchAll(new RegExp('\\{\\s*"' + key + '"\\s*:', 'g'))].map((m) => objectAt(text, m.index));
+  for (const candidate of [...blocks.reverse(), ...bare.reverse()]) {
     try { const parsed = JSON.parse(candidate.trim()); if (parsed && Array.isArray(parsed[key])) return parsed; } catch { }
   }
   return null;
@@ -69,13 +108,23 @@ const PLAN_NOTE_MAX = 500;
 function shortNote(text, max = PLAN_NOTE_MAX) {
   const t = String(text || '').replace(/\n{3,}/g, '\n\n').trim();
   if (t.length <= max) return t;
-  const cut = t.slice(0, max), end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.\n'), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
-  return (end > max / 3 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '…').trim();
+  const cut = t.slice(0, max + 1); // +1 so a sentence ending exactly at the limit is still seen
+  const end = Math.max(...['. ', '.\n', '? ', '?\n', '! ', '!\n'].map((s) => cut.lastIndexOf(s)));
+  if (end > max / 3) return cut.slice(0, end + 1).trim();
+  // No sentence end: stop at the end of a whole line rather than halfway through one (a list item, say).
+  const nl = cut.lastIndexOf('\n');
+  if (nl > max / 3) return cut.slice(0, nl).trim();
+  return (t.slice(0, max).replace(/\s+\S*$/, '') + '…').trim();
 }
 function parsePlan(raw, team, lead, { claim = false } = {}) {
   const text = String(raw || '');
   const plan = lastJson(text, 'tasks');
-  const explanation = shortNote(text.replace(/```(?:json)?[\s\S]*?```/gi, '').trim()) || 'Plan ready.';
+  // The note is the reply with its fenced blocks taken out (properly paired, see fencedBlocks), minus a bare
+  // {"tasks":...} the AI wrote without a fence.
+  let note = withoutFences(text);
+  const bareAt = note.search(/\{\s*"tasks"\s*:/);
+  if (bareAt >= 0) { const obj = objectAt(note, bareAt); if (obj) note = note.slice(0, bareAt) + note.slice(bareAt + obj.length); }
+  const explanation = shortNote(note.trim()) || 'Plan ready.';
   const claimed = new Set(); const list = [];
   for (const t of plan?.tasks || []) {
     const owner = claim ? null : team.includes(t.owner) ? t.owner : undefined;
@@ -211,7 +260,8 @@ function subChatMemory(messages, id, names, { budget = SUB_CHAT_BUDGET, skip = [
   return trimHistory(lines, budget);
 }
 
-function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, nameOf, adapters, outText = () => '' }) {
+// attachmentPath(chatId, file) -> where an uploaded attachment is saved (the chat's uploads folder), or null.
+function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, nameOf, adapters, outText = () => '', attachmentPath = () => null }) {
   const worktreeRoot = path.join(dataRoot, 'worktrees');
   // Failover: outText(id) is non-empty while that AI is out of its usage limit.
   const isOut = (id) => !!outText(id);
@@ -279,6 +329,8 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     // The AI's sub-chat goes with every prompt: its own history (trimmed), and what the user wrote to it since its last step.
     const taken = purpose === 'claim' ? [] : takeSteer(chat, id);
     const prompt = withSubChat(chat, id, basePrompt, taken, purpose);
+    // The goal's attachments go with every step; a queued message's go with the step that reads it.
+    const files = attachedFiles(chat, [...(chat.dev.goalFiles || []), ...taken.flatMap((m) => m.attachments || [])]);
     let progress, lastSaved = 0;
     const onThinking = ({ text, tokens }) => {
       if (!text && !tokens) return;
@@ -288,7 +340,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
       if (Date.now() - lastSaved >= 1000) { saveChat(chat, false); lastSaved = Date.now(); }
     };
     const proc = kernel.spawn({ kind: 'dev', priority: PRIORITY.FOREGROUND, chatId: `${chat.id}:${purpose}:${id}:${newId()}`, parentChatId: chat.id, purpose: `${purpose} (${names[id]})`,
-      task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, onThinking, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev',
+      task: ({ signal: own }) => runCLI(id, prompt, { model: settings.model, effort: settings.effort, signal: own, workdir: chat.dev.worktree, write, onThinking, timeoutMs: STAGE_TIMEOUT_MS, purpose: 'dev', ...(files.length ? { files } : {}),
         onModelFallback: (model, reason) => { // said once per AI and model in this dev session; the step goes on with the default model
           const key = `${chat.id}:${id}:${model}`;
           if (modelNoted.has(key)) return;
@@ -355,9 +407,11 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     const memory = subChatMemory(chat.messages, id, names, { skip: taken.map((m) => m.id) });
     const verdictFirst = purpose === 'review' || purpose === 'check';
     const direct = taken.filter((m) => m.dev === 'steer'), team = taken.filter((m) => m.dev === 'queued');
+    const goalFiles = attachedFiles(chat, chat.dev.goalFiles || []);
     return (memory.length ? `Your own thread on this dev session so far (oldest first, trimmed):\n${memory.join('\n')}\n${THREAD_END}\n\n` : '') + basePrompt +
+      (goalFiles.length ? `\n\nThe user attached files to the goal: ${attachedNames(goalFiles)}. Open them (where they are is listed at the end) and use them.\n` : '') +
       (direct.length ? `\n\nThe user wrote to you directly:\n${direct.map((m) => '- ' + m.text).join('\n')}\n` : '') +
-      (team.length ? `\n\nThe user wrote to the whole team while you were working:\n${team.map((m) => '- ' + m.text).join('\n')}\n` : '') +
+      (team.length ? `\n\nThe user wrote to the whole team while you were working:\n${team.map((m) => '- ' + m.text + (m.attachments?.length ? ` (attached: ${attachedNames(m.attachments)})` : '')).join('\n')}\n` : '') +
       (taken.length ? `Take this into account in this step, and answer it in your reply${verdictFirst ? ' after the VERDICT line' : ', first'}.` : '');
   }
   const modelNoted = new Set(); // "chat:ai:model" already told: that AI's model was refused
@@ -372,11 +426,13 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     return { message: msg, running: live.has(chat.id) };
   }
   const isRunning = (chatId) => live.has(chatId);
-  function queue(chat, text) {
+  // attachments: already checked uploads of this chat ({ name, file, type, size, url }), shown with the message.
+  function queue(chat, text, attachments = []) {
     const target = live.get(chat.id) || chat;
     const body = String(text || '').trim().slice(0, 8000);
-    if (!body) throw Object.assign(new Error('Write what the team should do.'), { status: 400 });
-    return { message: post(target, 'user', body, { dev: 'queued', takenBy: [] }), running: live.has(chat.id) };
+    const atts = Array.isArray(attachments) ? attachments : [];
+    if (!body && !atts.length) throw Object.assign(new Error('Write what the team should do.'), { status: 400 });
+    return { message: post(target, 'user', body || 'See the attached files.', { dev: 'queued', takenBy: [], ...(atts.length ? { attachments: atts } : {}) }), running: live.has(chat.id) };
   }
   // Take a queued message back, only while no AI has read it.
   function unqueue(chat, id) {
@@ -388,13 +444,26 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     m.cancelled = Date.now(); saveChat(target, false);
     return { message: m };
   }
-  // Queued messages no AI read during the run: they become the goal of the next run.
+  // Queued messages no AI read during the run: they become the goal of the next run, attachments included.
+  // -> [{ text, attachments }]
   function takeLeftover(chat) {
     const left = waitingQueued(chat).filter((m) => !(m.takenBy || []).length);
     for (const m of left) m.started = Date.now();
     if (left.length) saveChat(chat, false);
-    return left.map((m) => m.text);
+    return left.map((m) => ({ text: m.text, attachments: m.attachments || [] }));
   }
+  // Attachments that are still saved, with the path runCLI copies them from.
+  function attachedFiles(chat, list) {
+    const seen = new Set(), out = [];
+    for (const f of list || []) {
+      if (!f || typeof f.file !== 'string' || seen.has(f.file)) continue;
+      const p = attachmentPath(chat.id, f.file);
+      if (!p || !fs.existsSync(p)) continue;
+      seen.add(f.file); out.push({ ...f, path: p });
+    }
+    return out;
+  }
+  const attachedNames = (list) => list.map((f) => f.name || f.file).join(', ');
 
   function post(chat, who, text, extra = {}) {
     const msg = { id: newId(), who, text: String(text || '').trim() || '(no reply)', t: Date.now(), ...extra };
@@ -685,7 +754,8 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
   // ---------- one run: plan, build, test, review, check, fix ----------
   // resume: the run was cut off (Roundtable closed, the PC shut down or crashed). With a plan already made it skips
   // planning, builds only the tasks not built yet and goes on from the round it was in; otherwise it starts over.
-  async function run(chat, goal, user, signal, { resume = false } = {}) {
+  // attachments: files the user sent with the goal; every AI step gets them. A resumed run keeps the ones it had.
+  async function run(chat, goal, user, signal, { resume = false, attachments = [] } = {}) {
     const dev = chat.dev;
     live.set(chat.id, chat);
     dev.answering = {};
@@ -698,7 +768,8 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
       post(chat, 'dev', 'Picking up where the run stopped.', { dev: 'note' });
     } else {
       if (resume) post(chat, 'dev', 'Starting the run again: it stopped before the plan was ready.', { dev: 'note' });
-      set(chat, { goal, status: 'planning', round: 0, tasks: [], waiting: [dev.lead], lastTest: null, started: Date.now(), error: null });
+      set(chat, { goal, goalFiles: resume ? (dev.goalFiles || []) : (Array.isArray(attachments) ? attachments : []),
+        status: 'planning', round: 0, tasks: [], waiting: [dev.lead], lastTest: null, started: Date.now(), error: null });
     }
     const stopped = () => signal.aborted;
     try {

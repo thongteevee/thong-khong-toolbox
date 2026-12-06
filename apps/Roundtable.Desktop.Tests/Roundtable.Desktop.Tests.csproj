@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="..\Roundtable.Desktop\UpdateCheckStamp.cs" Link="Shared\UpdateCheckStamp.cs" />
     <Compile Include="..\Roundtable.Desktop\UpdateMath.cs" Link="Shared\UpdateMath.cs" />
   </ItemGroup>
 

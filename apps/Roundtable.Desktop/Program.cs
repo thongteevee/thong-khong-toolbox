@@ -199,7 +199,7 @@ namespace Roundtable.Desktop
         private static Task<UpdateRelease?> RunCheckAsync(bool stampSaved = false)
         {
             if (inFlight != null) return inFlight;
-            if (!stampSaved) UpdateCheckStamp.Save(DateTimeOffset.Now);
+            if (!stampSaved) UpdateCheckStamp.Save(MainWindow.Root, DateTimeOffset.Now);
             inFlight = CheckOnceAsync();
             return inFlight;
         }
@@ -227,13 +227,13 @@ namespace Roundtable.Desktop
         private static async Task StartupUpdateCheckAsync()
         {
             if (Environment.GetEnvironmentVariable("ROUNDTABLE_DESKTOP_NO_UPDATES") == "1") return;
-            if (!UpdateMath.IsCheckDue(UpdateCheckStamp.Load(), DateTimeOffset.Now)) return;
+            if (!UpdateMath.IsCheckDue(UpdateCheckStamp.Load(MainWindow.Root, DateTimeOffset.Now), DateTimeOffset.Now)) return;
             await Task.Delay(TimeSpan.FromSeconds(10));
             // A tray check may have started during the delay (it records its attempt): never send a second request.
             if (quitting == 1 || inFlight != null || knownUpdate != null) return;
-            if (!UpdateMath.IsCheckDue(UpdateCheckStamp.Load(), DateTimeOffset.Now)) return;
+            if (!UpdateMath.IsCheckDue(UpdateCheckStamp.Load(MainWindow.Root, DateTimeOffset.Now), DateTimeOffset.Now)) return;
             // If the attempt can't be recorded, skip the automatic request, or every restart would contact GitHub.
-            if (!UpdateCheckStamp.Save(DateTimeOffset.Now)) return;
+            if (!UpdateCheckStamp.Save(MainWindow.Root, DateTimeOffset.Now)) return;
             var release = await RunCheckAsync(stampSaved: true);
             if (quitting == 1 || release == null || !release.CanVerify || updater != null) return;
             tray.Notify("Roundtable " + release.Version + " is ready", "Click to see what's new.", ShowUpdater);

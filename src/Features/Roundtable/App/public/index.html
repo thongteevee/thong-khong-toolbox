@@ -363,7 +363,7 @@
   #send { background:var(--accent); color:var(--accent-ink); } #send:hover:not(:disabled) { filter:brightness(1.1); } #send:disabled { opacity:.3; cursor:default; }
   #stop { background:var(--err); color:#fff; display:none; } #stop:disabled { opacity:.4; cursor:default; }
   body.busy #send:disabled { display:none; } body.busy #send:enabled { display:grid; } body.busy #stop { display:grid; }
-  body.dev.busy #send { display:none !important; }
+  body.dev.busy #send { display:grid; }
   #mic.on { color:#fff; background:var(--err); }
   #podcastFloor:not(:empty) { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center; font-size:13px; }
   #talkStatus:not(:empty) { margin:8px 4px 0; font-size:13px; color:var(--text); }
@@ -1896,20 +1896,24 @@ function openDevStart(existing, prefillRepo = '') {
   showDrawer($('#devStart'));
   if (!existing && repoPath) suggestDevTestCmd(repoPath);
 }
-async function devRun(text) {
+// attachments: uploaded files ({ name, file, type, size, url }) that go with the goal or the queued message.
+async function devRun(text, attachments = []) {
   const target = chat;
-  if (!target || !text.trim()) return;
+  if (!target || (!text.trim() && !attachments.length)) return;
   const wasRunning = !!target.running; // while a run works, the message is queued
   if (!wasRunning) { target.running = true; renderDevBoard(); }
   try {
-    const r = await api('/api/chats/' + target.id + '/dev/run', { method: 'POST', body: { text } });
+    const r = await api('/api/chats/' + target.id + '/dev/run', { method: 'POST', body: { text, attachments } });
     // The AIs are working: the message waits in the queue, and each reads it at its next step.
     if (r.queued) { target.messages.push(r.message); if (chat === target) { renderMsg(r.message); scrollDown(); } return; }
     target.running = true;
     if (chat === target) { renderDevBoard(); syncBusy(); watchChat(target.id); pollWatched(); }
   } catch (e) {
     if (!wasRunning) target.running = false;
-    if (chat === target) { renderDevBoard(); note('⚠️ ' + e.message); $('#input').value = text; autoGrow(); }
+    if (chat === target) {
+      renderDevBoard(); note('⚠️ ' + e.message); $('#input').value = text; autoGrow();
+      if (attachments.length) { pending = [...pending, ...attachments.filter((f) => !pending.includes(f))]; renderPending(); } // give the files back too
+    }
   }
 }
 // Where a queued message is: waiting, read by some AIs, started the next run, or cancelled.
@@ -2070,7 +2074,7 @@ function note(text) {
 // ---------- Sending ----------
 async function send(text, attachments = []) {
   if (controller) return;
-  if (chat?.dev) return devRun(text);
+  if (chat?.dev) return devRun(text, attachments);
   voiceConversation.pause();
   const req = openRequest;
   const targetChat = await ensureChat();
@@ -2445,7 +2449,6 @@ $('#input').addEventListener('keydown', (e) => {
   }
 });
 $('#send').onclick = async () => {
-  if (chat?.dev && chat?.running) return;
   if (podcast.active) podcast.stop('Call ended. Switched to text chat.');
   const t = $('#input').value.trim(); const ready = pending.filter((f) => f.file);
   if (!t && !ready.length) return;
