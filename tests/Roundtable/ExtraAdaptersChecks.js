@@ -15,7 +15,7 @@ const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metr
   for (const id of expectedIds) {
     const adapter = EXTRA_ADAPTERS[id];
     assert.ok(adapter.name && adapter.short && adapter.color && adapter.cmd, `Missing metadata for ${id}`);
-    assert.equal(adapter.devTeam, id === 'grok', id === 'grok' ? 'grok may join dev teams only with worktree-scoped rules' : `${id} must stay off dev write teams`);
+    assert.equal(adapter.devTeam, id === 'grok' || id === 'copilot', (id === 'grok' || id === 'copilot') ? `${id} may join dev teams only with workspace-scoped rules` : `${id} must stay off dev write teams`);
     assert.ok(typeof EXTRA_SIGNIN_HINTS[id] === 'string' && EXTRA_SIGNIN_HINTS[id].length > 0, `Missing sign-in hint for ${id}`);
     for (const writeFlag of [false, true]) {
       const args = adapter.args({ model: 'default', effort: 'default', write: writeFlag });
@@ -67,6 +67,9 @@ const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metr
   assert.deepEqual(parseStreamEvent({ type: 'assistant', message: { content: [{ text: 'Cursor chunk' }] } }), { delta: 'Cursor chunk' });
   assert.deepEqual(parseStreamEvent({ type: 'error', data: { message: 'Auth failed' } }), { error: 'Auth failed' });
   assert.deepEqual(parseStreamEvent({ type: 'error', error: { name: 'APIError', data: { message: 'You need to sign in to use this model.' } } }), { error: 'You need to sign in to use this model.' });
+  assert.deepEqual(parseStreamEvent({ type: 'error' }, 'Grok error'), { error: 'Grok error' });
+  assert.deepEqual(parseStreamEvent({ type: 'error', error: {} }, 'Grok error'), { error: 'Grok error' });
+  assert.equal(parseStreamEvent({ type: 'assistant.message', data: { content: '' } }), undefined);
 
   assert.deepEqual(usageFromEvent('opencode', { type: 'step_finish', part: { usage: { input_tokens: 40, output_tokens: 12, cached_input_tokens: 5 } } }), {
     input: 40,

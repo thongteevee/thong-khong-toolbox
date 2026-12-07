@@ -187,10 +187,14 @@ async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, 
   let streamed = '', final, lineErr, denied;
   try {
     const stdout = await new Promise((resolve, reject) => {
+      const childEnv = { ...process.env, ...(CORE_IDS.includes(id) ? {} : keyStore.envFor(id)), NO_COLOR: '1' };
+      if (id === 'copilot') {
+        for (const k of Object.keys(childEnv)) if (k.toUpperCase() === 'COPILOT_ALLOW_ALL') delete childEnv[k];
+      }
       const child = spawn(a.cmd, IS_WIN ? args.map(winArg) : args, {
         cwd: workCwd || dir, shell: IS_WIN, windowsHide: true,
         // an extra CLI may read its saved key from the environment; the main three keep their own sign-ins
-        env: { ...process.env, ...(CORE_IDS.includes(id) ? {} : keyStore.envFor(id)), NO_COLOR: '1' },
+        env: childEnv,
       });
       let out = '', err = '', buf = '', settled = false;
       const limit = timeoutMs || TIMEOUT_MS;
@@ -232,7 +236,7 @@ async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, 
           if (!r) continue;
           if (r.delta) { if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt; streamed += r.delta; onDelta?.(r.delta); }
           if (r.thinking || r.thinkingTokens) onThinking?.({ text: r.thinking || '', tokens: r.thinkingTokens || 0 });
-          if (r.final !== undefined) final = r.final;
+          if (r.final !== undefined && (String(r.final).trim() || final === undefined)) final = r.final;
           if (r.denied) denied = r.denied;
           if (r.error) lineErr = r.error;
         }
@@ -249,11 +253,26 @@ async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, 
         settled = true;
         finish();
         if (buf.trim().startsWith('{')) {
-          try { const event = JSON.parse(buf.trim()); reportedUsage = usageFromEvent(id, event) || reportedUsage; const parsed = a.parseLine?.(event); if (parsed?.final !== undefined) final = parsed.final; if (parsed?.denied) denied = parsed.denied; if (parsed?.error) lineErr = parsed.error; } catch { }
+          try { const event = JSON.parse(buf.trim()); reportedUsage = usageFromEvent(id, event) || reportedUsage; const parsed = a.parseLine?.(event); if (parsed?.final !== undefined && (String(parsed.final).trim() || final === undefined)) final = parsed.final; if (parsed?.denied) denied = parsed.denied; if (parsed?.error) lineErr = parsed.error; } catch { }
         }
         if (signal?.aborted) { reject(new Error('stopped')); return; }
         if (code === 0 && !lineErr) resolve(out);
-        else reject(new Error(lineErr || `${a.name} exited ${code}: ${stripAnsi(err || out).trim().slice(-400)}`));
+        else {
+          const errText = stripAnsi(err).trim();
+          const outTextRaw = stripAnsi(out).trim();
+          const clip = (s) => (s.length <= 600 ? s : s.slice(0, 300) + '\n…\n' + s.slice(-300));
+          const genericLine = !lineErr || lineErr === `${a.name} error` || lineErr === 'CLI error' || lineErr === '[object Object]';
+          let msg;
+          if (genericLine) {
+            const detail = clip(errText || outTextRaw);
+            msg = detail ? (code !== 0 ? `${a.name} exited ${code}: ${detail}` : detail) : (lineErr || `${a.name} exited ${code}`);
+          } else if (errText && !lineErr.includes(errText) && isLimitError(errText) && !isLimitError(lineErr)) {
+            msg = clip(`${lineErr}: ${errText}`);
+          } else {
+            msg = lineErr;
+          }
+          reject(new Error(msg));
+        }
       });
       child.stdin.on('error', () => {});
       child.stdin.end(promptFile ? '' : a.formatInput ? a.formatInput(prompt) : prompt);
@@ -1355,7 +1374,8 @@ function chatAttachments(chatId, list) {
     .filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir, path.basename(f.file))))
     .map((f) => ({ name: path.basename(String(f.name)), file: path.basename(f.file), type: String(f.type || ''), size: Number(f.size) || 0, url: f.url }));
 }
-// One dev run. When it ends (not stopped), queued messages no AI read start the next run, like a message sent after it.
+// One dev run. When it ends (not stopped), queued messages the lead's check did not mark done (read or not) start the
+// next run, like a message sent after it.
 // opts.attachments: files sent with the goal (and with queued messages it takes in).
 function startDevRun(chat, goal, opts = {}) {
   const ac = new AbortController();
@@ -1755,7 +1775,7 @@ const server = http.createServer(async (req, res) => {
       saveChat(chat);
       return json(res, chat);
     }
-    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard|steer|unqueue))?$/i);
+    const dm = p.match(/^\/api\/chats\/([a-z0-9]+)\/dev(?:\/(run|stop|diff|commit|merge|test|discard|steer|unqueue|file))?$/i);
     if (dm) {
       let chat = loadChat(dm[1]);
       if (!chat?.dev || deletedChats.has(chat.id)) return json(res, { error: 'not a dev session' }, 404);
@@ -1769,6 +1789,14 @@ const server = http.createServer(async (req, res) => {
       const busy = running.has(chat.id);
       if (dm[2] === 'stop' && req.method === 'POST') { running.get(chat.id)?.abort(); devMode.stop(chat.id); return json(res, { ok: true }); }
       if (dm[2] === 'diff' && req.method === 'GET') return json(res, await devMode.diff(chat.dev));
+      // A Spec Kit file (spec.md, plan.md, tasks.md) from the session's worktree, read-only, for the links in the plan message.
+      if (dm[2] === 'file' && req.method === 'GET') {
+        const rel = String(new URL(req.url, 'http://x').searchParams.get('path') || '');
+        const r = devMode.readFile(chat.dev, rel);
+        if (r.error) return json(res, { error: r.error }, r.status);
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(r.text);
+      }
       // Steering works while the AIs run: the note waits in that AI's sub-chat and goes into its next prompt.
       if (dm[2] === 'steer' && req.method === 'POST') {
         const b = await readBody(req);

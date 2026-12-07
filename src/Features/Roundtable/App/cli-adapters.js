@@ -9,8 +9,9 @@ const opt = (flag, v) => (v && v !== 'default' ? [flag, v] : []);
 function parseStreamEvent(o, fallbackError = 'CLI error') {
   if (!o || typeof o !== 'object') return;
   if (o.is_error || o.type === 'error' || o.error) {
-    const err = o.error?.data?.message || o.error?.message || o.data?.message || o.error || o.message || o.result || fallbackError;
-    return { error: String(err) };
+    const raw = o.error?.data?.message || o.error?.message || o.data?.message || (typeof o.error === 'string' ? o.error : '') || o.message || o.result || '';
+    const err = String(raw).trim() || fallbackError;
+    return { error: err };
   }
   if (o.type === 'assistant.message_delta') {
     const chunk = o.data?.deltaContent ?? o.data?.content ?? o.delta;
@@ -18,7 +19,7 @@ function parseStreamEvent(o, fallbackError = 'CLI error') {
   }
   if (o.type === 'assistant.message') {
     const content = o.data?.content ?? o.content;
-    if (typeof content === 'string') return { final: content };
+    if (typeof content === 'string' && content.trim()) return { final: content };
   }
   if (o.type === 'content' && typeof o.chunk === 'string') return { delta: o.chunk };
   if (o.type === 'text' && typeof o.data === 'string') return { delta: o.data }; // Grok streaming-json
@@ -147,7 +148,9 @@ function grokWriteRules(dir) {
 const EXTRA_ADAPTERS = {
   // Security: Grok supports `devTeam: true` only because write mode restricts edits via path-scoped `--allow` rules
   // to the worktree or linked folder with no shell; bare `Edit`/`Write` rules are forbidden because they let Grok
-  // write outside the folder. Other extra CLIs below lack a workspace-only write sandbox (`devTeam: false`).
+  // write outside the folder. Copilot supports `devTeam: true` because its default path check limits writes to the
+  // `-C` folder with `--no-ask-user` (no allow-all flags, no shell rules). Other extra CLIs below lack a
+  // workspace-only write sandbox (`devTeam: false`).
   grok: {
     name: 'Grok',
     short: 'Gr',
@@ -200,7 +203,7 @@ const EXTRA_ADAPTERS = {
     name: 'Copilot',
     short: 'Co',
     color: '#8b5cf6',
-    devTeam: false,
+    devTeam: true,
     canReadFolder: true,
     strengths: 'GitHub context, fast code edits, multi-model routing, practical debugging',
     cmd: 'copilot',
@@ -208,13 +211,26 @@ const EXTRA_ADAPTERS = {
     efforts: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
     supportsSystem: false,
     // Copilot needs -p <text>; a long prompt would not fit on a command line, so it reads prompt.md instead.
-    // No shell, no file writes, no built-in MCP servers.
+    // Read-only mode: no shell, no file writes, no built-in MCP servers.
+    // Write mode: `-C <targetDir> --allow-tool write --no-ask-user` restricts writes to targetDir only.
     promptFile: true,
-    args: ({ model, effort, folder, workdir, promptFile, usageFile }) => {
+    args: ({ model, effort, folder, workdir, promptFile, usageFile, write }) => {
       const targetDir = workdir || folder;
       const promptInstruction = promptFile && targetDir && path.isAbsolute(promptFile)
         ? `Read the file ${promptFile} and follow it. Reply with your answer only.`
         : 'Read the file prompt.md in the current folder and follow it. Reply with your answer only.';
+      if (write && targetDir) {
+        return [
+          '-C', targetDir,
+          '-p', promptInstruction,
+          '--allow-tool', 'write',
+          '--no-ask-user',
+          '--output-format', 'json',
+          ...(usageFile ? ['--usage-output-file', usageFile] : []),
+          ...opt('--model', model),
+          ...opt('--reasoning-effort', effort),
+        ];
+      }
       return [
         ...(usageFile ? ['--usage-output-file', usageFile] : []),
         ...(promptFile ? ['-p', promptInstruction] : []),

@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const speckit = require('./speckit');
 
 const IS_WIN = process.platform === 'win32';
 const STAGE_TIMEOUT_MS = Number(process.env.ROUNDTABLE_DEV_TIMEOUT_MS) || 20 * 60000;
@@ -39,8 +40,8 @@ function cleanPath(p) {
 const KINDS = ['ui', 'server', 'tests', 'docs', 'refactor', 'bugfix', 'research', 'other'];
 const cleanKind = (k) => { const s = String(k || '').toLowerCase().trim(); return KINDS.includes(s) ? s : 'other'; };
 // AIs whose write mode is limited to the worktree or linked folder (checked by hand: Claude file tools, Codex
-// workspace-write, Gemini accept-edits + sandbox, Grok path-scoped Edit/Write rules). Other CLIs can't join a dev team yet.
-const DEV_BUILDERS = ['claude', 'gpt', 'gemini', 'grok'];
+// workspace-write, Gemini accept-edits + sandbox, Grok path-scoped Edit/Write rules, Copilot -C default path check). Other CLIs can't join a dev team yet.
+const DEV_BUILDERS = ['claude', 'gpt', 'gemini', 'grok', 'copilot'];
 
 // Fenced code blocks, Markdown style: a fence is a line that starts (after at most 3 spaces) with ``` or ~~~,
 // and the block ends at a later line holding only a fence of the same kind and at least the same length, or at the
@@ -92,14 +93,33 @@ function lastJson(text, key) {
 }
 
 // One process per AI: merge a second task for the same owner into its first.
+// Spec Kit: specTasks (tasks.md IDs) are concatenated; origins (1-based numbers in the plan's list) and afterRaw (the plan's
+// "after" numbers) too, so resolveAfter can turn them into merged-task indices.
 function mergeByOwner(tasks) {
   const byOwner = new Map();
   for (const t of tasks) {
     const existing = byOwner.get(t.owner);
-    if (existing) { existing.title += ' + ' + t.title; existing.details += '\n\n' + t.details; existing.files.push(...t.files); if (t.claim) existing.claim = (existing.claim ? existing.claim + '; ' : '') + t.claim; }
-    else byOwner.set(t.owner, { ...t, files: [...t.files] });
+    if (existing) {
+      existing.title += ' + ' + t.title; existing.details += '\n\n' + t.details; existing.files.push(...t.files);
+      if (t.claim) existing.claim = (existing.claim ? existing.claim + '; ' : '') + t.claim;
+      if (t.specTasks?.length) existing.specTasks = [...new Set([...(existing.specTasks || []), ...t.specTasks])];
+      if (t.origins?.length) existing.origins = [...(existing.origins || []), ...t.origins];
+      if (t.afterRaw?.length) existing.afterRaw = [...new Set([...(existing.afterRaw || []), ...t.afterRaw])];
+    }
+    else byOwner.set(t.owner, { ...t, files: [...t.files], ...(t.specTasks ? { specTasks: [...t.specTasks] } : {}), ...(t.origins ? { origins: [...t.origins] } : {}), ...(t.afterRaw ? { afterRaw: [...t.afterRaw] } : {}) });
   }
-  return [...byOwner.values()];
+  return resolveAfter([...byOwner.values()]);
+}
+// after: 0-based indices of earlier tasks in this list that must be built first. Self-references and anything not
+// earlier in the list are dropped, so there are no cycles.
+function resolveAfter(tasks) {
+  const where = new Map();
+  tasks.forEach((t, i) => (t.origins || []).forEach((o) => { if (!where.has(o)) where.set(o, i); }));
+  return tasks.map((t, i) => {
+    if (!t.afterRaw && !t.after) return t;
+    const after = [...new Set((t.afterRaw || []).map((n) => where.get(n)).filter((j) => j !== undefined && j < i))];
+    return { ...t, after };
+  });
 }
 
 // The plan is JSON in a ```json block (or the last {...} in the reply).
@@ -127,14 +147,20 @@ function parsePlan(raw, team, lead, { claim = false } = {}) {
   if (bareAt >= 0) { const obj = objectAt(note, bareAt); if (obj) note = note.slice(0, bareAt) + note.slice(bareAt + obj.length); }
   const explanation = shortNote(note.trim()) || 'Plan ready.';
   const claimed = new Set(); const list = [];
-  for (const t of plan?.tasks || []) {
+  (plan?.tasks || []).forEach((t, n) => {
+    if (!t || typeof t !== 'object') return;
     const owner = claim ? null : team.includes(t.owner) ? t.owner : undefined;
-    if (owner === undefined) continue;
+    if (owner === undefined) return;
     const files = [...new Set((Array.isArray(t.files) ? t.files : []).map(cleanPath).filter(Boolean))].filter((f) => !claimed.has(f));
     files.forEach((f) => claimed.add(f));
-    list.push({ owner, title: String(t.title || 'Task').slice(0, 120), details: String(t.details || '').slice(0, 4000), files, kind: cleanKind(t.kind) });
-  }
-  let tasks = claim ? list.slice(0, 8) : mergeByOwner(list);
+    const task = { owner, title: String(t.title || 'Task').slice(0, 120), details: String(t.details || '').slice(0, 4000), files, kind: cleanKind(t.kind) };
+    // Spec Kit: the tasks.md IDs this task covers, and the (1-based) earlier tasks it waits for.
+    if (Array.isArray(t.specTasks)) task.specTasks = [...new Set(t.specTasks.map((x) => String(x || '').trim().toUpperCase()).filter((x) => /^T\d{3,}$/.test(x)))];
+    if (Array.isArray(t.after)) task.afterRaw = [...new Set(t.after.map((x) => Math.round(Number(x))).filter((x) => Number.isFinite(x) && x >= 1))];
+    task.origins = [n + 1];
+    list.push(task);
+  });
+  let tasks = claim ? resolveAfter(list.slice(0, 8)) : mergeByOwner(list);
   if (!tasks.length) tasks = [{ owner: lead, title: 'Do the goal', details: 'The plan could not be read, so do the whole goal yourself.', files: [], kind: 'other' }];
   return { explanation: explanation.slice(0, 6000), tasks, commitMessage: String(plan?.commitMessage || '').slice(0, 200) };
 }
@@ -288,7 +314,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   }
 
   const reviewTeam = ids => ['grok', 'copilot'].filter(id => adapters[id] && Array.isArray(ids) && ids.includes(id));
-  async function start({ reviewers, repo, testCmd = '', builders = [], lead = '', rounds = 5, pick = 'lead' }) {
+  async function start({ reviewers, repo, testCmd = '', builders = [], lead = '', rounds = 5, pick = 'lead', speckit: useSpecKit }) {
     const folder = String(repo || '').trim().replace(/^"|"$/g, '');
     if (!folder || !path.isAbsolute(folder) || !fs.existsSync(folder)) throw Object.assign(new Error('Choose a folder that exists on this PC.'), { status: 400 });
     const top = await git(folder, ['rev-parse', '--show-toplevel']);
@@ -296,7 +322,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     const root = path.resolve(top.out.trim());
     const head = await git(root, ['rev-parse', 'HEAD']);
     if (head.code) throw Object.assign(new Error('The repository has no commits yet. Make one commit first.'), { status: 400 });
-    const team = [...new Set((builders.length ? builders : DEV_BUILDERS.filter((id) => id !== 'grok')).filter(canBuild))];
+    const team = [...new Set((builders.length ? builders : DEV_BUILDERS.filter((id) => id !== 'grok' && id !== 'copilot')).filter(canBuild))];
     if (!team.length) throw Object.assign(new Error('Choose at least one AI: ' + DEV_BUILDERS.filter(canBuild).map((id) => names[id]).join(', ') + '.'), { status: 400 });
     const id = newId();
     const branch = 'roundtable/dev-' + id;
@@ -308,6 +334,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
       repo: root, worktree, branch, base: head.out.trim(), testCmd: String(testCmd || '').trim().slice(0, 500),
       builders: team, reviewers: reviewTeam(reviewers), lead: team.includes(lead) ? lead : team[0], rounds: Math.max(0, Math.min(MAX_ROUNDS, Math.round(Number(rounds) || 0))),
       pick: pick === 'claim' ? 'claim' : 'lead', status: 'idle', tasks: [], notes: [], commits: [], created: Date.now(), record: recordFor(team),
+      speckit: useSpecKit !== false, spec: null,
     };
   }
 
@@ -319,8 +346,37 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     if (!dev.builders.includes(dev.lead)) dev.lead = dev.builders[0];
     if (patch.pick === 'claim' || patch.pick === 'lead') dev.pick = patch.pick;
     if (patch.rounds !== undefined) dev.rounds = Math.max(0, Math.min(MAX_ROUNDS, Math.round(Number(patch.rounds) || 0)));
+    if (typeof patch.speckit === 'boolean') dev.speckit = patch.speckit;
     dev.record = recordFor(dev.builders);
     return dev;
+  }
+  // Spec Kit is used for a run when the session has it on and the repo has .specify/.
+  const specKitActive = (dev) => dev.speckit !== false && speckit.hasSpecKit(dev.worktree);
+  const fileUrl = (chat, rel) => `/api/chats/${chat.id}/dev/file?path=${encodeURIComponent(rel)}`;
+  const insideSpec = (dev, f) => !!dev.spec && (f === dev.spec.dir || f.startsWith(dev.spec.dir + '/'));
+  const nonEmpty = (dev, rel) => { try { return fs.readFileSync(path.join(dev.worktree, rel), 'utf8').trim().length > 0; } catch { return false; } };
+  // A text file from the session's worktree, for the Spec Kit links. Only .md files inside the worktree.
+  function readFile(dev, rel) {
+    const clean = cleanPath(rel);
+    if (!clean || !/\.md$/i.test(clean)) return { error: 'Only Markdown files in the worktree can be opened.', status: 400 };
+    try {
+      const root = fs.realpathSync(dev.worktree), abs = fs.realpathSync(path.join(dev.worktree, clean));
+      const relReal = path.relative(root, abs);
+      if (!relReal || relReal.startsWith('..') || path.isAbsolute(relReal)) return { error: 'That file is outside the worktree.', status: 400 };
+      const st = fs.statSync(abs);
+      if (!st.isFile()) return { error: 'not found', status: 404 };
+      if (st.size > 2 * 1024 * 1024) return { error: 'That file is too large to show.', status: 413 };
+      return { text: fs.readFileSync(abs, 'utf8') };
+    } catch { return { error: 'not found', status: 404 }; }
+  }
+  // Ticks a task's tasks.md IDs once its build or fix is done.
+  function tickSpec(chat, task) {
+    const dev = chat.dev;
+    if (!dev.spec || !task.specTasks?.length) return;
+    try {
+      const ticked = speckit.tickTasks(path.join(dev.worktree, dev.spec.tasks), task.specTasks);
+      if (ticked.length) setTask(chat, task, { ticked: [...new Set([...(task.ticked || []), ...ticked])] });
+    } catch { }
   }
 
   // ---------- one AI call, as a kernel process with access to the worktree ----------
@@ -366,18 +422,21 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
   // Like call(), but an AI that is (or runs) out of its limit hands the work to another builder.
   // makePrompt(id) builds the prompt for whoever does the work; onSwap(id) records the new owner.
   async function callSwap(chat, id, makePrompt, { what, busy = [], onSwap, ...opts }) {
-    let who = id;
+    let who = id, lastErr = '';
     for (let tries = 0; ; tries++) {
       if (isOut(who) && tries < 3) {
         const pool = liveTeam(chat.dev).filter((x) => x !== who);
         const sub = pool.find((x) => !busy.includes(x)) || pool[0];
         if (sub) {
-          post(chat, 'dev', `${outText(who)}. ${names[sub]} takes over ${what}.`, { dev: 'failover', from: who, to: sub });
-          who = sub; onSwap?.(sub);
+          post(chat, 'dev', `${outText(who)}. ${names[sub]} takes over ${what}.${lastErr ? '\n\n' + lastErr.slice(0, 400) : ''}`, { dev: 'failover', from: who, to: sub });
+          who = sub; lastErr = ''; onSwap?.(sub);
         }
       }
       try { return await call(chat, who, makePrompt(who), opts); }
-      catch (e) { if (opts.signal?.aborted || !isOut(who) || !liveTeam(chat.dev).some((x) => x !== who) || tries >= 2) throw e; }
+      catch (e) {
+        lastErr = String(e?.message || '');
+        if (opts.signal?.aborted || !isOut(who) || !liveTeam(chat.dev).some((x) => x !== who) || tries >= 2) throw e;
+      }
     }
   }
 
@@ -445,10 +504,11 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     m.cancelled = Date.now(); saveChat(target, false);
     return { message: m };
   }
-  // Queued messages no AI read during the run: they become the goal of the next run, attachments included.
+  // Queued messages the run did not do: they become the goal of the next run, attachments included. Reading one is not
+  // doing it ("next run, after this" is read and deferred): only the lead's check marks a message done (m.done).
   // -> [{ text, attachments }]
   function takeLeftover(chat) {
-    const left = waitingQueued(chat).filter((m) => !(m.takenBy || []).length);
+    const left = waitingQueued(chat).filter((m) => !m.done);
     for (const m of left) m.started = Date.now();
     if (left.length) saveChat(chat, false);
     return left.map((m) => ({ text: m.text, attachments: m.attachments || [] }));
@@ -530,7 +590,7 @@ function createDevMode({ dataRoot, runCLI, kernel, PRIORITY, saveChat, newId, na
     .map((m) => `${m.who === 'user' ? 'Earlier goal' : 'Result'}: ${String(m.text).slice(0, 800)}`).join('\n');
 
   function planPrompt(chat, user) {
-    const dev = chat.dev, earlier = history(chat), claim = dev.pick === 'claim';
+    const dev = chat.dev, earlier = history(chat), claim = dev.pick === 'claim', spec = !!dev.spec;
     const record = recordText(recordRows(), dev.builders);
     return `You lead a small team of AIs working on the code in your current folder: a git worktree of ${dev.repo} on branch ${dev.branch}.
 Team: ${teamLine(dev)}.
@@ -538,16 +598,33 @@ ${record && !claim ? `Track record from earlier dev runs (use it to give each ki
 ${earlier ? `Earlier in this session:\n${earlier}\n` : ''}
 ${user}'s goal: ${chat.dev.goal}
 
-Read the code you need (do not edit anything in this step), then plan the work so the team can build it in parallel:
+Read the code you need (${spec ? 'edit only the Spec Kit files named below' : 'do not edit anything'} in this step), then plan the work so the team can build it in parallel:
 - At most ${dev.builders.length} task(s)${claim ? '' : ', at most one per AI'}. One task is fine for a small goal.${claim ? '' : ' Give each AI work that suits it.'}
 - List the exact files each task may edit (relative paths, new files allowed). A file may appear in only one task, so no two AIs edit the same file.
 - Make each task's details precise enough that its owner can do it without asking: what to change, names, behavior, and how it connects to the other tasks.
 - Tag each task with one kind: ${KINDS.join(', ')}.
-${claim ? '- Leave "owner" out: the AIs will claim the tasks they do best.\n' : ''}
+${claim ? '- Leave "owner" out: the AIs will claim the tasks they do best.\n' : ''}${spec ? specSection(dev) : ''}
 Then write to ${user} the way a teammate would talk: plain words, at most 3 short sentences. If the goal asks ${user} a question, answer it
 first, in one sentence. Then say what the team will do. No file paths, function names or code details (they go in the tasks), and no
 remarks about the tools, the session or which AI is available. After that, this JSON in a \`\`\`json block:
-{"tasks":[{${claim ? '' : `"owner":"${dev.builders[0]}",`}"kind":"server","title":"short title","files":["path/one.js"],"details":"what to do"}],"commitMessage":"one line describing the change"}`;
+{"tasks":[{${claim ? '' : `"owner":"${dev.builders[0]}",`}"kind":"server","title":"short title","files":["path/one.js"],"details":"what to do"${spec ? ',"specTasks":["T001"],"after":[1]' : ''}}],"commitMessage":"one line describing the change"}${spec ? `
+"specTasks": the tasks.md IDs this task covers (every ID in tasks.md belongs to one task). "after": 1-based numbers of earlier tasks in this
+list that must be built first (leave it out or [] when the task can start right away).` : ''}`;
+  }
+  function specSection(dev) {
+    const d = dev.spec.dir;
+    return `
+This repository uses GitHub Spec Kit.
+SPECKIT FEATURE FOLDER: ${d}
+In this step you write the Spec Kit files with your file tools (the code itself is built in the next step, by the team):
+- Read .specify/memory/constitution.md and follow it. Do not edit it or anything else in .specify/.
+- Fill ${d}/spec.md (already created from .specify/templates/spec-template.md) with the user stories and testable acceptance criteria for the goal.
+- Write ${d}/plan.md from .specify/templates/plan-template.md.
+- Write ${d}/tasks.md from .specify/templates/tasks-template.md, one line per task: "- [ ] T001 [P] [US1] description with file path".
+  Group tasks in phases so dependencies are clear, and mark [P] only on tasks that can run in parallel with the others in their phase.
+- Edit no other file in this step.
+- Every task in the JSON below lists the tasks.md IDs it covers, and its "files" never include anything inside ${d}/.
+`;
   }
 
   function claimPrompt(chat, id) {
@@ -575,13 +652,26 @@ ${board(dev)}
 
 Your task: ${task.title}
 ${task.details}
-
+${dev.spec ? specBuildLines(dev, task) : ''}
 ${task.files.length ? `You own these files: ${task.files.join(', ')}. Edit only these. Other AIs are editing other files right now.` : 'No files were assigned: edit only what the task needs.'}
 If a file you don't own must change, don't edit it: write "NEED: path - why" in your reply.
 ${rules}
 ${notes ? `\nMessages for you from the team:\n${notes}\n` : ''}${extra ? `\n${extra}\n` : ''}
 Make the changes now with your file tools. Then reply briefly: what you changed, what is unfinished, and notes for the others
 (a line starting with "@Name:" goes to that AI).`;
+  }
+
+  // Spec Kit: the builder works from its tasks.md lines; the server ticks them when its step is done.
+  function specBuildLines(dev, task) {
+    let rows = [];
+    try { rows = speckit.parseTasksMd(fs.readFileSync(path.join(dev.worktree, dev.spec.tasks), 'utf8')); } catch { }
+    const mine = rows.filter((r) => (task.specTasks || []).includes(r.id));
+    const wait = (task.after || []).map((i) => dev.tasks[i]).filter(Boolean).map((t) => `"${t.title}" (${names[t.owner]})`);
+    return `\nThis repo uses GitHub Spec Kit. The feature is in ${dev.spec.dir}: read ${dev.spec.spec} (user stories, acceptance criteria) and ${dev.spec.plan}.
+Your tasks from ${dev.spec.tasks}:
+${mine.length ? mine.map((r) => `- ${r.done ? '[x]' : '[ ]'} ${r.id} ${r.text}`).join('\n') : (task.specTasks || []).join(', ') || '(none listed)'}
+Do them in order; tasks marked [P] are independent. ${wait.length ? `Built before yours: ${wait.join(', ')}. ` : ''}Do not edit ${dev.spec.dir}/ or .specify/: the server ticks your tasks in tasks.md when you are done.
+`;
   }
 
   function reviewPrompt(chat, task, diff, test, again = '') {
@@ -601,7 +691,16 @@ Check for bugs, missing parts of the task, broken behavior, and edits to files i
 First line: "VERDICT: APPROVE" or "VERDICT: CHANGES". Then up to 6 numbered points: file, what's wrong, the fix. Approve if only small style points remain.${again ? '\n' + again : ''}`;
   }
 
-  function checkPrompt(chat, user, diff, test) {
+  function checkPrompt(chat, user, diff, test, queued = []) {
+    const dev = chat.dev;
+    const specPart = dev.spec ? `\nThis run follows GitHub Spec Kit. Open ${dev.spec.spec} and check every acceptance criterion against the code and the diff;
+the goal is done only when all of them are met. For NUDGE, name the unmet criteria in the instructions. (${dev.spec.tasks} lists the tasks.)\n` : '';
+    const queuedPart = queued.length ? `\nThe user queued these messages while the team worked:\n${queued.map((m, i) => `Q${i + 1}. ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 600)}`).join('\n')}
+After the VERDICT line, add one line "QUEUED DONE: Q1, Q2" naming the messages this run's work actually did, or "QUEUED DONE: none".
+A message that asks for later work ("next run", "after this") or that no task acted on is not done: it starts the next run.\n` : '';
+    return checkPromptBase(chat, user, diff, test) + specPart + queuedPart;
+  }
+  function checkPromptBase(chat, user, diff, test) {
     const dev = chat.dev;
     const list = dev.tasks.map((t, i) => `${i + 1}. [${names[t.owner]}] ${t.title} - files: ${t.files.join(', ') || '(any)'} - ${t.status}\n` +
       `   Reviews: ${(t.reviews || []).map((r) => `${names[r.by]} ${r.verdict}`).join(', ') || 'none'}\n` +
@@ -627,7 +726,9 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
 
   // ---------- staging: only the files the tasks own ----------
   // Files the tasks own, or null when a task has no file list (then every change counts). A path ending in "/" owns a folder.
-  const ownedFiles = (dev) => (dev.tasks.length && dev.tasks.every((t) => t.files.length) ? [...new Set(dev.tasks.flatMap((t) => t.files))] : null);
+  // With Spec Kit, the feature folder (spec.md, plan.md, tasks.md) is owned too.
+  const ownedFiles = (dev) => (dev.tasks.length && dev.tasks.every((t) => t.files.length)
+    ? [...new Set([...dev.tasks.flatMap((t) => t.files), ...(dev.spec?.dir ? [dev.spec.dir + '/'] : [])])] : null);
   const ownedBy = (owned, f) => owned.some((o) => f === o || (o.endsWith('/') && f.startsWith(o)));
   // Stage the owned changes and nothing else. Junk (logs, test output, files no task owns) stays untracked in the copy.
   async function stage(dev) {
@@ -663,6 +764,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
         try { text = String(await call(chat, id, reviewPrompt(chat, task, diff, test, again), { write: false, purpose: 'review', signal }) || ''); failed = false; }
         catch (e) { if (signal.aborted) return null; text = e.message; failed = true; }
         verdict = failed ? 'invalid' : parseVerdict(text);
+        if (failed && isOut(id)) break;
       }
       if (verdict === 'invalid') post(chat, id, (failed ? 'Review failed: ' : 'Review had no valid VERDICT line on its first line, so it does not count as approval.\n\n') + (text.trim() || '(empty reply)'),
         { dev: 'review', task: task.title, owner: task.owner, error: true });
@@ -697,17 +799,29 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     return { verdict: 'nudge', nudges, text };
   }
 
+  // "QUEUED DONE: Q1, Q3" -> [1, 3]; "none", a missing line or junk -> [].
+  function queuedDone(raw) {
+    const m = /^[\s>*_`-]*QUEUED\s+DONE\s*[*_`]*\s*:\s*(.*)$/im.exec(withoutFences(String(raw || '')));
+    if (!m) return [];
+    return [...new Set([...m[1].matchAll(/\bQ\s*(\d+)\b/gi)].map((x) => Number(x[1])).filter((n) => n >= 1))];
+  }
+
   // The lead checks the round against the goal, like a reviewer for the whole run. An unreadable check falls back to the reviews.
   async function checkWork(chat, user, test, signal) {
     const dev = chat.dev;
     let who = dev.lead, raw = '';
     set(chat, { status: 'checking', waiting: [who] });
     const diff = await diffOf(dev, ownedFiles(dev) || []);
+    const queued = waitingQueued(chat).filter((m) => !m.done);
     try {
-      raw = String(await callSwap(chat, dev.lead, () => checkPrompt(chat, user, diff, test), { write: false, purpose: 'check', signal, what: 'the check',
+      raw = String(await callSwap(chat, dev.lead, () => checkPrompt(chat, user, diff, test, queued), { write: false, purpose: 'check', signal, what: 'the check',
         onSwap: (sub) => { who = sub; set(chat, { waiting: [sub] }); } }) || '');
     } catch (e) { if (signal.aborted) return { verdict: 'invalid', nudges: [], text: '' }; raw = ''; }
     const check = parseCheck(raw, dev.tasks.length, dev.builders);
+    // Queued messages the lead says this run did are done; the rest start the next run (see takeLeftover).
+    const doneNums = queuedDone(raw);
+    const now = Date.now();
+    queued.forEach((m, i) => { if (doneNums.includes(i + 1) && !m.done) m.done = now; });
     post(chat, who, check.verdict === 'invalid' ? 'The check had no "VERDICT: DONE" or "VERDICT: NUDGE" first line, so the reviews decide.\n\n' + (raw.trim() || '(empty reply)') : raw,
       { dev: 'check', verdict: check.verdict, error: check.verdict === 'invalid' });
     set(chat, { waiting: [] });
@@ -736,6 +850,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
       if (signal.aborted) return;
       dev.notes.push(...notesFrom(task.owner, reply, names));
       setTask(chat, task, { status: 'built', summary: reply, verdict: null, nudge: '' });
+      tickSpec(chat, task);
       post(chat, task.owner, reply, { dev: 'fix', task: task.title });
     } catch (e) {
       if (signal.aborted) return;
@@ -775,19 +890,66 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     const stopped = () => signal.aborted;
     try {
      if (!resuming) {
-      // 1. plan
+      // 0. Spec Kit: the feature folder, made by Spec Kit's own script (sequential numbering)
+      set(chat, { spec: null });
+      if (specKitActive(dev)) {
+        const guard = await speckit.verifyScript(dev.worktree, dev.base);
+        if (stopped()) return;
+        if (!guard.ok) {
+          post(chat, 'dev', `Skipped Spec Kit planning: ${guard.reason}. The team plans the usual way for this run.`, { dev: 'note', error: true });
+        } else {
+          post(chat, 'dev', 'Setting up the Spec Kit feature folder.', { dev: 'note' });
+          try {
+            const f = await speckit.createFeature(dev.worktree, goal, { base: dev.base });
+            if (stopped()) return;
+            set(chat, { spec: { dir: f.dir, spec: f.spec, plan: f.plan, tasks: f.tasks } });
+          } catch (e) {
+            if (stopped()) return;
+            const reason = String(e?.message || e || 'unknown error').replace(/\s+/g, ' ').trim().slice(0, 300);
+            post(chat, 'dev', `Spec Kit setup failed (${reason}), so the team plans the usual way.`, { dev: 'note', error: true });
+          }
+        }
+      }
+      // 1. plan (with Spec Kit, the lead also writes spec.md, plan.md and tasks.md in this step)
       let planner = dev.lead;
-      const planRaw = await callSwap(chat, dev.lead, () => planPrompt(chat, user), { write: false, purpose: 'plan', signal, what: 'planning',
+      const planBefore = dev.spec ? new Set(await changedFiles(dev)) : null;
+      const planRaw = await callSwap(chat, dev.lead, () => planPrompt(chat, user), { write: !!dev.spec, purpose: 'plan', signal, what: 'planning',
         onSwap: (sub) => { planner = sub; set(chat, { waiting: [sub] }); } });
       if (stopped()) return;
       const team = liveTeam(dev).length ? liveTeam(dev) : dev.builders;
       const claimMode = dev.pick === 'claim' && team.length > 1;
       const plan = parsePlan(planRaw, dev.builders, planner, { claim: claimMode });
+      if (dev.spec) {
+        const missing = [dev.spec.spec, dev.spec.plan, dev.spec.tasks].filter((f) => !nonEmpty(dev, f));
+        // Files the plan step changed outside the feature folder: left out, as usual.
+        const strays = (await changedFiles(dev)).filter((f) => !planBefore.has(f) && !insideSpec(dev, f));
+        if (strays.length) post(chat, 'dev', `The plan step changed ${strays.length} file${strays.length > 1 ? 's' : ''} outside the Spec Kit folder. ${strays.length > 1 ? 'They are' : 'It is'} left out unless a task owns ${strays.length > 1 ? 'them' : 'it'}.`,
+          { dev: 'note' });
+        if (missing.length) {
+          post(chat, 'dev', `Spec Kit: ${missing.map((f) => path.posix.basename(f)).join(', ')} ${missing.length > 1 ? 'are' : 'is'} missing or empty, so this run goes on without Spec Kit.`, { dev: 'note', error: true });
+          set(chat, { spec: null });
+          for (const t of plan.tasks) { delete t.specTasks; delete t.after; }
+        } else {
+          // Task files may not claim paths inside the feature folder; every tasks.md ID belongs to some task.
+          for (const t of plan.tasks) t.files = t.files.filter((f) => !insideSpec(dev, f));
+          let ids = [];
+          try { ids = speckit.parseTasksMd(fs.readFileSync(path.join(dev.worktree, dev.spec.tasks), 'utf8')).map((r) => r.id); } catch { }
+          const covered = new Set(plan.tasks.flatMap((t) => t.specTasks || []));
+          const orphan = [...new Set(ids.filter((x) => !covered.has(x)))];
+          if (orphan.length) {
+            const home = plan.tasks.find((t) => t.owner === planner) || plan.tasks.find((t) => t.owner === dev.lead) || plan.tasks[0];
+            home.specTasks = [...(home.specTasks || []), ...orphan];
+          }
+        }
+      }
       const fresh = (t) => ({ id: newId(), ...t, status: 'waiting', summary: '', verdict: null, firstVerdict: null, reviewer: null, reviews: [], nudge: '', tried: [], fixRounds: 0 });
       dev.tasks = plan.tasks.map(fresh);
       dev.commitMessage = plan.commitMessage || goal.slice(0, 72);
       const fileList = (t) => (t.files.length ? ' (`' + t.files.join('`, `') + '`)' : '');
-      post(chat, planner, plan.explanation + '\n\n' + dev.tasks.map((t) => `- ${claimMode ? '' : `**${names[t.owner]}**: `}${t.title} · ${t.kind}${fileList(t)}`).join('\n'), { dev: 'plan' });
+      const ids = (t) => (dev.spec && t.specTasks?.length ? ` · ${t.specTasks.join(', ')}` : '');
+      const specLinks = dev.spec ? `\n\nSpec Kit: [spec.md](${fileUrl(chat, dev.spec.spec)}) · [plan.md](${fileUrl(chat, dev.spec.plan)}) · [tasks.md](${fileUrl(chat, dev.spec.tasks)})` : '';
+      post(chat, planner, plan.explanation + '\n\n' + dev.tasks.map((t) => `- ${claimMode ? '' : `**${names[t.owner]}**: `}${t.title} · ${t.kind}${ids(t)}${fileList(t)}`).join('\n') + specLinks,
+        { dev: 'plan', ...(dev.spec ? { spec: { ...dev.spec } } : {}) });
 
       // 1b. claim mode: every AI bids on the tasks at once (read-only), then the server assigns them
       if (claimMode) {
@@ -811,17 +973,28 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
 
       // 2. build, every owner at once (on a resume, only the tasks not built yet)
       const waitingFor = (list, status, key = 'owner') => [...new Set(list.filter((t) => t.status === status).map((t) => t[key]))];
+      // Spec Kit: a task with "after" waits until those earlier tasks are built (after only points to earlier tasks, so no cycles).
       const toBuild = dev.tasks.filter((t) => !resuming || t.status === 'waiting');
-      for (const task of toBuild) { task.status = 'working'; task.tried = [task.owner]; }
+      const deps = (task) => (task.after || []).map((i) => dev.tasks[i]).filter((t) => t && t !== task && toBuild.includes(t));
+      for (const task of toBuild) { if (!deps(task).length) task.status = 'working'; task.tried = [task.owner]; }
       const workingWaiting = () => waitingFor(dev.tasks, 'working');
       set(chat, { status: 'building', waiting: workingWaiting() });
-      await Promise.all(toBuild.map(async (task) => {
+      const builds = new Map();
+      for (const task of toBuild) builds.set(task, (async () => {
+        const before = deps(task);
+        if (before.length) {
+          await Promise.all(before.map((t) => builds.get(t)));
+          if (stopped()) return;
+          setTask(chat, task, { status: 'working' });
+          set(chat, { waiting: workingWaiting() });
+        }
         try {
           const reply = await callSwap(chat, task.owner, () => buildPrompt(chat, task), { write: true, purpose: 'build', signal, what: `"${task.title}"`,
             busy: dev.tasks.map((t) => t.owner), onSwap: (sub) => { setTask(chat, task, { owner: sub, tried: [...new Set([...(task.tried || []), sub])] }); set(chat, { waiting: workingWaiting() }); } });
           if (stopped()) return;
           dev.notes.push(...notesFrom(task.owner, reply, names));
           setTask(chat, task, { status: 'built', summary: reply });
+          tickSpec(chat, task);
           post(chat, task.owner, reply, { dev: 'build', task: task.title });
         } catch (e) {
           if (stopped()) return;
@@ -829,7 +1002,8 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
           post(chat, task.owner, e.message, { dev: 'build', task: task.title, error: true });
         }
         if (!stopped()) set(chat, { waiting: workingWaiting() });
-      }));
+      })());
+      await Promise.all(builds.values());
       if (stopped()) return;
 
       // Rounds: stage only the tasks' files -> test -> every other AI reviews every task -> the lead checks the result
@@ -1064,7 +1238,7 @@ First line: "VERDICT: DONE" or "VERDICT: NUDGE". For NUDGE, add a \`\`\`json blo
     return result;
   }
 
-  return { start, update, run, stop, pauseAll, interrupted, RESUME_LIMIT, steer, queue, unqueue, takeLeftover, isRunning, diff, commit, merge, test, discard };
+  return { start, update, run, stop, pauseAll, interrupted, RESUME_LIMIT, steer, queue, unqueue, takeLeftover, isRunning, diff, commit, merge, test, discard, readFile };
 }
 
 function suggestTestCmd(folder) {
@@ -1082,4 +1256,4 @@ function suggestTestCmd(folder) {
   return '';
 }
 
-module.exports = { createDevMode, shortNote, subChatFor, trimHistory, subChatMemory, SUB_CHAT_BUDGET, MAX_ROUNDS, suggestTestCmd, parsePlan, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };
+module.exports = { createDevMode, shortNote, subChatFor, trimHistory, subChatMemory, SUB_CHAT_BUDGET, MAX_ROUNDS, suggestTestCmd, parsePlan, mergeByOwner, parseVerdict, parseClaims, assignClaims, summarizeRecord, scoreFrom, notesFrom, cleanPath, KINDS, DEV_BUILDERS };

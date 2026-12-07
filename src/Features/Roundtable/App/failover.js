@@ -3,7 +3,7 @@
 // It comes back on its own when the reset time passes, or as soon as one of its calls succeeds again.
 'use strict';
 
-const LIMIT_RE = /usage limit|rate[ _-]?limit(?:ed)?|limit reached|hit your (?:usage )?limit|quota (?:exceeded|exhausted)|exceeded your (?:current )?quota|resource[_ ]exhausted|too many requests|\b429\b|out of (?:credits|usage)|credit balance is too low/i;
+const LIMIT_RE = /usage limit|rate[ _-]?limit(?:ed)?|limit reached|hit your (?:[\w-]+\s+){0,3}limit|reached your (?:[\w-]+\s+){0,3}(?:limit|quota)|quota (?:exceeded|exhausted|reached|limit)|exceeded your (?:[\w-]+\s+){0,3}(?:quota|limit|allowance)|(?:out of|no remaining|have no) (?:credits|usage|quota)|resource[_ ]exhausted|too many requests|\b429\b|credit balance is too low/i;
 const DEFAULT_OUT_MS = Number(process.env.FAILOVER_DEFAULT_MS) || 60 * 60 * 1000;
 
 const isLimitError = (text) => LIMIT_RE.test(String(text || ''));

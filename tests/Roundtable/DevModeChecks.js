@@ -29,8 +29,9 @@ const [id, mode] = process.argv.slice(2);
 if (mode==='auth') { console.log(JSON.stringify({loggedIn:true})); process.exit(0); }
 let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
   fs.appendFileSync(path.join(${JSON.stringify(fixture)},'prompts.log'), id+' '+mode+' cwd='+process.cwd()+'\\n'+input+'\\n=====\\n');
+  const waitBuild = input.includes('WAITBUILD') && input.includes('Your task:') && !input.includes('This is a fix pass');
   const slow = input.includes('SLOWBUILD') ? input.includes('Your task:') : input.includes('SLOW');
-  const wait = slow ? 4000 : 0;
+  const wait = waitBuild ? 2000 : slow ? 4000 : 0;
   const late = slow ? setTimeout(() => fs.writeFileSync('late-write.txt', 'still alive'), 1200) : null;
   setTimeout(() => {
     clearTimeout(late);
@@ -39,14 +40,23 @@ let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
       const b = fs.existsSync('b.txt') ? fs.readFileSync('b.txt','utf8').trim() : '';
       const n = (input.match(/^(\\d+)\\. \\[[^\\]]+\\] [^\\n]*b\\.txt/m) || [, '2'])[1];
       if (b === 'B1') console.log('VERDICT: NUDGE\\nb.txt is not finished.\\n\\x60\\x60\\x60json\\n' + JSON.stringify({ nudges: [{ task: Number(n), instructions: 'b.txt must say B2' }] }) + '\\n\\x60\\x60\\x60');
+      else if (input.includes('DEFERQ')) console.log('VERDICT: DONE\\nThe goal is met.\\nQUEUED DONE: none');
       else console.log('VERDICT: DONE\\nThe goal is met.');
-    } else if (input.includes('plan the work')) {
-      if (mode !== 'read') { console.log('planner should be read-only'); return; }
+    } else if (input.includes('plan the work') || (input.includes('SPECKIT FEATURE FOLDER:') && !input.includes('Your task:') && !input.includes('The round is finished'))) {
+      const specMatch = input.match(/SPECKIT FEATURE FOLDER:\\s*([^\\r\\n]+)/);
+      if (specMatch) {
+        if (mode !== 'write') { console.log('spec kit planner should have write access'); return; }
+        const specDir = specMatch[1].trim();
+        fs.mkdirSync(specDir, { recursive: true });
+        fs.writeFileSync(path.join(specDir, 'spec.md'), '# Feature Spec\\n\\n## Acceptance Scenarios\\n- Acceptance: a.txt says A1 and b.txt says B2.\\n\\n## Success Criteria\\n- SC-001: a.txt says A1 and b.txt says B2.\\n');
+        fs.writeFileSync(path.join(specDir, 'plan.md'), '# Implementation Plan\\n\\nWrite a.txt and b.txt.\\n');
+        fs.writeFileSync(path.join(specDir, 'tasks.md'), '# Tasks\\n\\n- [ ] T001 [P] [US1] Write a.txt\\n- [ ] T002 [US1] Write b.txt\\n');
+      } else if (mode !== 'read') { console.log('planner should be read-only'); return; }
       const claim = input.includes('Leave "owner" out');
       const tasks = claim
         ? [{ kind: 'docs', title: 'Write A', files: ['a.txt'], details: 'Put A1 in a.txt' }, { kind: 'server', title: 'Write B', files: ['b.txt'], details: 'Put B1 in b.txt' }]
-        : [{ owner: 'claude', kind: 'docs', title: 'Write A', files: ['a.txt'], details: 'Put A1 in a.txt' },
-           { owner: 'gpt', kind: 'server', title: 'Write B', files: ['b.txt', '../escape.txt'], details: 'Put B1 in b.txt' },
+        : [{ owner: 'claude', kind: 'docs', title: 'Write A', files: ['a.txt'], details: 'Put A1 in a.txt', ...(specMatch ? { specTasks: ['T001'] } : {}) },
+           { owner: 'gpt', kind: 'server', title: 'Write B', files: ['b.txt', '../escape.txt'], details: 'Put B1 in b.txt', ...(specMatch ? { specTasks: ['T002'] } : {}) },
            { owner: 'nobody', title: 'Ignored', files: ['c.txt'] }];
       console.log('Claude takes a.txt, GPT takes b.txt.\\n\\x60\\x60\\x60json\\n' + JSON.stringify({ tasks, commitMessage: 'Add a and b' }) + '\\n\\x60\\x60\\x60');
     } else if (input.includes('Claim the tasks you would do best')) {
@@ -141,6 +151,13 @@ let server;
   const recordLines = fs.readFileSync(path.join(data, 'dev-record.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(recordLines.map((r) => [r.ai, r.kind, r.firstPass, r.testsOk, r.fixRounds]), [['claude', 'docs', true, true, 0], ['gpt', 'server', false, true, 1]]);
   assert.deepEqual(done.dev.record.find((r) => r.ai === 'gpt'), { ai: 'gpt', kind: 'server', tasks: 1, firstPass: 0, testsOk: 1, testsTotal: 1, avgFixes: 1 });
+
+  // 3b) A repo without .specify/: plan prompt has no SPECKIT FEATURE FOLDER, no specs/ folder, and plan message has no Spec Kit: line.
+  const nonSpecPlans = log.split('=====\n').filter((e) => e.includes('cwd=' + dev.worktree) && e.includes('plan the work'));
+  assert(nonSpecPlans.length >= 1 && nonSpecPlans.every((e) => !e.includes('SPECKIT FEATURE FOLDER')), 'repo without .specify/ has no SPECKIT FEATURE FOLDER');
+  assert(!fs.existsSync(path.join(dev.worktree, 'specs')), 'repo without .specify/ creates no specs/ folder');
+  const nonSpecPlanMsg = done.messages.find((m) => m.dev === 'plan');
+  assert(nonSpecPlanMsg && !nonSpecPlanMsg.text.includes('Spec Kit:'), 'repo without .specify/ has no Spec Kit: line in plan message');
 
   // 4) Diff, then commit to the session branch, run tests on demand, and merge into the repo checkout.
   assert.equal((await call('/api/chats/' + chat.id + '/dev/merge', 'POST')).status, 409, 'merge requires committed changes');
@@ -624,10 +641,55 @@ let server;
   const qBuild = qCalls.find((c) => c.prompt.includes('Your task: Q'));
   assert.deepEqual(qBuild.files, ['goal-spec.txt', 'q-shot.png'], 'the step that reads the queued message gets its file too');
   assert(qBuild.prompt.includes('(attached: q-shot.png)') && qBuild.prompt.includes('The user attached files to the goal: goal-spec.txt'), qBuild.prompt.slice(-400));
-  // An unread queued message: its files go with the next run.
+  // Unfinished read queued messages (not in queuedDone) and unread queued messages both go with the next run.
   const unread = qMode.queue(qChat, 'Later', [qAtt]).message;
-  assert.deepEqual(qMode.takeLeftover(qChat), [{ text: 'Later', attachments: [qAtt] }]);
-  assert(unread.started, 'taken into the next run');
+  assert.deepEqual(qMode.takeLeftover(qChat), [
+    { text: 'See the attached files.', attachments: [qAtt] },
+    { text: 'Later', attachments: [qAtt] },
+  ]);
+  assert(queued.started && unread.started, 'taken into the next run');
+
+  // 7d2) Unit: read queued messages stay until QUEUED DONE marks them finished.
+  const q2PlanGate = defer(), q2Prompts = [];
+  const q2Mode = createDevMode({
+    dataRoot: unitData, kernel: createScheduler(), PRIORITY,
+    adapters: { claude: { name: 'Claude', strengths: 'test' }, gpt: { name: 'GPT', strengths: 'test' } },
+    nameOf: (id) => (id === 'dev' ? 'Dev desk' : id), newId: () => crypto.randomBytes(6).toString('hex'), saveChat: () => {},
+    runCLI: async (id, prompt, opts) => {
+      q2Prompts.push({ id, prompt });
+      if (prompt.includes('plan the work')) {
+        await q2PlanGate.p;
+        return 'Plan.\n```json\n' + JSON.stringify({
+          tasks: [
+            { owner: 'claude', kind: 'docs', title: 'Task A', files: ['a.txt'], details: 'Write a.txt' },
+            { owner: 'gpt', kind: 'server', title: 'Task B', files: ['b.txt'], details: 'Write b.txt' },
+          ],
+        }) + '\n```';
+      }
+      if (prompt.includes('Your task:')) {
+        if (prompt.includes('Task A')) fs.writeFileSync(path.join(opts.workdir, 'a.txt'), 'A1');
+        if (prompt.includes('Task B')) fs.writeFileSync(path.join(opts.workdir, 'b.txt'), 'B2');
+        return 'Built.';
+      }
+      if (prompt.includes('The round is finished')) {
+        return 'VERDICT: DONE\nQUEUED DONE: Q1';
+      }
+      if (prompt.includes('VERDICT')) return 'VERDICT: APPROVE\nLooks right.';
+      return 'Done.';
+    },
+  });
+  const q2Chat = { id: 'unitqueue2', messages: [], settings: {}, dev: await q2Mode.start({ repo, builders: ['claude', 'gpt'], lead: 'claude', rounds: 0 }) };
+  const q2Run = q2Mode.run(q2Chat, 'Check queuedDone', 'You', new AbortController().signal);
+  for (let i = 0; i < 100 && !q2Prompts.length; i++) await delay(10);
+  const qDoneMsg = q2Mode.queue(q2Chat, 'do this in this run').message;
+  const qLaterMsg = q2Mode.queue(q2Chat, 'next run, after this').message;
+  q2PlanGate.res();
+  await q2Run;
+  assert(qDoneMsg.takenBy.length > 0 && qLaterMsg.takenBy.length > 0, 'both queued messages were read during the run');
+  const q2Check = q2Prompts.find((p) => p.prompt.includes('The round is finished'));
+  assert(q2Check && q2Check.prompt.includes('The user queued these messages while the team worked:') && q2Check.prompt.includes('Q1. do this in this run') && q2Check.prompt.includes('Q2. next run, after this'), 'check prompt lists read queued messages');
+  assert.deepEqual(q2Mode.takeLeftover(q2Chat), [{ text: 'next run, after this', attachments: [] }], 'queuedDone message is dropped and omitted message is returned by takeLeftover');
+  assert(!qDoneMsg.started && qLaterMsg.started > 0);
 
   // 7e) Source: sending during a running dev chat keeps Send visible beside Stop and posts to /dev/run.
   const uiHtml = fs.readFileSync(path.join(fixture, 'public', 'index.html'), 'utf8');
@@ -678,8 +740,126 @@ let server;
   assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'error', error: { message: 'bad request' } }), { error: 'bad request' });
   assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'text', data: 'hi' }), { delta: 'hi' });
   assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'text', text: 'hi' }), { delta: 'hi' });
-  assert(/d\.builders\s*\|\|\s*ids\.filter\(\s*\(?\s*id\s*\)?\s*=>\s*id\s*!==\s*'grok'\s*\)/.test(uiHtml), 'Grok is opt-in in Setup builders');
+  assert(/d\.builders\s*\|\|\s*ids\.filter\(\s*\(?\s*id\s*\)?\s*=>\s*id\s*!==\s*'grok'\s*&&\s*id\s*!==\s*'copilot'\s*\)/.test(uiHtml), 'Grok and Copilot are opt-in in Setup builders');
   assert(/rev\.closest\('label'\)\.hidden\s*=\s*asBuilder/.test(uiHtml), 'Setup hides Grok reviewer when checked as builder');
+  assert(/id="devSpeckit"[^>]*checked/.test(uiHtml), 'devSpeckit checkbox is checked by default');
+  assert(/Follow GitHub Spec Kit when the repo has it \(\.specify\/\)/.test(uiHtml), 'devSpeckit label matches');
+  assert(/d\.speckit\s*===\s*false\s*\?\s*'Spec Kit off'/.test(uiHtml), 'session info shows Spec Kit off when disabled');
+  assert(/speckit:\s*\$\('#devSpeckit'\)\.checked/.test(uiHtml), 'Setup PATCH and start send speckit boolean');
+  assert(/startsWith\('\/api\/chats\/'\)/.test(uiHtml) && /setAttribute\('target',\s*'_blank'\)/.test(uiHtml) && /setAttribute\('rel',\s*'noopener'\)/.test(uiHtml), 'markdown keeps /api/chats/ links clickable with target=_blank rel=noopener');
+
+  // 11) End-to-end deferred queue: a queued message read during a run but left out of queuedDone starts the next run.
+  const deferChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+  assert.equal((await call('/api/chats/' + deferChat.id + '/dev/run', 'POST', { text: 'WAITBUILD defer check' })).status, 202);
+  for (let i = 0; i < 100; i++) {
+    const cur = await api('/api/chats/' + deferChat.id);
+    if (cur.dev.status === 'building' && cur.dev.tasks.some((t) => t.status === 'working')) break;
+    await delay(50);
+  }
+  const deferQ = await call('/api/chats/' + deferChat.id + '/dev/run', 'POST', { text: 'DEFERQ next run, after this' });
+  assert.equal(deferQ.status, 202);
+  assert.equal(deferQ.body.queued, true);
+  for (let i = 0; i < 200; i++) {
+    const cur = await api('/api/chats/' + deferChat.id);
+    if (cur.messages.some((m) => m.who === 'dev' && /Starting the next run with your queued message/.test(m.text))) break;
+    await delay(100);
+  }
+  const deferDone = await settle(deferChat.id);
+  const deferMsg = deferDone.messages.find((m) => m.id === deferQ.body.message.id);
+  assert(deferMsg && deferMsg.takenBy.length > 0, 'fake CLIs read the queued message during the first run');
+  assert(deferMsg.started > 0, 'deferred queued message started the next run');
+  assert(deferDone.messages.some((m) => m.who === 'dev' && /Starting the next run with your queued message/.test(m.text)));
+  const deferPlans = fs.readFileSync(path.join(fixture, 'prompts.log'), 'utf8')
+    .split('=====\n')
+    .filter((e) => e.includes('cwd=' + deferChat.dev.worktree) && e.includes('plan the work'));
+  assert(deferPlans.length >= 2, 'second run started');
+  assert(deferPlans[1].includes('DEFERQ next run, after this'), 'second run started with the queued message as its goal');
+
+  // 12) Spec Kit planning, task ticking, spec-aware check, /dev/file links, and off switch.
+  const pathEnv = process.env[Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') || 'PATH'] || '';
+  const hasPowerShell = pathEnv.split(path.delimiter).filter(Boolean).some((dir) =>
+    ['pwsh', 'powershell'].some((cmd) => (process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']).some((ext) => {
+      try { return fs.statSync(path.join(dir, cmd + ext)).isFile(); } catch { return false; }
+    }))
+  );
+  if (!hasPowerShell) {
+    console.log('Skipping Spec Kit end-to-end checks: neither pwsh nor powershell.exe is on PATH.');
+  } else {
+    const specRepo = path.join(fixture, 'spec-repo');
+    fs.mkdirSync(specRepo);
+    gitIn(specRepo, 'init', '-q', '-b', 'main');
+    gitIn(specRepo, 'config', 'user.email', 'fixture@example.invalid');
+    gitIn(specRepo, 'config', 'user.name', 'Fixture');
+    for (const sub of ['scripts/powershell', 'templates', 'memory']) {
+      fs.cpSync(path.resolve(__dirname, '../../.specify', sub), path.join(specRepo, '.specify', sub), { recursive: true });
+    }
+    fs.writeFileSync(path.join(specRepo, 'README.md'), 'spec fixture\n');
+    fs.writeFileSync(path.join(specRepo, 'check.js'), "process.exit(require('fs').existsSync('a.txt') ? 0 : 3)\n");
+    gitIn(specRepo, 'add', '-A');
+    gitIn(specRepo, 'commit', '-q', '-m', 'init');
+
+    const specChat = await api('/api/dev', 'POST', { repo: specRepo, testCmd: 'node check.js', builders: ['claude', 'gpt'], lead: 'claude', rounds: 1 });
+    assert.equal(specChat.dev.speckit, true, 'dev.speckit defaults to true');
+    assert.equal((await call('/api/chats/' + specChat.id + '/dev/run', 'POST', { text: 'Add user widget' })).status, 202);
+    const specDone = await settle(specChat.id);
+    assert.equal(specDone.dev.status, 'ready');
+
+    const specsRoot = path.join(specDone.dev.worktree, 'specs');
+    const specDirs = fs.existsSync(specsRoot) ? fs.readdirSync(specsRoot) : [];
+    const featureDirName = specDirs.find((d) => /^001-.+$/.test(d));
+    assert(featureDirName, 'feature folder is specs/001-<something>: ' + JSON.stringify(specDirs));
+    const featureRel = 'specs/' + featureDirName;
+    for (const f of ['spec.md', 'plan.md', 'tasks.md']) {
+      assert(fs.existsSync(path.join(specsRoot, featureDirName, f)), 'missing ' + f + ' in worktree');
+    }
+    assert(!fs.existsSync(path.join(specDone.dev.worktree, '.specify', 'feature.json')), '.specify/feature.json not created in worktree');
+    assert(!fs.existsSync(path.join(specRepo, '.specify', 'feature.json')), '.specify/feature.json not created in source repo');
+
+    const specPlanMsg = specDone.messages.find((m) => m.dev === 'plan');
+    assert(specPlanMsg, 'Spec Kit plan message exists');
+    const fileLinkRe = new RegExp('/api/chats/' + specChat.id + '/dev/file\\?path=([^)\\s"\'<>]+)', 'g');
+    const linkedPaths = [...specPlanMsg.text.matchAll(fileLinkRe)].map((m) => decodeURIComponent(m[1]));
+    for (const f of ['spec.md', 'plan.md', 'tasks.md']) {
+      assert(linkedPaths.includes(`${featureRel}/${f}`), `plan message has /dev/file link for ${f}: ${specPlanMsg.text}`);
+    }
+    const specGet = await fetch(url + '/api/chats/' + specChat.id + '/dev/file?path=' + encodeURIComponent(`${featureRel}/spec.md`));
+    assert.equal(specGet.status, 200, 'GET /dev/file returns 200');
+    assert.equal(await specGet.text(), fs.readFileSync(path.join(specDone.dev.worktree, featureRel, 'spec.md'), 'utf8'), 'GET /dev/file returns file text');
+    const outsideGet = await fetch(url + '/api/chats/' + specChat.id + '/dev/file?path=' + encodeURIComponent('../../README.md'));
+    assert.equal(outsideGet.status, 400, 'GET /dev/file outside worktree returns 400');
+    const nonMdGet = await fetch(url + '/api/chats/' + specChat.id + '/dev/file?path=' + encodeURIComponent('check.js'));
+    assert.equal(nonMdGet.status, 400, 'GET /dev/file for non-Markdown file returns 400');
+
+    const tasksContent = fs.readFileSync(path.join(specDone.dev.worktree, featureRel, 'tasks.md'), 'utf8');
+    assert(tasksContent.includes('- [x] T001') && tasksContent.includes('- [x] T002'), 'tasks.md ends with ticked T001 and T002:\n' + tasksContent);
+    assert(!tasksContent.includes('- [ ] T001') && !tasksContent.includes('- [ ] T002'), 'T001 and T002 are no longer unticked');
+
+    const specPrompts = fs.readFileSync(path.join(fixture, 'prompts.log'), 'utf8')
+      .split('=====\n')
+      .filter((e) => e.includes('cwd=' + specDone.dev.worktree));
+    const specChecks = specPrompts.filter((e) => e.includes('The round is finished'));
+    assert(specChecks.length >= 1 && specChecks.some((e) => e.includes(specDone.dev.spec.spec) && e.includes('acceptance criterion')), 'check prompt mentions spec.md path and acceptance criterion');
+
+    const stagedSpecs = gitIn(specDone.dev.worktree, 'diff', '--cached', '--name-only').split(/\r?\n/).filter((f) => f.startsWith(featureRel + '/'));
+    const committedSpecs = gitIn(specDone.dev.worktree, 'log', '--name-only', '--format=', specDone.dev.base + '..HEAD').split(/\r?\n/).filter((f) => f.startsWith(featureRel + '/'));
+    assert(stagedSpecs.length >= 3 || committedSpecs.length >= 3, 'committed or staged files include the specs folder');
+
+    // Off switch: PATCH speckit:false on the Spec Kit fixture session.
+    const patchedOff = await api('/api/chats/' + specChat.id + '/dev', 'PATCH', { speckit: false });
+    assert.equal(patchedOff.speckit, false, 'PATCH speckit:false updates dev.speckit');
+    const fetchedOff = await api('/api/chats/' + specChat.id);
+    assert.equal(fetchedOff.dev.speckit, false, 'session JSON shows speckit false');
+    const beforeOffLog = fs.readFileSync(path.join(fixture, 'prompts.log'), 'utf8').length;
+    assert.equal((await call('/api/chats/' + specChat.id + '/dev/run', 'POST', { text: 'NOCHANGE off switch check' })).status, 202);
+    const offDone = await settle(specChat.id);
+    assert.equal(offDone.dev.speckit, false);
+    const specDirsAfter = fs.readdirSync(specsRoot);
+    assert(!specDirsAfter.some((d) => d.startsWith('002-')), 'no new specs/002-* folder when speckit is off: ' + JSON.stringify(specDirsAfter));
+    const offLog = fs.readFileSync(path.join(fixture, 'prompts.log'), 'utf8').slice(beforeOffLog);
+    assert(offLog.includes('plan the work') && !offLog.includes('SPECKIT FEATURE FOLDER'), 'plan prompt with speckit:false has no SPECKIT line');
+    const offPlanMsg = offDone.messages.filter((m) => m.dev === 'plan').at(-1);
+    assert(offPlanMsg && !offPlanMsg.text.includes('Spec Kit:'), 'plan message with speckit:false has no Spec Kit: line');
+  }
 
   console.log('Dev mode checks passed.');
 })().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => { try { server?.kill(); } catch { } });

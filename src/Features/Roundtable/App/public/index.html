@@ -789,6 +789,7 @@
         <label title="The lead keeps checking and sending work back until it is done, or this many fix rounds">Max fix rounds<select id="devRounds"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option></select></label>
       </div>
       <label>Who picks the tasks<select id="devPick"><option value="lead">The lead assigns them, using each AI's track record</option><option value="claim">Each AI claims the tasks it does best</option></select></label>
+      <label class="chk"><input type="checkbox" id="devSpeckit" checked><span>Follow GitHub Spec Kit when the repo has it (.specify/)</span></label>
       <div class="small" id="devErr" role="alert"></div>
       <button type="button" id="devGo" class="primary">Start dev session</button>
     </div>
@@ -975,7 +976,18 @@ function md(t) {
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => keep(m, true))
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => keep(m, false))
     .replace(/(^|[^\\$\w])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?![\w$])/g, (_, pre, m) => pre + keep(m, false))).join('');
-  let html = DOMPurify.sanitize(marked.parse(t));
+  const tpl = document.createElement('template');
+  tpl.innerHTML = DOMPurify.sanitize(marked.parse(t));
+  for (const a of tpl.content.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href') || '';
+    if (href.startsWith('/api/chats/')) {
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener');
+    } else if (/^\s*(?:javascript|vbscript|data):/i.test(href)) {
+      a.removeAttribute('href');
+    }
+  }
+  let html = tpl.innerHTML;
   return html.replace(/@@MATH(\d+)@@/g, (_, i) => {
     const { tex, display } = math[i];
     if (!window.katex) return escapeHtml(display ? `$$${tex}$$` : `$${tex}$`);
@@ -1635,6 +1647,7 @@ function renderDevBoard() {
       `<td class="num">${r.testsTotal ? r.testsOk + '/' + r.testsTotal : '–'}</td><td class="num">${r.avgFixes}</td></tr>`).join('') + '</table>' : '';
   const facts = [
     `Team ${d.builders.map(devWho).join(', ')}`, `lead ${devWho(d.lead)}`, d.pick === 'claim' ? 'AIs claim tasks' : 'lead assigns tasks',
+    d.speckit === false ? 'Spec Kit off' : '',
     `branch <code>${escapeHtml(d.branch)}</code>`, d.testCmd ? `tests <code>${escapeHtml(d.testCmd)}</code>` : 'no test command',
     d.lastTest ? `last test <b class="${d.lastTest.ok ? 'ok' : 'bad'}">${d.lastTest.ok ? 'passed' : 'failed'}</b>` : '',
   ].filter(Boolean).map((f) => `<span>${f}</span>`).join('');
@@ -1865,7 +1878,7 @@ function openDevStart(existing, prefillRepo = '') {
   const d = existing || store.get('devDefaults') || {};
   const builders = meta.participants.filter((p) => p.canBuild !== false);
   const ids = builders.map((p) => p.id);
-  const team = (d.builders || ids.filter((id) => id !== 'grok')).filter((id) => ids.includes(id));
+  const team = (d.builders || ids.filter((id) => id !== 'grok' && id !== 'copilot')).filter((id) => ids.includes(id));
   const repoPath = existing ? existing.repo : (prefillRepo || chat?.workspaceFolder || currentProject?.folder || d.repo || '');
   $('#devRepo').value = repoPath; $('#devRepo').disabled = !!existing;
   $('#devRepoBrowse').hidden = !!existing || !meta.canBrowseFolders;
@@ -1895,6 +1908,7 @@ function openDevStart(existing, prefillRepo = '') {
   $('#devTeam').onchange = syncDevLead;
   syncDevLead();
   $('#devPick').value = d.pick === 'claim' ? 'claim' : 'lead';
+  $('#devSpeckit').checked = d.speckit !== false;
   $('#devRounds').value = String(d.rounds ?? 5);
   $('#devGoalLabel').hidden = !!existing; $('#devGoal').value = '';
   $('#devGo').textContent = existing ? 'Save settings' : 'Start build';
@@ -2752,7 +2766,7 @@ $('#devGo').onclick = async () => {
   const body = { repo: $('#devRepo').value.trim().replace(/^"|"$/g, ''), testCmd: $('#devTest').value.trim(),
     reviewers: [...$('#devReviewers').querySelectorAll('input:checked')].map(i => i.value),
     builders: [...$('#devTeam').querySelectorAll('input:checked')].map((i) => i.value), lead: $('#devLead').value,
-    pick: $('#devPick').value, rounds: Number($('#devRounds').value) };
+    pick: $('#devPick').value, speckit: $('#devSpeckit').checked, rounds: Number($('#devRounds').value) };
   const goal = $('#devGoal').value.trim();
   if (!devEditing && !goal) { $('#devErr').textContent = 'Describe what the team should build.'; $('#devGoal').focus(); return; }
   if (!body.builders.length) { $('#devErr').textContent = 'Choose at least one AI.'; return; }

@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const { grokAdapter, parseGrokLine, readGrokAuthFile, parseGrokAbout, checkGrokAuth } = require('../../src/Features/Roundtable/App/grok-adapter');
+const { isLimitError } = require('../../src/Features/Roundtable/App/failover');
 const { usageFromEvent } = require('../../src/Features/Roundtable/App/usage-metrics');
 const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
 
@@ -48,6 +49,8 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
   assert.deepEqual(parseGrokLine({ type: 'result', result: 'Done' }), { final: 'Done' });
   assert.deepEqual(parseGrokLine({ text: 'Done JSON', sessionId: 's1', stopReason: 'end_turn' }), { final: 'Done JSON' });
   assert.deepEqual(parseGrokLine({ type: 'error', error: { message: 'Rate limited' } }), { error: 'Rate limited' });
+  assert.deepEqual(parseGrokLine({ type: 'error', error: {} }), { error: 'Grok error' });
+  assert.ok(isLimitError("You've reached your free Grok Build usage limit for now. Please try again in 2 hours."), 'Grok usage limit stderr is detected');
 
   assert.deepEqual(usageFromEvent('grok', { type: 'result', usage: { prompt_tokens: 120, completion_tokens: 45, cached_input_tokens: 30 } }), {
     input: 120,

@@ -43,7 +43,11 @@ let input=''; process.stdin.on('data',d=>input+=d); process.stdin.on('end',()=>{
   const notes = (input.split('The user wrote to you directly:')[1] || '').split('\\n').filter(l => l.startsWith('- ')).map(l => l.slice(2));
   const answer = notes.length ? 'Noted: ' + notes.join('; ') : '';
   setTimeout(() => {
-    if (input.includes('The round is finished')) console.log('VERDICT: DONE' + (answer ? '\\n' + answer : ''));
+    if (input.includes('The round is finished')) {
+      const qSec = input.split('The user queued these messages while the team worked:')[1] || '';
+      const doneQ = [...qSec.matchAll(/^Q(\\d+)\\.\\s*(.+)$/gm)].filter((m) => m[2].includes('QNOTE')).map((m) => 'Q' + m[1]);
+      console.log('VERDICT: DONE\\nQUEUED DONE: ' + (doneQ.length ? doneQ.join(', ') : 'none') + (answer ? '\\n' + answer : ''));
+    }
     else if (input.includes('plan the work')) console.log((answer ? answer + '\\n' : '') + 'Plan.\\n\\x60\\x60\\x60json\\n' + JSON.stringify({ tasks: [
       { owner: 'claude', kind: 'docs', title: 'Write A', files: ['a.txt'], details: 'Put A in a.txt' },
       { owner: 'gpt', kind: 'server', title: 'Write B', files: ['b.txt'], details: 'Put B in b.txt' }], commitMessage: 'a and b' }) + '\\n\\x60\\x60\\x60');
@@ -95,6 +99,9 @@ let server;
   const q = await call(runRoute, 'POST', { text: 'QNOTE use tabs' });
   assert.equal(q.status, 202); assert.equal(q.body.queued, true, 'queued, not refused');
   assert.equal(q.body.message.dev, 'queued'); assert.deepEqual(q.body.message.takenBy, []);
+  const qk = await call(runRoute, 'POST', { text: 'QKEEP read but not done' });
+  assert.equal(qk.status, 202); assert.equal(qk.body.queued, true, 'second message queued, not refused');
+  assert.equal(qk.body.message.dev, 'queued'); assert.deepEqual(qk.body.message.takenBy, []);
   assert.equal((await call(runRoute, 'POST', { text: '   ' })).status, 400, 'an empty message is refused');
   // One more, cancelled before any AI reads it.
   const c2 = (await call(runRoute, 'POST', { text: 'QCANCEL drop me' })).body.message;
@@ -118,20 +125,27 @@ let server;
   const log = prompts();
   const first = log.slice(0, firstLog), second = log.slice(firstLog);
   for (const id of ['claude', 'gpt']) {
-    const got = first.filter((p) => p.id === id && p.text.includes('The user wrote to the whole team while you were working:\n- QNOTE use tabs'));
-    assert.equal(got.length, 1, id + ' read the queued message at one step, once');
+    const got = first.filter((p) => p.id === id && p.text.includes('The user wrote to the whole team while you were working:\n- QNOTE use tabs\n- QKEEP read but not done'));
+    assert.equal(got.length, 1, id + ' read the queued messages at one step, once');
   }
   const gptFirst = first.filter((p) => p.id === 'gpt');
-  assert(!gptFirst[0].text.includes('QNOTE'), 'the build already running did not get it');
-  assert(gptFirst[1].text.includes('QNOTE'), 'GPT got it at its very next step');
+  assert(!gptFirst[0].text.includes('QNOTE') && !gptFirst[0].text.includes('QKEEP'), 'the build already running did not get them');
+  assert(gptFirst[1].text.includes('QNOTE') && gptFirst[1].text.includes('QKEEP'), 'GPT got both notes at its very next step');
   assert(!log.some((p) => p.text.includes('QCANCEL')), 'a cancelled message never reaches an AI');
   assert(!first.some((p) => p.text.includes('LATER')), 'the late message was not in the first run');
-  assert(second.find((p) => kind(p) === 'plan')?.text.includes('LATER add a third file'), 'it is the goal of the next run');
+  const plan2 = second.find((p) => kind(p) === 'plan');
+  assert(plan2?.text.includes('LATER add a third file'), 'the late message is in the goal of the next run');
+  assert(plan2?.text.includes('QKEEP read but not done'), 'read-but-not-done message is in the goal of the next run');
   const qnote = after.messages.find((m) => m.id === q.body.message.id);
   assert.deepEqual([...qnote.takenBy].sort(), ['claude', 'gpt'], 'both AIs read it');
   assert(!qnote.started, 'a message the AIs read does not start another run');
   assert(subChatFor(after.messages, 'gpt').some((m) => m.id === qnote.id), 'it is in GPT\'s thread');
   assert.equal((await call(unqueueRoute, 'POST', { id: qnote.id })).status, 409, 'it cannot be cancelled once read');
+  const qkeep = after.messages.find((m) => m.id === qk.body.message.id);
+  assert.deepEqual([...qkeep.takenBy].sort(), ['claude', 'gpt'], 'both AIs read QKEEP');
+  assert(qkeep.started > 0, 'read-but-not-done message starts the next run');
+  assert(subChatFor(after.messages, 'gpt').some((m) => m.id === qkeep.id), 'QKEEP is in GPT\'s thread');
+  assert.equal((await call(unqueueRoute, 'POST', { id: qkeep.id })).status, 409, 'QKEEP cannot be cancelled once read');
 
   // After a stop, a queued message waits, then goes with the next run you start.
   assert.equal((await call(runRoute, 'POST', { text: 'Third pass' })).status, 202);
