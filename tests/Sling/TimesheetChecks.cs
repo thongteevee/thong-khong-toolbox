@@ -116,17 +116,24 @@ namespace Toolbox.Tests
                 Revision("12", "edit", "auto_clock_out", approved.AddHours(3), scheduled.AddHours(4), editor: "77"),
                 Revision("99", "edit", "clock_in", approved, scheduled.AddDays(-1), editor: "12")
             };
+            var historyReply = new TaskCompletionSource<object>();
+            var historyRequests = 0;
             var client = new SlingClient(new SlingConnection { Org = "1", User = "12" }, (path, label, token) =>
             {
                 if (path == "account/session") return Task.FromResult<object>(new Dictionary<string, object> { { "orgId", "1" }, { "userId", "12" } });
                 if (path.StartsWith("calendar/")) return Task.FromResult<object>(new object[] { shift, shift });
                 if (path == "groups") return Task.FromResult<object>(new object[0]);
                 if (path == "timesheets/event/12/12") return Task.FromResult<object>(document);
-                if (path == "timesheets/12/12/history") return Task.FromResult<object>(history);
+                if (path == "timesheets/12/12/history") { historyRequests++; return historyReply.Task; }
                 throw new Exception("Unexpected timesheet request " + path);
             });
             var week = await client.ReadTimesheetWeek(monday, approved.AddDays(5));
             Require(week.Rows.Count == 2 && week.Unavailable == 0, "Timesheets were duplicated or filtered by scheduled week.");
+            Require(historyRequests == 0 && week.Rows[0].Period.Approved, "Approved hours waited for punch history.");
+            var enrichment = client.ReadTimesheetHistory(week, CancellationToken.None);
+            Require(historyRequests == 1 && !enrichment.IsCompleted, "Punch history did not load separately or requested a shift more than once.");
+            historyReply.SetResult(history);
+            week = await enrichment;
             var row = week.Rows[0];
             Require(row.OriginalStart == scheduled && row.OriginalEnd == scheduled.AddHours(4), "Original punches were lost after the approved date moved.");
             Require(row.Period.Start == approved && row.Period.Approved, "The approved entry lost its edited date or status.");

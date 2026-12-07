@@ -54,7 +54,7 @@ namespace Toolbox
                     {
                         await gate.WaitAsync(timeout.Token).ConfigureAwait(false);
                         acquired = true;
-                        return await ReadTimesheetRows(shift, from, until, timeout.Token).ConfigureAwait(false);
+                        return await ReadTimesheetPeriods(shift, from, until, timeout.Token).ConfigureAwait(false);
                     }
                     catch (InvalidOperationException) { return null; }
                     catch (HttpRequestException) { return null; }
@@ -67,25 +67,45 @@ namespace Toolbox
             return result;
         }
 
-        private async Task<List<TimesheetRow>> ReadTimesheetRows(Slot shift, DateTimeOffset from, DateTimeOffset until, CancellationToken token)
+        private async Task<List<TimesheetRow>> ReadTimesheetPeriods(Slot shift, DateTimeOffset from, DateTimeOffset until, CancellationToken token)
         {
             var pair = Uri.EscapeDataString(shift.Id) + "/" + account.User;
             var detail = await Get("timesheets/event/" + pair, "Sling timesheet", token, allowMissingUserEvent: true).ConfigureAwait(false);
-            var rows = new List<TimesheetRow>();
-            if (detail == null) return rows;
-            var periods = ParseWorkPeriods(detail, shift, account.User).Where(period => period.Start >= from && period.Start < until).ToList();
-            if (periods.Count == 0) return rows;
-            object[] history;
-            try
+            if (detail == null) return new List<TimesheetRow>();
+            return ParseWorkPeriods(detail, shift, account.User).Where(period => period.Start >= from && period.Start < until)
+                .Select(period => new TimesheetRow(shift, period, null, null)).ToList();
+        }
+
+        internal async Task<TimesheetWeek> ReadTimesheetHistory(TimesheetWeek week, CancellationToken cancellationToken)
+        {
+            using (var gate = new SemaphoreSlim(3))
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                var data = await Get("timesheets/" + pair + "/history", "Sling punch history", token).ConfigureAwait(false);
-                history = Api.List(data, "Sling punch history", "history");
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                var histories = await Task.WhenAll(week.Rows.GroupBy(row => row.Shift.Id).Select(async group =>
+                {
+                    var acquired = false;
+                    try
+                    {
+                        await gate.WaitAsync(timeout.Token).ConfigureAwait(false);
+                        acquired = true;
+                        var pair = Uri.EscapeDataString(group.Key) + "/" + account.User;
+                        var data = await Get("timesheets/" + pair + "/history", "Sling punch history", timeout.Token).ConfigureAwait(false);
+                        var history = Api.List(data, "Sling punch history", "history");
+                        return group.Select(row => CompareTimesheet(row.Shift, row.Period, history, account.User)).ToArray();
+                    }
+                    catch (InvalidOperationException) { return group.ToArray(); }
+                    catch (HttpRequestException) { return group.ToArray(); }
+                    catch (OperationCanceledException) { return group.ToArray(); }
+                    finally { if (acquired) gate.Release(); }
+                })).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                return new TimesheetWeek
+                {
+                    Unavailable = week.Unavailable,
+                    Rows = histories.SelectMany(rows => rows).OrderBy(row => row.Period.Start).ToList()
+                };
             }
-            catch (InvalidOperationException) { history = new object[0]; }
-            catch (HttpRequestException) { history = new object[0]; }
-            catch (OperationCanceledException) { history = new object[0]; }
-            foreach (var period in periods) rows.Add(CompareTimesheet(shift, period, history, account.User));
-            return rows;
         }
 
         internal static TimesheetRow CompareTimesheet(Slot shift, WorkPeriod period, object[] history, string employee)

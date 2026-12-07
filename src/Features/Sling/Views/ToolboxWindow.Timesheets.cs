@@ -13,6 +13,7 @@ namespace Toolbox
     {
         private DateTime timesheetMonday;
         private TimesheetWeek timesheetWeek;
+        private CancellationTokenSource timesheetHistoryCancellation;
         private CancellationTokenSource workdayCancellation;
 
         private void WireTimesheets()
@@ -55,6 +56,7 @@ namespace Toolbox
 
         private void ResetTimesheets()
         {
+            if (timesheetHistoryCancellation != null) timesheetHistoryCancellation.Cancel();
             timesheetWeek = null;
             Get<Button>("CopyTimesheet").IsEnabled = false;
             Get<Button>("SubmitWorkday").IsEnabled = false;
@@ -72,13 +74,16 @@ namespace Toolbox
         {
             if (busy || timesheetWeek != null || settings.Demo || !slingConnected) return;
             var summary = Get<TextBlock>("TimesheetSummary");
+            var client = new SlingClient(accounts.Sling);
+            TimesheetWeek loaded = null;
             await Operation("Loading Sling timesheets…", async delegate
             {
                 summary.Text = "Loading…";
                 try
                 {
-                    timesheetWeek = await new SlingClient(accounts.Sling).ReadTimesheetWeek(timesheetMonday, DateTimeOffset.UtcNow);
-                    Get<ItemsControl>("TimesheetRows").ItemsSource = timesheetWeek.Rows.Select(row => new TimesheetDisplayRow(row)).ToArray();
+                    loaded = await client.ReadTimesheetWeek(timesheetMonday, DateTimeOffset.UtcNow);
+                    timesheetWeek = loaded;
+                    Get<ItemsControl>("TimesheetRows").ItemsSource = loaded.Rows.Select(row => new TimesheetDisplayRow(row, historyLoading: true)).ToArray();
                     var approved = timesheetWeek.Rows.Where(row => row.Period.Approved).ToArray();
                     summary.Text = approved.Length == 0 ? "No approved time" :
                         TimesheetDisplayRow.Duration(approved.Sum(row => row.Period.PaidMinutes ?? 0)) + " approved";
@@ -87,7 +92,7 @@ namespace Toolbox
                     else if (approved.Any(row => !row.Period.PaidMinutes.HasValue))
                         summary.Text += " · some paid minutes unavailable";
                     if (timesheetWeek.Unavailable > 0) summary.Text += " · some records unavailable";
-                    Get<Button>("CopyTimesheet").IsEnabled = true;
+                    Get<Button>("CopyTimesheet").IsEnabled = loaded.Rows.Count == 0;
                     UpdateWorkdayButton();
                     SetStatus("Sling timesheets loaded.");
                 }
@@ -95,6 +100,21 @@ namespace Toolbox
                 catch (HttpRequestException error) { ShowTimesheetError(summary, error); }
                 catch (OperationCanceledException error) { ShowTimesheetError(summary, error); }
             });
+            if (loaded == null || loaded.Rows.Count == 0 || loaded != timesheetWeek) return;
+            using (var history = new CancellationTokenSource())
+            {
+                timesheetHistoryCancellation = history;
+                try
+                {
+                    var enriched = await client.ReadTimesheetHistory(loaded, history.Token);
+                    if (loaded != timesheetWeek || history.IsCancellationRequested) return;
+                    timesheetWeek = enriched;
+                    Get<ItemsControl>("TimesheetRows").ItemsSource = enriched.Rows.Select(row => new TimesheetDisplayRow(row)).ToArray();
+                    Get<Button>("CopyTimesheet").IsEnabled = true;
+                }
+                catch (OperationCanceledException) { }
+                finally { if (timesheetHistoryCancellation == history) timesheetHistoryCancellation = null; }
+            }
         }
 
         private void ShowTimesheetError(TextBlock summary, Exception error)
@@ -169,10 +189,11 @@ namespace Toolbox
         public string Approved { get; private set; }
         public string Paid { get; private set; }
 
-        internal TimesheetDisplayRow(TimesheetRow row)
+        internal TimesheetDisplayRow(TimesheetRow row, bool historyLoading = false)
         {
             Shift = row.Shift.Name;
-            Original = row.OriginalStart.HasValue ? Range(row.OriginalStart.Value, row.OriginalEnd.Value) : "History unavailable";
+            Original = row.OriginalStart.HasValue ? Range(row.OriginalStart.Value, row.OriginalEnd.Value) :
+                historyLoading ? "Loading…" : "History unavailable";
             Elapsed = row.OriginalStart.HasValue ? Duration((row.OriginalEnd.Value - row.OriginalStart.Value).TotalMinutes) + " elapsed" : null;
             Approved = row.Period.Approved ? Range(row.Period.Start, row.Period.End) : "Pending approval";
             Paid = !row.Period.Approved ? null : row.Period.PaidMinutes.HasValue ?

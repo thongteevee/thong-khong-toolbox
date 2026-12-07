@@ -108,7 +108,11 @@ namespace Toolbox
                     Dispatcher.BeginInvoke(new Action(async () => { try { await roundtableView.StopIfConfigured(); } finally { Close(); } }));
                 }
             };
-            Closed += delegate { WorkdayEntry.Stop(); };
+            Closed += delegate
+            {
+                if (timesheetHistoryCancellation != null) timesheetHistoryCancellation.Cancel();
+                WorkdayEntry.Stop();
+            };
             ResetReport();
             ShowHubPage("Home");
             if (startupNotice != null) SetStatus(startupNotice);
