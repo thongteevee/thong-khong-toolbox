@@ -132,8 +132,10 @@ async function autofillLogin(page, login) {
     const passwordField = await password.elementHandle();
     try {
         if (!isNjitWorkdayLogin(new URL(page.url()))) return false;
-        if (await userField.inputValue() || await passwordField.inputValue()) return 'existing';
-        await userField.fill(login.Ucid, { timeout: 3000 });
+        const currentUcid = (await userField.inputValue()).trim();
+        if ((currentUcid && currentUcid !== login.Ucid) || await passwordField.inputValue()) return 'existing';
+        if (!currentUcid) await userField.fill(login.Ucid, { timeout: 3000 });
+        if ((await userField.inputValue()).trim() !== login.Ucid) return 'existing';
         await passwordField.fill(login.Password, { timeout: 3000 });
         return 'filled';
     } catch {
