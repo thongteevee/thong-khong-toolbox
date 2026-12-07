@@ -4,10 +4,12 @@ param(
     [string]$Version = '0.0.0',
     [string]$PlaywrightCoreDirectory,
     # Override the bundled Roundtable source for an explicit standalone development build.
-    [string]$RoundtableDirectory
+    [string]$RoundtableDirectory,
+    [switch]$SkipNodeBundle
 )
 
 $ErrorActionPreference = 'Stop'
+$NodeVersion = '24.14.0'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = $PSScriptRoot
 $sourceRoot = Join-Path $project 'src'
@@ -60,6 +62,73 @@ if ($RoundtableDirectory) {
     foreach ($item in (@(Get-ChildItem -LiteralPath $roundtable -Filter '*.js' -File | ForEach-Object { $_.Name }) + @('package.json', 'README.md', 'public'))) {
         $source = Join-Path $roundtable $item
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $roundtableStage -Recurse }
+    }
+    if ($SkipNodeBundle) {
+        Write-Warning 'Node.js not bundled (-SkipNodeBundle). Roundtable will need Node.js on PATH.'
+    } else {
+        $nodeCache = Join-Path $project "dist\node-cache\v$NodeVersion"
+        if (-not (Test-Path -LiteralPath $nodeCache)) { New-Item -ItemType Directory -Path $nodeCache -Force | Out-Null }
+        $nodeZipName = "node-v$NodeVersion-win-x64.zip"
+        $cachedZip = Join-Path $nodeCache $nodeZipName
+        $cachedSums = Join-Path $nodeCache 'SHASUMS256.txt'
+        $zipFromCache = Test-Path -LiteralPath $cachedZip -PathType Leaf
+        $sumsFromCache = Test-Path -LiteralPath $cachedSums -PathType Leaf
+        $verifyZip = $cachedZip
+        $verifySums = $cachedSums
+        $nodeBaseUrl = "https://nodejs.org/dist/v$NodeVersion"
+        if (-not $sumsFromCache -or -not $zipFromCache) {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            try {
+                if (-not $sumsFromCache) {
+                    $verifySums = Join-Path $metadata 'node-SHASUMS256.txt'
+                    Invoke-WebRequest -UseBasicParsing -Uri "$nodeBaseUrl/SHASUMS256.txt" -OutFile $verifySums
+                }
+                if (-not $zipFromCache) {
+                    $verifyZip = Join-Path $metadata $nodeZipName
+                    Invoke-WebRequest -UseBasicParsing -Uri "$nodeBaseUrl/$nodeZipName" -OutFile $verifyZip
+                }
+            } catch {
+                throw "Failed to download Node.js v$NodeVersion ($($_.Exception.Message)). Pass -SkipNodeBundle for an offline build."
+            }
+        }
+        $expectedHash = $null
+        foreach ($line in (Get-Content -LiteralPath $verifySums -Encoding ascii)) {
+            if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+                if ($Matches[2] -eq $nodeZipName) {
+                    $expectedHash = $Matches[1].ToLowerInvariant()
+                    break
+                }
+            }
+        }
+        if (-not $expectedHash) {
+            throw "Checksum entry for $nodeZipName was not found in $verifySums."
+        }
+        $actualHash = (Get-FileHash -LiteralPath $verifyZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $expectedHash) {
+            if ($zipFromCache) {
+                throw "Cached Node.js archive at $cachedZip fails the checksum (expected $expectedHash, got $actualHash). Move that file away and rebuild."
+            }
+            throw "Downloaded Node.js archive at $verifyZip fails the checksum (expected $expectedHash, got $actualHash)."
+        }
+        if (-not (Test-Path -LiteralPath $cachedSums)) {
+            Copy-Item -LiteralPath $verifySums -Destination $cachedSums
+        }
+        if (-not (Test-Path -LiteralPath $cachedZip)) {
+            Copy-Item -LiteralPath $verifyZip -Destination $cachedZip
+        }
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($verifyZip)
+        try {
+            $nodeEntry = $archive.GetEntry("node-v$NodeVersion-win-x64/node.exe")
+            if ($null -eq $nodeEntry) { throw "Missing node-v$NodeVersion-win-x64/node.exe in $verifyZip." }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($nodeEntry, (Join-Path $roundtableStage 'node.exe'), $true)
+
+            $licenseEntry = $archive.GetEntry("node-v$NodeVersion-win-x64/LICENSE")
+            if ($null -eq $licenseEntry) { throw "Missing node-v$NodeVersion-win-x64/LICENSE in $verifyZip." }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($licenseEntry, (Join-Path $roundtableStage 'node-LICENSE.txt'), $true)
+        } finally {
+            $archive.Dispose()
+        }
+        Write-Host "Bundled Node.js v$NodeVersion"
     }
     # The native desktop window (Roundtable.exe, .NET 8 + WebView2) goes in desktop\. Without the .NET SDK the
     # bundle has no desktop app and the Toolbox opens the Edge app window instead.

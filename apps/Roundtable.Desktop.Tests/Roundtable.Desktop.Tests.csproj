@@ -13,6 +13,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="..\Roundtable.Desktop\UpdateCheckStamp.cs" Link="Shared\UpdateCheckStamp.cs" />
     <Compile Include="..\Roundtable.Desktop\UpdateMath.cs" Link="Shared\UpdateMath.cs" />
+    <!-- Node lookup (bundled node.exe first, then PATH), shared with the Toolbox and Roundtable.exe. -->
+    <Compile Include="..\..\src\Features\Roundtable\RoundtableServer.cs" Link="Shared\RoundtableServer.cs" />
   </ItemGroup>
 
 </Project>

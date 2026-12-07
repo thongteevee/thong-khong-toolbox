@@ -156,16 +156,9 @@ begin
     SuppressibleMsgBox('Roundtable needs .NET 8 Desktop Runtime (or newer): https://dotnet.microsoft.com/download/dotnet/8.0', mbError, MB_OK, IDOK);
 end;
 
-// Mark this version as the current one (the Toolbox reads the same file), and say if Node.js is missing.
+// Mark this version as the current one; Node.js ships with Roundtable.
 procedure CurStepChanged(CurStep: TSetupStep);
-var
-  Ignored: Integer;
 begin
   if CurStep = ssPostInstall then
-  begin
     SaveStringToFile(ExpandConstant('{localappdata}\ThongKhongToolbox\Roundtable\current.txt'), '{#RoundtableFolder}', False);
-    if not Exec(ExpandConstant('{cmd}'), '/C where node', '', SW_HIDE, ewWaitUntilTerminated, Ignored) or (Ignored <> 0) then
-      if not FileExists(ExpandConstant('{commonpf64}\nodejs\node.exe')) then
-        SuppressibleMsgBox('Node.js not found. Install Node.js LTS before opening Roundtable: https://nodejs.org/', mbInformation, MB_OK, IDOK);
-  end;
 end;

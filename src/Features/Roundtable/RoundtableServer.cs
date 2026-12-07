@@ -13,8 +13,13 @@ namespace Toolbox.Roundtable
     // Shared by the Toolbox launcher (RoundtableLauncher) and the standalone window (apps\Roundtable.Desktop links
     // this file), so both find Node and start the server the same way. Keep it C# 5 and free of Toolbox-only types:
     // the Toolbox compiles it with the .NET Framework compiler, Roundtable.exe with .NET 8.
+    // Node lookup: the node.exe bundled in the app folder (next to server.js) comes first, then node on PATH, then
+    // Program Files\nodejs.
     internal sealed class RoundtableServer
     {
+        // The Node runtime Build.ps1 stages next to server.js.
+        internal const string BundledNodeName = "node.exe";
+
         // A start that failed, with what to do about it.
         internal sealed class StartException : InvalidOperationException
         {
@@ -64,7 +69,7 @@ namespace Toolbox.Roundtable
             if (string.IsNullOrEmpty(folder) || !File.Exists(Path.Combine(folder, "server.js")))
                 throw new StartException("Roundtable's server files were not found" + (string.IsNullOrEmpty(folder) ? "." : " in " + folder + "."),
                     "Open Roundtable once from the Toolbox (it installs the app files), or reinstall the Toolbox.");
-            var node = NodePath ?? FindNode();
+            var node = NodePath ?? FindNode(folder);
             if (node == null || !File.Exists(node))
                 throw new StartException("Node.js was not found on this PC. Roundtable needs it to run its local server.",
                     "Install the Node.js LTS from https://nodejs.org/ (or run: winget install OpenJS.NodeJS.LTS), then open Roundtable again.");
@@ -192,6 +197,23 @@ namespace Toolbox.Roundtable
                     searchPath.Add(directory);
             }
             return string.Join(Path.PathSeparator.ToString(), searchPath.ToArray());
+        }
+
+        // The bundled node.exe in appFolder when it exists, otherwise what fallback finds (null when there is none).
+        internal static string ChooseNode(string appFolder, Func<string> fallback)
+        {
+            if (!string.IsNullOrEmpty(appFolder))
+            {
+                var bundled = Path.Combine(appFolder, BundledNodeName);
+                if (File.Exists(bundled)) return bundled;
+            }
+            return fallback == null ? null : fallback();
+        }
+
+        // Bundled node.exe in the app folder first, then Node on PATH or in Program Files.
+        internal static string FindNode(string appFolder)
+        {
+            return ChooseNode(appFolder, FindNode);
         }
 
         internal static string FindNode()

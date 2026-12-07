@@ -52,23 +52,33 @@ let server;
   assert.deepEqual(await api('/api/app-settings'), { instructions: '', autoMemory: true, autoSideChats: true }, 'Defaults changed');
   assert(!fs.existsSync(settingsFile), 'Reading settings must not create a file');
 
-  // 1) Instructions reach the reply prompt.
+  // 1) Instructions reach the reply prompt (autoMemory off here so step 1 never queues a background memory job).
   await api('/api/app-settings', 'PUT', { instructions: 'Always call me Fixture Person.' });
-  const chat = await api('/api/chats', 'POST', { settings: { mode: 'everyone', callOn: false, autoTopic: false } });
-  const send = async (text) => { const r = await fetch(url + '/api/chats/' + chat.id + '/send', { method: 'POST', body: JSON.stringify({ text }) }); assert(r.ok); return r.text(); };
-  assert((await send('Hello there.')).includes('Fixture reply.'));
+  const send = async (chatId, text) => { const r = await fetch(url + '/api/chats/' + chatId + '/send', { method: 'POST', body: JSON.stringify({ text }) }); assert(r.ok); return r.text(); };
+  const chat1 = await api('/api/chats', 'POST', { settings: { mode: 'everyone', callOn: false, autoTopic: false, autoMemory: false } });
+  assert((await send(chat1.id, 'Hello there.')).includes('Fixture reply.'));
   assert(prompts().includes('for every chat (follow them):\nAlways call me Fixture Person.'), 'Instructions were not sent to the AI');
 
   // 2) The global switch stops automatic memory even when the chat allows it.
+  const chat2 = await api('/api/chats', 'POST', { settings: { mode: 'everyone', callOn: false, autoTopic: false } });
   await api('/api/app-settings', 'PUT', { autoMemory: false });
   fs.writeFileSync(log, '');
-  await send('I really like tea.');
-  await delay(1500);
+  await send(chat2.id, 'I really like tea.');
+  // Drain the FIFO background queue deterministically by queuing an auto-topic job after step 2.
+  const barrier = await api('/api/chats', 'POST', { settings: { mode: 'everyone', callOn: false, autoTopic: true, autoMemory: false } });
+  await send(barrier.id, 'Check background queue.');
+  let barrierTitle;
+  for (let i = 0; i < 60; i++) {
+    barrierTitle = (await api('/api/chats/' + barrier.id)).title;
+    if (barrierTitle === 'Fixture topic') break;
+    await delay();
+  }
+  assert.equal(barrierTitle, 'Fixture topic', 'Background queue barrier chat did not update its topic');
   assert(!prompts().includes('Select up to 3 durable facts'), 'Memory extraction ran with learning turned off');
   assert.equal((await api('/api/memory')).automatic.length, 0);
   // ...and turning it back on resumes learning.
   await api('/api/app-settings', 'PUT', { autoMemory: true });
-  await send('I really like tea.');
+  await send(chat2.id, 'I really like tea.');
   let memory; for (let i = 0; i < 60; i++) { memory = await api('/api/memory'); if (memory.automatic.length) break; await delay(); }
   assert.equal(memory.automatic.length, 1, 'Learning did not resume');
   assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).instructions, 'Always call me Fixture Person.', 'Instructions lost on a partial update');

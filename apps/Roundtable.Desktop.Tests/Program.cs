@@ -26,6 +26,7 @@ namespace Roundtable.Desktop.Tests
                 ("IsDownloadUrl", TestIsDownloadUrl),
                 ("PickLatest", TestPickLatest),
                 ("UpdateCheckStampSingleFile", TestUpdateCheckStampSingleFile),
+                ("ChooseNodeBundledFirst", TestChooseNodeBundledFirst),
             };
 
             var passed = 0;
@@ -372,6 +373,98 @@ namespace Roundtable.Desktop.Tests
                         try { Directory.Delete(fullFixtureDir, recursive: false); }
                         catch (IOException) { }
                         catch (UnauthorizedAccessException) { }
+                    }
+                }
+            }
+        }
+
+        // Bundled node.exe in the app folder wins; otherwise the PATH fallback is used. Runs only in a new fixture folder.
+        private static void TestChooseNodeBundledFirst()
+        {
+            const string nodePrefix = "RoundtableNodeChecks-";
+            var tempRoot = Path.GetFullPath(Path.GetTempPath());
+            var expectedPrefix = tempRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar + nodePrefix;
+            var withNode = Path.GetFullPath(Path.Combine(tempRoot, nodePrefix + Guid.NewGuid().ToString("N")));
+            if (Directory.Exists(withNode))
+            {
+                throw new IOException("Refusing to reuse existing fixture directory: " + withNode);
+            }
+
+            var createdFiles = new List<string>();
+            var createdDirs = new List<string>();
+            Directory.CreateDirectory(withNode);
+            createdDirs.Add(withNode);
+            const string fakePathNode = @"C:\fake\node.exe";
+
+            try
+            {
+                var bundled = Path.Combine(withNode, Toolbox.Roundtable.RoundtableServer.BundledNodeName);
+                WriteNewFile(bundled, new byte[] { 0x4D, 0x5A, 0x00, 0x00 }, createdFiles);
+
+                // (a) Bundled node.exe exists: it is returned and the fallback is never called.
+                var calls = 0;
+                var chosen = Toolbox.Roundtable.RoundtableServer.ChooseNode(withNode, () => { calls++; return fakePathNode; });
+                Check(chosen == bundled, "Bundled node.exe should win, got: " + (chosen ?? "<null>"));
+                Check(calls == 0, "Fallback must not run when bundled node.exe exists, ran " + calls + " time(s)");
+
+                // (b) No node.exe: the fallback's answer is returned.
+                var empty = Path.Combine(withNode, "empty");
+                Directory.CreateDirectory(empty);
+                createdDirs.Add(empty);
+                calls = 0;
+                chosen = Toolbox.Roundtable.RoundtableServer.ChooseNode(empty, () => { calls++; return fakePathNode; });
+                Check(chosen == fakePathNode, "Without bundled node.exe the fallback should be used, got: " + (chosen ?? "<null>"));
+                Check(calls == 1, "Fallback should run exactly once, ran " + calls + " time(s)");
+
+                // (c) No node.exe and the fallback finds nothing: null.
+                chosen = Toolbox.Roundtable.RoundtableServer.ChooseNode(empty, () => null!);
+                Check(chosen == null, "No bundled node and no fallback result should give null, got: " + chosen);
+                Check(Toolbox.Roundtable.RoundtableServer.ChooseNode(empty, null!) == null, "Null fallback should give null");
+
+                // (d) Null or empty app folder: the fallback is used.
+                Check(Toolbox.Roundtable.RoundtableServer.ChooseNode(null!, () => fakePathNode) == fakePathNode, "Null app folder should use the fallback");
+                Check(Toolbox.Roundtable.RoundtableServer.ChooseNode("", () => fakePathNode) == fakePathNode, "Empty app folder should use the fallback");
+
+                // (e) A folder named node.exe is not a bundled node.
+                var dirNode = Path.Combine(withNode, "dirnode");
+                Directory.CreateDirectory(dirNode);
+                createdDirs.Add(dirNode);
+                var fakeNodeDir = Path.Combine(dirNode, Toolbox.Roundtable.RoundtableServer.BundledNodeName);
+                Directory.CreateDirectory(fakeNodeDir);
+                createdDirs.Add(fakeNodeDir);
+                calls = 0;
+                chosen = Toolbox.Roundtable.RoundtableServer.ChooseNode(dirNode, () => { calls++; return fakePathNode; });
+                Check(chosen == fakePathNode && calls == 1, "A folder named node.exe must not count as bundled node, got: " + (chosen ?? "<null>"));
+            }
+            finally
+            {
+                // Delete only what this run created, inside the fixture folder it made; anything else is preserved.
+                var fullFixtureDir = Path.GetFullPath(withNode);
+                if (fullFixtureDir.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var dirPrefix = fullFixtureDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    foreach (var file in createdFiles)
+                    {
+                        var fullFile = Path.GetFullPath(file);
+                        if (fullFile.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase) && File.Exists(fullFile))
+                        {
+                            try { File.Delete(fullFile); }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                    for (var i = createdDirs.Count - 1; i >= 0; i--)
+                    {
+                        var fullDir = Path.GetFullPath(createdDirs[i]);
+                        var inside = string.Equals(fullDir, fullFixtureDir, StringComparison.OrdinalIgnoreCase)
+                                     || fullDir.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase);
+                        if (inside && Directory.Exists(fullDir))
+                        {
+                            // Non-recursive: anything unexpected left behind keeps the folder.
+                            try { Directory.Delete(fullDir, recursive: false); }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
                     }
                 }
             }
