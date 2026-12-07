@@ -36,15 +36,34 @@ function parseDate(label) {
 }
 
 async function calendar(page) {
-    const labels = (await page.getByRole('heading', { name: weekPattern }).allTextContents()).map(x => x.trim());
-    if (labels.length !== 1 || weekStart(labels[0]) === null) throw new Error('Workday week could not be verified.');
-    const start = weekStart(labels[0]);
-    const hours = (await page.getByText(hourPattern).allTextContents()).map(x => Number(hourPattern.exec(x.trim())?.[1]));
-    if (hours.length !== 7 || hours.some(x => !Number.isFinite(x))) throw new Error('Workday daily hours could not be verified.');
-    const headers = await Promise.all(hours.map((_, index) => page.getByText(workdayDate(start + index * dayMs, false), { exact: true }).boundingBox()));
-    if (headers.some((box, index) => !box || (index > 0 && headers[index - 1].x >= box.x)))
-        throw new Error('Workday day columns could not be verified.');
-    return { start, label: labels[0], hours, headers };
+    const deadline = Date.now() + 6500;
+    let reason = 'Workday week did not finish loading.';
+    while (Date.now() < deadline) {
+        if (new URL(page.url()).origin !== new URL(timeEntry).origin) throw new Error('The NJIT Workday portal is no longer open.');
+        const labels = (await page.getByRole('heading', { name: weekPattern }).filter({ visible: true }).allTextContents()).map(x => x.trim());
+        const start = labels.length === 1 ? weekStart(labels[0]) : null;
+        if (start !== null) {
+            const hours = (await page.getByText(hourPattern).filter({ visible: true }).allTextContents())
+                .map(x => Number(hourPattern.exec(x.trim())?.[1]));
+            reason = 'Workday daily hours did not finish loading.';
+            if (hours.length === 7 && hours.every(Number.isFinite)) {
+                const headers = await Promise.all(hours.map(async (_, index) => {
+                    const label = page.getByText(workdayDate(start + index * dayMs, false), { exact: true }).filter({ visible: true });
+                    // Read the current DOM immediately. Workday can replace headers while recalculating hours.
+                    return await label.evaluateAll(nodes => {
+                        if (nodes.length !== 1) return null;
+                        const box = nodes[0].getBoundingClientRect();
+                        return box.width > 0 && box.height > 0 ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
+                    });
+                }));
+                reason = 'Workday day columns did not finish loading.';
+                if (headers.every((box, index) => box && (index === 0 || headers[index - 1].x < box.x)))
+                    return { start, label: labels[0], hours, headers };
+            }
+        }
+        await new Promise(resolve => setTimeout(resolve, 220));
+    }
+    throw new Error(reason);
 }
 
 async function findWeek(page, target) {
@@ -74,22 +93,29 @@ async function locked(page, target) {
 }
 
 async function openDay(page, header, target) {
-    const point = await page.evaluate(({ x, y }) => {
-        const candidates = [96, 132, 174, 224].map(offset => ({ x, y: y + offset }));
-        return candidates.find(p => {
-            const hit = document.elementFromPoint(p.x, p.y);
-            return hit?.closest('td, [role="cell"], [role="gridcell"]') &&
-                   !hit.closest('button, a, [role="button"], [role="link"], input');
-        }) ?? null;
-    }, { x: header.x + header.width / 2, y: header.y + header.height });
-    if (!point) throw new Error('Could not locate an empty Workday calendar cell.');
-    await page.mouse.click(point.x, point.y);
     const dialog = page.getByRole('dialog', { name: 'Enter Time', exact: true });
-    await dialog.waitFor({ timeout: 8000 });
-    if (!(await dialog.getByText(workdayDate(target, true), { exact: true }).isVisible()) ||
-        (await dialog.getByRole('option', { name: /^Worked Time(?:,|$)/ }).count()) !== 1)
-        throw new Error('Workday entry date or Worked Time type could not be verified.');
-    return dialog;
+    // Start below the calendar notices, which can occupy the top of the day column.
+    for (const offset of [286, 224, 174, 132, 96]) {
+        const point = { x: header.x + header.width / 2, y: header.y + header.height + offset };
+        const blank = await page.evaluate(({ x, y }) => {
+            const hit = document.elementFromPoint(x, y);
+            return Boolean(hit?.closest('td, [role="cell"], [role="gridcell"]') &&
+                !hit.closest('button, a, [role="button"], [role="link"], input'));
+        }, point);
+        if (!blank) continue;
+        await page.mouse.click(point.x, point.y);
+        try { await dialog.waitFor({ timeout: 2200 }); }
+        catch (error) {
+            const anotherDialog = await page.getByRole('dialog').first().isVisible();
+            if (error.name !== 'TimeoutError' || anotherDialog || new URL(page.url()).origin !== new URL(timeEntry).origin) throw error;
+            continue;
+        }
+        if (!(await dialog.getByText(workdayDate(target, true), { exact: true }).isVisible()) ||
+            (await dialog.getByRole('option', { name: /^Worked Time(?:,|$)/ }).count()) !== 1)
+            throw new Error('Workday entry date or Worked Time type could not be verified.');
+        return dialog;
+    }
+    throw new Error('Could not open the Workday entry for this date.');
 }
 
 async function addDay(page, day) {
@@ -187,9 +213,31 @@ function isWorkdayTimeout(url) {
     return url.origin === workdayIdentity && /^\/wday\/authgwy\/njit\/upc\/signout\/timeout\/?$/.test(url.pathname);
 }
 
+function isRememberDevicePrompt(url) {
+    return url.origin === workdayIdentity && url.pathname === '/wday/authgwy/njit/upc/login' &&
+        url.searchParams.get('pending') === 'trust';
+}
+
+async function rememberWorkdayDevice(page) {
+    const heading = page.getByRole('heading', { name: 'Should we remember this device?', exact: true });
+    const remember = page.getByRole('checkbox', { name: 'Remember this device', exact: true });
+    const submit = page.getByRole('button', { name: 'Submit', exact: true });
+    if (!await heading.isVisible() || await remember.count() !== 1 || await submit.count() !== 1 ||
+        !await remember.isVisible() || !await submit.isVisible() || !isRememberDevicePrompt(new URL(page.url()))) return false;
+    await remember.check({ timeout: 5000 });
+    if (!isRememberDevicePrompt(new URL(page.url())) || !await submit.isEnabled()) return false;
+    const button = await submit.elementHandle();
+    try {
+        if (!isRememberDevicePrompt(new URL(page.url()))) return false;
+        await button.click({ timeout: 5000 });
+        return true;
+    } finally { await button.dispose().catch(() => {}); }
+}
+
 async function signIn(page, login) {
     page.setDefaultTimeout(10000);
-    if (!isWorkdayTimeout(new URL(page.url())))
+    const current = new URL(page.url());
+    if (!isWorkdayTimeout(current) && !isRememberDevicePrompt(current))
         await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const ready = page.getByRole('heading', { name: 'Summary', exact: true });
     let nextTimeoutRetry = 0;
@@ -200,10 +248,16 @@ async function signIn(page, login) {
     let verified = false;
     let openedOptions = false;
     let waitingForDuo = false;
+    let rememberedDevice = false;
     const deadline = Date.now() + 240000;
     while (Date.now() < deadline) {
         const url = new URL(page.url());
         if (url.origin === 'https://wd108.myworkday.com' && await ready.isVisible()) return;
+        if (isRememberDevicePrompt(url)) {
+            if (!rememberedDevice) rememberedDevice = await rememberWorkdayDevice(page);
+            await new Promise(resolve => setTimeout(resolve, 600));
+            continue;
+        }
         if (isWorkdayTimeout(url)) {
             if (submitted || verified) throw new Error('Workday ended the sign-in session. Try again from Toolbox.');
             const restart = page.getByRole('button', { name: 'Sign In', exact: true })
@@ -260,9 +314,11 @@ async function run(context, input) {
     const results = [];
     let page;
     let activeDay;
+    let ready = false;
     try {
         page = context.pages()[0] ?? await context.newPage();
         await signIn(page, input.login);
+        ready = true;
         input.login = null;
         for (const day of input.days) {
             activeDay = day.Date;
@@ -272,11 +328,21 @@ async function run(context, input) {
         }
     } catch (error) {
         const message = activeDay && page && isWorkdayTimeout(new URL(page.url())) ?
-            activeDay + ' · Session expired. Check this date in Workday before retrying.' :
+            'Session expired. Check this date in Workday before retrying.' :
             error.name === 'TimeoutError' ? 'Workday did not respond as expected. Check Workday before retrying.' : error.message;
-        results.push(message.split('\n')[0]);
+        results.push((activeDay ? activeDay + ' · ' : '') + message.split('\n')[0]);
     } finally {
         input.login = null;
+    }
+    if (ready && input.screenshot && !page.isClosed() && new URL(page.url()).origin === new URL(timeEntry).origin) {
+        try {
+            if (!await page.getByRole('dialog').first().isVisible()) {
+                await require('node:fs/promises').mkdir(require('node:path').dirname(input.screenshot), { recursive: true });
+                await page.screenshot({ path: input.screenshot, type: 'png', timeout: 8000 });
+            }
+        } catch {
+            results.push('Could not save the calendar screenshot.');
+        }
     }
     return results.join('\n');
 }
@@ -310,4 +376,4 @@ if (require.main === module) main().catch(() => {
     process.stdout.write(JSON.stringify('The Edge helper stopped. Check Workday before retrying.') + '\n');
 });
 
-module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin, chooseDuoPush };
+module.exports = { weekStart, addDay, signIn, findWeek, openDay, locked, autofillLogin, chooseDuoPush, run };

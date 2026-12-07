@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Net.Http;
@@ -6,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using Forms = System.Windows.Forms;
 
 namespace Toolbox
 {
@@ -15,6 +17,8 @@ namespace Toolbox
         private TimesheetWeek timesheetWeek;
         private CancellationTokenSource timesheetHistoryCancellation;
         private CancellationTokenSource workdayCancellation;
+        private Forms.NotifyIcon workdayNotification;
+        private string notificationScreenshot;
 
         private void WireTimesheets()
         {
@@ -22,6 +26,8 @@ namespace Toolbox
             Get<Button>("LaterTimesheets").Click += async delegate { await ShowTimesheetWeek(timesheetMonday.AddDays(7)); };
             Get<Button>("CurrentTimesheets").Click += async delegate { await ShowTimesheetWeek(CurrentTimesheetMonday()); };
             Get<Button>("SubmitWorkday").Click += async delegate { await AddWorkdayHours(); };
+            Get<Button>("OpenWorkdayScreenshot").Click += delegate { OpenWorkdayScreenshot(Get<Button>("OpenWorkdayScreenshot").Tag as string); };
+            Closed += delegate { if (workdayNotification != null) workdayNotification.Dispose(); };
             Get<Button>("CopyTimesheet").Click += delegate
             {
                 if (timesheetWeek == null) return;
@@ -153,10 +159,20 @@ namespace Toolbox
                 Get<Button>("CurrentTimesheets").IsEnabled = false;
                 Get<Button>("RefreshTimesheetsButton").IsEnabled = false;
                 Get<Button>("CancelWorkday").Visibility = Visibility.Visible;
+                Get<Button>("OpenWorkdayScreenshot").Visibility = Visibility.Collapsed;
+                Get<Button>("OpenWorkdayScreenshot").Tag = null;
                 var login = ReadWorkdayLogin();
                 SetWorkdayResult(login == null ? "Opening Edge. Complete NJIT sign-in if prompted." :
                     "Opening Edge. Approve Duo Push on your phone when prompted.");
-                try { SetWorkdayResult(await WorkdayEntry.Add(days, login, cancel.Token)); }
+                try
+                {
+                    var result = await WorkdayEntry.Add(days, login, cancel.Token);
+                    SetWorkdayResult(result.Message);
+                    var screenshotButton = Get<Button>("OpenWorkdayScreenshot");
+                    screenshotButton.Tag = result.Screenshot;
+                    screenshotButton.Visibility = result.Screenshot == null ? Visibility.Collapsed : Visibility.Visible;
+                    NotifyWorkdayFinished(result.Screenshot);
+                }
                 catch (OperationCanceledException) { SetWorkdayResult("Stopped. Check Workday for any entries already saved."); }
                 catch (Exception error) { SetWorkdayResult(error.Message); }
                 finally
@@ -178,6 +194,38 @@ namespace Toolbox
         {
             Get<TextBlock>("WorkdayResult").Text = message;
             Get<Border>("WorkdayResultPanel").Visibility = Visibility.Visible;
+        }
+
+        private void NotifyWorkdayFinished(string screenshot)
+        {
+            notificationScreenshot = screenshot;
+            if (workdayNotification == null)
+            {
+                workdayNotification = new Forms.NotifyIcon
+                {
+                    Icon = System.Drawing.SystemIcons.Information, Text = "Thong Khong Toolbox", Visible = true
+                };
+                workdayNotification.BalloonTipClicked += delegate
+                {
+                    var path = notificationScreenshot;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (path != null) OpenWorkdayScreenshot(path);
+                        else { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+                    }));
+                };
+            }
+            workdayNotification.ShowBalloonTip(6000, "Workday run finished",
+                screenshot == null ? "Check Toolbox for the result." : "Click to open the calendar screenshot.", Forms.ToolTipIcon.Info);
+        }
+
+        private void OpenWorkdayScreenshot(string path)
+        {
+            if (path == null) return;
+            Guard(delegate
+            {
+                using (Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })) {}
+            });
         }
     }
 

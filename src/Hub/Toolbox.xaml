@@ -673,7 +673,11 @@
           </WrapPanel>
           <Border x:Name="WorkdayResultPanel" Background="{DynamicResource RowHover}" BorderBrush="{DynamicResource Line}"
                   BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,4" Visibility="Collapsed">
-            <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel>
+              <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+              <Button x:Name="OpenWorkdayScreenshot" Content="View screenshot" HorizontalAlignment="Left"
+                      Margin="0,7,0,0" Visibility="Collapsed"/>
+            </StackPanel>
           </Border>
           <ItemsControl x:Name="TimesheetRows" Margin="0,8,0,0" Tag="{DynamicResource TimesheetCompact}">
             <ItemsControl.ItemTemplate>
