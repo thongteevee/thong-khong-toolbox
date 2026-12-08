@@ -159,11 +159,12 @@ async function autofillLogin(page, login) {
     try {
         if (!isNjitWorkdayLogin(new URL(page.url()))) return false;
         const currentUcid = (await userField.inputValue()).trim();
-        if ((currentUcid && currentUcid !== login.Ucid) || await passwordField.inputValue()) return 'existing';
+        if (currentUcid && currentUcid !== login.Ucid) return 'existing';
+        if (await passwordField.inputValue()) return currentUcid === login.Ucid ? 'ready' : 'existing';
         if (!currentUcid) await userField.fill(login.Ucid, { timeout: 3000 });
         if ((await userField.inputValue()).trim() !== login.Ucid) return 'existing';
         await passwordField.fill(login.Password, { timeout: 3000 });
-        return 'filled';
+        return 'ready';
     } catch {
         throw new Error('Workday autofill could not finish. Sign in manually and try again.');
     } finally {
@@ -291,8 +292,8 @@ async function signIn(page, login) {
         }
         if (!loginHandled && login && isNjitWorkdayLogin(url)) {
             const result = await autofillLogin(page, login);
-            loginHandled = Boolean(result);
-            if (result === 'filled') submitted = await clickNjitSignInButton(page, 'Sign in');
+            if (result === 'ready') submitted = await clickNjitSignInButton(page, 'Sign in');
+            loginHandled = result === 'existing' || submitted;
         }
         if (!verified && isNjitWorkdayLogin(new URL(page.url())) &&
             await page.getByRole('heading', { name: 'Verify with NJIT Duo', exact: true }).isVisible()) {
