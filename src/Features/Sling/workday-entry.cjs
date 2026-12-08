@@ -235,8 +235,9 @@ async function rememberWorkdayDevice(page) {
     } finally { await button.dispose().catch(() => {}); }
 }
 
-async function signIn(page, login) {
+async function signIn(page, login, report = () => {}) {
     page.setDefaultTimeout(10000);
+    report('Opening Workday…');
     const current = new URL(page.url());
     if (!isWorkdayTimeout(current) && !isRememberDevicePrompt(current))
         await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -255,11 +256,13 @@ async function signIn(page, login) {
         const url = new URL(page.url());
         if (url.origin === 'https://wd108.myworkday.com' && await ready.isVisible()) return;
         if (isRememberDevicePrompt(url)) {
+            report('Remembering this Edge profile…');
             if (!rememberedDevice) rememberedDevice = await rememberWorkdayDevice(page);
             await new Promise(resolve => setTimeout(resolve, 600));
             continue;
         }
         if (isWorkdayTimeout(url)) {
+            report('Reopening Workday sign-in…');
             if (submitted || verified) throw new Error('Workday ended the sign-in session. Try again from Toolbox.');
             const restart = page.getByRole('button', { name: 'Sign In', exact: true })
                 .or(page.getByRole('link', { name: 'Sign In', exact: true }));
@@ -279,6 +282,7 @@ async function signIn(page, login) {
             continue;
         }
         if (!choseSso && url.origin === workdayIdentity) {
+            report('Connecting to NJIT SSO…');
             const sso = page.getByRole('button', { name: 'NJIT SSO', exact: true })
                 .or(page.getByRole('link', { name: 'NJIT SSO', exact: true }));
             if (await sso.isVisible()) {
@@ -290,10 +294,17 @@ async function signIn(page, login) {
             await page.goto(timeEntry, { waitUntil: 'domcontentloaded', timeout: 45000 });
             returnedHome = true;
         }
-        if (!loginHandled && login && isNjitWorkdayLogin(url)) {
-            const result = await autofillLogin(page, login);
-            if (result === 'ready') submitted = await clickNjitSignInButton(page, 'Sign in');
-            loginHandled = result === 'existing' || submitted;
+        if (!loginHandled && isNjitWorkdayLogin(url)) {
+            if (!login) report('Sign in to NJIT in Edge.');
+            else {
+                const result = await autofillLogin(page, login);
+                if (result === 'ready') {
+                    report('Signing in to NJIT…');
+                    submitted = await clickNjitSignInButton(page, 'Sign in');
+                }
+                if (result === 'existing') report('Check the NJIT sign-in form in Edge.');
+                loginHandled = result === 'existing' || submitted;
+            }
         }
         if (!verified && isNjitWorkdayLogin(new URL(page.url())) &&
             await page.getByRole('heading', { name: 'Verify with NJIT Duo', exact: true }).isVisible()) {
@@ -302,7 +313,10 @@ async function signIn(page, login) {
         if ((submitted || verified) && !waitingForDuo) {
             const duo = await chooseDuoPush(page, openedOptions);
             if (duo === 'options') openedOptions = true;
-            if (duo === 'waiting') waitingForDuo = true;
+            if (duo === 'waiting') {
+                waitingForDuo = true;
+                report('Complete Duo verification to continue.');
+            }
         }
         await new Promise(resolve => setTimeout(resolve, 600));
     }
@@ -311,17 +325,24 @@ async function signIn(page, login) {
     throw new Error('Sign-in timed out. Complete NJIT sign-in in Edge and try again.');
 }
 
-async function run(context, input) {
+async function run(context, input, onProgress = () => {}) {
     const results = [];
+    let lastStatus;
+    const report = message => {
+        if (message === lastStatus) return;
+        lastStatus = message;
+        onProgress(message);
+    };
     let page;
     let activeDay;
     let ready = false;
     try {
         page = context.pages()[0] ?? await context.newPage();
-        await signIn(page, input.login);
+        await signIn(page, input.login, report);
         ready = true;
         input.login = null;
         for (const day of input.days) {
+            report('Checking Workday · date ' + (results.length + 1) + ' of ' + input.days.length);
             activeDay = day.Date;
             const saved = await addDay(page, day);
             results.push(day.Date + ' · ' + saved);
@@ -338,6 +359,7 @@ async function run(context, input) {
     if (ready && input.screenshot && !page.isClosed() && new URL(page.url()).origin === new URL(timeEntry).origin) {
         try {
             if (!await page.getByRole('dialog').first().isVisible()) {
+                report('Saving calendar screenshot…');
                 await require('node:fs/promises').mkdir(require('node:path').dirname(input.screenshot), { recursive: true });
                 await page.screenshot({ path: input.screenshot, type: 'png', timeout: 8000 });
             }
@@ -366,7 +388,8 @@ async function main() {
                     continue;
                 }
             }
-            process.stdout.write(JSON.stringify(await run(context, input)) + '\n');
+            const result = await run(context, input, progress => process.stdout.write(JSON.stringify({ progress }) + '\n'));
+            process.stdout.write(JSON.stringify(result) + '\n');
         }
     } finally {
         if (context) await context.close();

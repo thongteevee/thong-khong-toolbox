@@ -214,9 +214,16 @@ namespace Toolbox
             catch { settings.Calendars = previous; throw; }
         }
 
+        private void UpdateDemoIndicator()
+        {
+            Get<FrameworkElement>("ModeBadge").Visibility =
+                settings.Demo && Get<FrameworkElement>("Heading").Visibility == Visibility.Visible
+                    ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void UpdateConnectionLabels()
         {
-            Get<TextBlock>("ModeText").Text = settings.Demo ? "Demo mode" : "Live mode";
+            UpdateDemoIndicator();
             googleConnected = accounts.Google != null;
             var googleLabel = googleConnected ? "Google Calendar connected" : "Google Calendar disconnected";
             Get<TextBlock>("HomeGoogleStatus").Text = googleLabel;

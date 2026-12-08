@@ -48,12 +48,12 @@ namespace Toolbox
             internal string Screenshot;
         }
 
-        internal static Task<Result> Add(Day[] days, Login login, CancellationToken token)
+        internal static Task<Result> Add(Day[] days, Login login, IProgress<string> progress, CancellationToken token)
         {
-            return Task.Run(() => Run(days, login, token), token);
+            return Task.Run(() => Run(days, login, progress, token), token);
         }
 
-        private static Result Run(Day[] days, Login login, CancellationToken token)
+        private static Result Run(Day[] days, Login login, IProgress<string> progress, CancellationToken token)
         {
             var assembly = Assembly.GetExecutingAssembly();
             var folder = Path.Combine(LocalData.ToolboxFolder, "Workday");
@@ -122,6 +122,14 @@ namespace Toolbox
                     }
                     finally { Array.Clear(request, 0, request.Length); }
                     output = process.StandardOutput.ReadLine();
+                    while (output != null && output.StartsWith("{", StringComparison.Ordinal))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var update = LocalData.Json().Deserialize<Dictionary<string, string>>(output);
+                        string message;
+                        if (update.TryGetValue("progress", out message)) progress.Report(message);
+                        output = process.StandardOutput.ReadLine();
+                    }
                 }
                 catch (IOException) { output = null; }
                 token.ThrowIfCancellationRequested();

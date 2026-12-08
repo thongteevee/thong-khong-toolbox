@@ -35,7 +35,7 @@ namespace Toolbox
                 {
                     Clipboard.SetText(TimesheetDisplayRow.WeekSummary(WeekLabel(timesheetMonday),
                         Get<TextBlock>("TimesheetSummary").Text, timesheetWeek));
-                    SetStatus("Copied this week’s timesheet summary.");
+                    SetStatus("Week summary copied.");
                 });
             };
             Get<Button>("CancelWorkday").Click += delegate { if (workdayCancellation != null) workdayCancellation.Cancel(); };
@@ -69,11 +69,12 @@ namespace Toolbox
             Get<Border>("WorkdayResultPanel").Visibility = Visibility.Collapsed;
             Get<TextBlock>("TimesheetWeekLabel").Text = WeekLabel(timesheetMonday);
             Get<ItemsControl>("TimesheetRows").ItemsSource = null;
+            Get<CheckBox>("ShowOriginalPunches").Visibility = Visibility.Collapsed;
             Get<Button>("LaterTimesheets").IsEnabled = timesheetMonday < CurrentTimesheetMonday();
             Get<Button>("CurrentTimesheets").IsEnabled = timesheetMonday != CurrentTimesheetMonday();
             Get<Button>("RefreshTimesheetsButton").IsEnabled = !settings.Demo && slingConnected;
-            Get<TextBlock>("TimesheetSummary").Text = settings.Demo ? "Switch to live mode to load timesheets." :
-                slingConnected ? "Ready to refresh." : "Connect Sling in Settings.";
+            Get<TextBlock>("TimesheetSummary").Text = settings.Demo ? "Available in live mode." :
+                slingConnected ? "Refresh to load." : "Connect Sling in Settings.";
         }
 
         private async Task RefreshTimesheets()
@@ -99,8 +100,9 @@ namespace Toolbox
                         summary.Text += " · some paid minutes unavailable";
                     if (timesheetWeek.Unavailable > 0) summary.Text += " · some records unavailable";
                     Get<Button>("CopyTimesheet").IsEnabled = loaded.Rows.Count == 0;
+                    Get<CheckBox>("ShowOriginalPunches").Visibility = loaded.Rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                     UpdateWorkdayButton();
-                    SetStatus("Sling timesheets loaded.");
+                    SetStatus("Ready.");
                 }
                 catch (InvalidOperationException error) { ShowTimesheetError(summary, error); }
                 catch (HttpRequestException error) { ShowTimesheetError(summary, error); }
@@ -125,7 +127,7 @@ namespace Toolbox
 
         private void ShowTimesheetError(TextBlock summary, Exception error)
         {
-            summary.Text = "Couldn’t load timesheets. Try refreshing.";
+            summary.Text = "Couldn’t load timesheets.";
             SetStatus(error.Message);
         }
 
@@ -145,7 +147,7 @@ namespace Toolbox
             var review = String.Join(Environment.NewLine, days.Select(day =>
                 DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Hours + " h"));
             if (MessageBox.Show(this, review + Environment.NewLine + Environment.NewLine +
-                "Save these hours in Workday for you to review and submit later?", "Add Workday hours",
+                "Save as a draft in Workday?", "Add Workday hours",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
             using (var cancel = new CancellationTokenSource())
@@ -162,11 +164,15 @@ namespace Toolbox
                 Get<Button>("OpenWorkdayScreenshot").Visibility = Visibility.Collapsed;
                 Get<Button>("OpenWorkdayScreenshot").Tag = null;
                 var login = ReadWorkdayLogin();
-                SetWorkdayResult(login == null ? "Opening Edge. Complete NJIT sign-in if prompted." :
-                    "Opening Edge. Approve Duo Push on your phone when prompted.");
+                SetWorkdayResult("Opening Edge…");
+                var finished = false;
+                var progress = new Progress<string>(message =>
+                {
+                    if (!finished && !cancel.IsCancellationRequested) SetWorkdayResult(message);
+                });
                 try
                 {
-                    var result = await WorkdayEntry.Add(days, login, cancel.Token);
+                    var result = await WorkdayEntry.Add(days, login, progress, cancel.Token);
                     SetWorkdayResult(result.Message);
                     var screenshotButton = Get<Button>("OpenWorkdayScreenshot");
                     screenshotButton.Tag = result.Screenshot;
@@ -177,6 +183,7 @@ namespace Toolbox
                 catch (Exception error) { SetWorkdayResult(error.Message); }
                 finally
                 {
+                    finished = true;
                     workdayCancellation = null;
                     Get<FrameworkElement>("Heading").IsEnabled = true;
                     Get<FrameworkElement>("Navigation").IsEnabled = true;

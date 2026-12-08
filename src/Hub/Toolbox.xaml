@@ -454,11 +454,11 @@
 
   <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavigationColumn" Width="65" MinWidth="55" MaxWidth="205"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <Border Grid.ColumnSpan="2" Background="{DynamicResource HeaderFill}" BorderBrush="{DynamicResource PinkAccent}" BorderThickness="0,0,0,3" Padding="21,10">
+  <Border Grid.ColumnSpan="2" Background="{DynamicResource HeaderFill}" Padding="20,8">
     <StackPanel>
     <DockPanel LastChildFill="True">
       <Border x:Name="ModeBadge" DockPanel.Dock="Right" Visibility="Collapsed" Background="{DynamicResource ModeFill}" Padding="8,4" Margin="8,0,0,0" CornerRadius="5" VerticalAlignment="Center">
-        <TextBlock x:Name="ModeText" Foreground="{DynamicResource HeaderInk}" FontSize="12" FontWeight="SemiBold"/>
+        <TextBlock Text="Demo mode" Foreground="{DynamicResource HeaderInk}" FontSize="12" FontWeight="SemiBold"/>
       </Border>
       <TextBlock Text="Thong Khong Toolbox" Foreground="{DynamicResource HeaderInk}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </DockPanel>
@@ -519,14 +519,14 @@
   <Grid x:Name="Heading" Grid.Row="1" Grid.Column="1" Margin="20,15,20,5" Visibility="Collapsed">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel Grid.Column="0" x:Name="HeadingText">
-      <TextBlock x:Name="SlingHeadingTitle" Text="Sling Shift Auto Apply" FontSize="29" FontWeight="SemiBold"/>
-      <TextBlock x:Name="SlingHeadingCaption" Text="Google Calendar availability and Sling applications" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+    <StackPanel Grid.Column="0">
+      <TextBlock Text="Sling" FontSize="28" FontWeight="SemiBold"/>
+
     </StackPanel>
-    <Border x:Name="HeadingActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Padding="6" Margin="14,0,0,0">
+    <Border x:Name="HeadingActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0,0,0">
       <WrapPanel>
-        <Button x:Name="PreviewButton" Content="Preview matches" MinHeight="44" Margin="4"/>
-        <Button x:Name="ApplyButton" Content="Auto apply" Style="{StaticResource PrimaryButton}" MinHeight="44" Margin="4"/>
+        <Button x:Name="PreviewButton" Content="Preview matches" MinHeight="40" Margin="0,0,8,4"/>
+        <Button x:Name="ApplyButton" Content="Auto apply" Style="{StaticResource PrimaryButton}" MinHeight="40" Margin="0,0,0,4"/>
       </WrapPanel>
     </Border>
     <WrapPanel Grid.Row="2" Grid.ColumnSpan="2" Margin="0,8,0,0">
@@ -566,7 +566,7 @@
               </Grid>
             </DockPanel>
           </Border>
-          <TextBlock x:Name="NoAppsFound" Text="No matching apps. Clear the search to see all apps." Visibility="Collapsed" Style="{StaticResource Caption}" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="NoAppsFound" Text="No matching apps" Visibility="Collapsed" Style="{StaticResource Caption}" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
           <ItemsControl x:Name="AppCatalog" Tag="{Binding IsChecked, ElementName=AppGridView}">
             <ItemsControl.Style>
               <Style TargetType="ItemsControl">
@@ -653,10 +653,11 @@
     </Border>
 
     <Border x:Name="TimesheetsPage" Style="{StaticResource Surface}" Visibility="Collapsed">
-      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="16">
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <StackPanel Margin="16,16,16,8">
           <TextBlock x:Name="TimesheetWeekLabel" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-          <TextBlock x:Name="TimesheetSummary" Style="{StaticResource Caption}" Margin="0,0,0,12"
+          <TextBlock x:Name="TimesheetSummary" Style="{StaticResource Caption}" Margin="0,0,0,8"
                      AutomationProperties.LiveSetting="Polite"/>
           <WrapPanel>
             <Button x:Name="EarlierTimesheets" ToolTip="Previous week" AutomationProperties.Name="Previous timesheet week" Padding="11,6" Margin="0,0,5,6">
@@ -665,72 +666,67 @@
             <Button x:Name="LaterTimesheets" ToolTip="Next week" AutomationProperties.Name="Next timesheet week" Padding="11,6" Margin="0,0,7,6">
               <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets"/>
             </Button>
-            <Button x:Name="CurrentTimesheets" Content="This week" Padding="10,6" Margin="0,0,5,6"/>
+            <Button x:Name="CurrentTimesheets" ToolTip="This week" AutomationProperties.Name="Go to this week" Padding="11,6" Margin="0,0,5,6">
+              <TextBlock Text="&#xE787;" FontFamily="Segoe MDL2 Assets"/>
+            </Button>
             <Button x:Name="RefreshTimesheetsButton" ToolTip="Refresh Sling" AutomationProperties.Name="Refresh Sling" Padding="11,6" Margin="0,0,10,6">
               <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets"/>
             </Button>
             <Button x:Name="SubmitWorkday" Content="Add to Workday" Style="{StaticResource PrimaryButton}" IsEnabled="False"
                     Margin="0,0,6,6"/>
             <Button x:Name="CancelWorkday" Content="Cancel" Visibility="Collapsed" Margin="0,0,0,6"/>
-            <Button x:Name="CopyTimesheet" Content="Copy week summary" IsEnabled="False" Margin="0,0,6,6"/>
+            <Button x:Name="CopyTimesheet" ToolTip="Copy week summary" AutomationProperties.Name="Copy week summary"
+                    Padding="11,6" IsEnabled="False" Margin="0,0,6,6">
+              <TextBlock Text="&#xE8C8;" FontFamily="Segoe MDL2 Assets"/>
+            </Button>
           </WrapPanel>
-          <Border x:Name="WorkdayResultPanel" Background="{DynamicResource RowHover}" BorderBrush="{DynamicResource Line}"
-                  BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,4" Visibility="Collapsed">
-            <StackPanel>
-              <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
-              <Button x:Name="OpenWorkdayScreenshot" Content="View screenshot" HorizontalAlignment="Left"
-                      Margin="0,7,0,0" Visibility="Collapsed"/>
-            </StackPanel>
-          </Border>
-          <ItemsControl x:Name="TimesheetRows" Margin="0,8,0,0" Tag="{DynamicResource TimesheetCompact}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,12">
-                  <StackPanel>
-                    <TextBlock Text="{Binding Shift}" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                    <Grid>
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                      <StackPanel Margin="0,0,10,0">
+          <CheckBox x:Name="ShowOriginalPunches" Content="Original punches" Visibility="Collapsed" Margin="0,8,0,0"/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="16,0,16,8">
+            <Border x:Name="WorkdayResultPanel" Background="{DynamicResource RowHover}" BorderBrush="{DynamicResource Line}"
+                    BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,4" Visibility="Collapsed">
+              <StackPanel>
+                <TextBlock x:Name="WorkdayResult" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+                <Button x:Name="OpenWorkdayScreenshot" Content="View screenshot" HorizontalAlignment="Left"
+                        Margin="0,7,0,0" Visibility="Collapsed"/>
+              </StackPanel>
+            </Border>
+
+            <ItemsControl x:Name="TimesheetRows" Margin="0,8,0,0"
+                          Tag="{Binding IsChecked, ElementName=ShowOriginalPunches}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,12">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Shift}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Approved}" Style="{StaticResource Caption}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Paid}" FontWeight="SemiBold" TextAlignment="Right" MaxWidth="112" Margin="12,0,0,0"/>
+                      </Grid>
+                      <StackPanel Margin="0,5,0,0">
                         <StackPanel.Style>
                           <Style TargetType="StackPanel">
+                            <Setter Property="Visibility" Value="Collapsed"/>
                             <Style.Triggers>
                               <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
-                                <Setter Property="Grid.ColumnSpan" Value="2"/>
+                                <Setter Property="Visibility" Value="Visible"/>
                               </DataTrigger>
                             </Style.Triggers>
                           </Style>
                         </StackPanel.Style>
-                        <TextBlock Text="Original punches" Style="{StaticResource Caption}"/>
-                        <TextBlock Text="{Binding Original}" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding Original, StringFormat='Original · {0}'}" Style="{StaticResource Caption}"/>
                         <TextBlock Text="{Binding Elapsed}" Style="{StaticResource Caption}"/>
                       </StackPanel>
-                      <StackPanel>
-                        <StackPanel.Style>
-                          <Style TargetType="StackPanel">
-                            <Setter Property="Grid.Column" Value="1"/>
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
-                                <Setter Property="Grid.Column" Value="0"/>
-                                <Setter Property="Grid.ColumnSpan" Value="2"/>
-                                <Setter Property="Grid.Row" Value="1"/>
-                                <Setter Property="Margin" Value="0,8,0,0"/>
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </StackPanel.Style>
-                        <TextBlock Text="Approved time" Style="{StaticResource Caption}"/>
-                        <TextBlock Text="{Binding Approved}" Margin="0,3,0,0"/>
-                        <TextBlock Text="{Binding Paid}" FontWeight="SemiBold"/>
-                      </StackPanel>
-                    </Grid>
-                  </StackPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
-      </ScrollViewer>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
     </Border>
     <ScrollViewer x:Name="RulesPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="0,0,6,8">
@@ -743,7 +739,7 @@
           </StackPanel>
         </Border>
         <TextBlock Text="Class exceptions" Style="{StaticResource SectionTitle}"/>
-        <TextBlock Text="Ready by includes travel. Leave weekdays blank to match any day." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+        <TextBlock Text="Ready by includes travel. Blank weekdays match any day." Style="{StaticResource Caption}" Margin="0,0,0,10"/>
         <ItemsControl x:Name="RuleList" ItemTemplate="{StaticResource RuleTemplate}"/>
         <WrapPanel Margin="0,2,0,0">
           <Button x:Name="AddRule" Content="Add rule" Margin="0,0,8,5"/>
@@ -763,7 +759,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel Margin="14,13,14,10">
           <TextBlock Text="Match results" Style="{StaticResource SectionTitle}"/>
-          <TextBlock x:Name="ResultSummary" Text="Choose Preview matches to load your options." Style="{StaticResource Caption}"/>
+          <TextBlock x:Name="ResultSummary" Text="Preview matches to get started" Style="{StaticResource Caption}"/>
           <Expander x:Name="SkippedDetails" Visibility="Collapsed" Margin="0,5,0,0">
             <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <ItemsControl x:Name="SkippedRows">
@@ -830,7 +826,7 @@
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="828"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
       <StackPanel Margin="0,22,8,12">
         <TextBlock Text="Toolbox Settings" FontSize="29" FontWeight="SemiBold" Margin="0,0,0,6"/>
-        <TextBlock Text="Connect once to use your accounts across the Toolbox." Style="{StaticResource Caption}" Margin="0,0,0,18"/>
+
         <Border Style="{StaticResource Surface}" Padding="15" Margin="0,0,0,12">
           <StackPanel>
             <TextBlock Text="Miku theme" Style="{StaticResource SectionTitle}"/>
