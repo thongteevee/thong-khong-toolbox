@@ -431,6 +431,12 @@
   #appSettings .app-panes h3 { margin:10px 0 0; font-size:15px; font-weight:650; }
   #appSettings .app-panes h3:first-child { margin-top:0; }
   #appSettings .app-panes h3 + .small { margin-top:-6px; }
+  #setupRows { display:grid; gap:10px; }
+  .setup-row { display:grid; gap:6px; }
+  .setup-row .setup-command { color:var(--muted); font:12px var(--mono); }
+  .setup-row dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 12px; margin:4px 0 0; font-size:13px; }
+  .setup-row dt { color:var(--muted); }
+  .setup-row dd { margin:0; overflow-wrap:anywhere; }
   #desktopCloseAction { background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:6px 8px; color:var(--text); }
   #desktopCloseAction:focus-visible { outline:none; border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-soft); }
   #toolsPanel { display:flex; flex-direction:column; gap:10px; }
@@ -808,6 +814,7 @@
       <nav class="app-nav" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" data-pane="you" aria-selected="true">Instructions &amp; memory</button>
         <button type="button" role="tab" data-pane="voice" aria-selected="false">Voice</button>
+        <button type="button" role="tab" id="setupTab" data-pane="setup" aria-controls="setupPane" aria-selected="false">AI setup</button>
         <button type="button" role="tab" data-pane="signins" aria-selected="false">AI tools</button>
       </nav>
       <div class="app-panes">
@@ -848,6 +855,14 @@
       <div id="voiceChoices" style="display:grid;gap:8px;margin-top:12px"></div></div>
       <div class="card"><div class="head"><b>Read replies aloud</b><label class="switch"><input type="checkbox" id="autoSpeak"><span></span></label></div>
       <div class="small">Each AI gets its own voice. Click 🔊 on any reply to hear it.</div></div>
+        </section>
+        <section id="setupPane" data-pane="setup" role="tabpanel" aria-labelledby="setupTab" hidden>
+          <h3>Set up an AI for chat</h3>
+          <div class="small">You only need one AI. Run its steps in a terminal on the computer running Roundtable, then choose Check again. Use PowerShell for commands starting with <code>irm</code>.</div>
+          <div id="setupStatus" role="status"></div>
+          <div><button class="btn" id="checkSetup" type="button">Check again</button>
+            <button class="btn" id="continueSetup" type="button">Close setup</button></div>
+          <div id="setupRows"></div>
         </section>
         <section data-pane="signins" role="tabpanel" hidden>
           <h3>Sign-ins</h3>
@@ -2619,7 +2634,7 @@ function renderSettings() {
   refreshMemory();
   const cards = $('#cards'); cards.innerHTML = '';
   for (const p of meta.participants) {
-    const ps = s.participants[p.id];
+    const ps = s.participants[p.id] || meta.defaults.participants[p.id];
     const c = document.createElement('div'); c.className = 'card' + (ps.enabled ? '' : ' off');
     c.innerHTML = `<div class="head"></div><div class="str">Good at: ${escapeHtml(p.strengths)}</div>
       <div class="fields model-picker"></div>`;
@@ -2680,31 +2695,69 @@ async function renderAppSettings() {
   } catch { $('#appInstrMsg').textContent = 'Settings could not be loaded.'; }
 }
 let healthTimer;
+const setupSeen = 'rt.cliSetupSeen.v1';
+const signInLabels = { 'not-checked': 'Sign-in not checked', 'signed-in': 'Signed in', 'signed-out': 'Signed out', unconfirmed: 'Sign-in unconfirmed' };
+async function refreshSetup() {
+  const button = $('#checkSetup'), status = $('#setupStatus'), close = $('#continueSetup');
+  if (button.disabled) return;
+  button.disabled = true;
+  close.textContent = 'Close setup';
+  $('#setupRows').replaceChildren();
+  status.textContent = 'Checking installation and sign-in…';
+  try {
+    const { tools, ready } = await api('/api/setup');
+    $('#setupRows').replaceChildren(...tools.map(tool => {
+      const row = document.createElement('article');
+      row.className = 'card setup-row';
+      const signIn = signInLabels[tool.signIn];
+      row.innerHTML = `<div class="head"><b>${escapeHtml(tool.name)}</b><span class="setup-command">${escapeHtml(tool.command)}</span></div>
+        <div class="small">${tool.installed ? 'Installed' : 'Not installed'} · ${signIn}</div>
+        <dl><dt>Install</dt><dd><code>${escapeHtml(tool.installCommand)}</code></dd>
+        <dt>Sign in</dt><dd><code>${escapeHtml(tool.signInStep)}</code></dd></dl>`;
+      return row;
+    }));
+    await refreshMeta();
+    if (ready) {
+      const hasSeat = tools.some(tool => tool.signIn === 'signed-in' && settings().participants[tool.id]?.enabled);
+      status.textContent = hasSeat ? 'Ready to chat.' : 'Ready to chat. Turn on a signed-in AI in the seat bar above the chat.';
+      close.textContent = 'Continue to chat';
+    } else status.textContent = 'Once one AI is installed and signed in, you can start chatting.';
+  } catch {
+    status.textContent = 'Could not check setup. Choose Check again to retry.';
+  } finally { button.disabled = false; }
+}
+$('#checkSetup').onclick = refreshSetup;
+$('#continueSetup').onclick = hideDrawer;
 function showAppPane(name) {
   clearInterval(healthTimer);
   if (name === 'signins') { $('#health').click(); healthTimer = setInterval(() => $('#health').click(), 300000); }
   for (const tab of document.querySelectorAll('#appSettings .app-nav [role=tab]')) tab.setAttribute('aria-selected', String(tab.dataset.pane === name));
   for (const pane of document.querySelectorAll('#appSettings .app-panes > section')) pane.hidden = pane.dataset.pane !== name;
+  if (name === 'setup') { store.set(setupSeen, true); refreshSetup(); }
 }
 let toolsPanel = null;
 async function mountToolsPanel() {
   try {
     if (!toolsPanel) {
       const mod = await import('/tools-panel.js');
-      toolsPanel = mod.mount($('#toolsPanel'), { api, onStatusChange: refreshMeta });
+      toolsPanel = mod.mount($('#toolsPanel'), { api, onStatusChange: () => refreshMeta().catch(() => {}) });
     }
     toolsPanel.refresh();
   } catch { $('#toolsPanel').textContent = 'AI tools could not be loaded.'; }
 }
 // a newly installed AI joins the seat bar without a restart
 async function refreshMeta() {
-  try {
-    const next = await api('/api/meta');
-    if (next.participants.map((p) => p.id).join() === meta.participants.map((p) => p.id).join()) return;
-    meta = next;
-    window.dispatchEvent(new CustomEvent('rt-participants', { detail: meta.participants }));
-    if (chat) renderHeader();
-  } catch { }
+  const next = await api('/api/meta', { cache: 'no-store' });
+  if (next.participants.map(p => p.id).join() === meta.participants.map(p => p.id).join()) return;
+  meta.participants.splice(0, meta.participants.length, ...next.participants);
+  meta = { ...next, participants: meta.participants };
+  document.querySelector("#refreshUsage")?.click();
+  window.dispatchEvent(new CustomEvent('rt-participants', { detail: meta.participants }));
+  renderHeader();
+  renderVoiceChoices();
+  if ($('#drawer').classList.contains('open') || $('#cards').childElementCount) renderSettings();
+  $('#input').placeholder = defaultPlaceholder();
+  if (!chat?.messages?.length && !chat?.dev) renderEmpty();
 }
 const openAppSettings = (pane = 'you') => { renderAppSettings(); showDrawer($('#appSettings')); showAppPane(pane); if (pane === 'signins') mountToolsPanel(); };
 $('#openAppSettings').onclick = () => openAppSettings();
@@ -2825,6 +2878,7 @@ RoundtableLayout.organize();
   if (pid) currentProject = projects.find((p) => p.id === pid) || null;
   const last = store.get('lastChat');
   await openChat(last && chats.some((c) => c.id === last) ? last : null);
+  if (!store.get(setupSeen)) openAppSettings('setup');
 })();
 </script>
 </body>

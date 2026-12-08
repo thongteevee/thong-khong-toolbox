@@ -4,11 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { chromium } = require(path.resolve(process.argv[2]));
+const { fixtureEnv } = require('./FirstRunSetupChecks');
 const app = path.resolve(__dirname, '../../src/Features/Roundtable/App');
 const { podcastOrder } = require(path.join(app, 'public/podcast'));
-const fixture = path.resolve(__dirname, '../../dist/PodcastChecks', randomUUID());
-fs.mkdirSync(fixture, { recursive: true });
+const parent = path.resolve(__dirname, '../../dist/PodcastChecks');
+fs.mkdirSync(parent, { recursive: true });
+const fixture = fs.mkdtempSync(path.join(parent, 'profile-'));
+const profile = fixtureEnv(fixture);
+for (const name of ['TEMP', 'TMP', 'TMPDIR']) process.env[name] = profile[name];
+const { chromium } = require(path.resolve(process.argv[2]));
 const addr = server => 'http://127.0.0.1:' + server.address().port;
 const bind = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -58,7 +62,7 @@ async function main() {
   });
   await bind(signal);
   try {
-    const bin = path.join(fixture, 'bin'); fs.mkdirSync(bin);
+    const bin = profile.PATH;
     const script = path.join(bin, 'provider.js');
     fs.writeFileSync(script, `
 const who = process.argv[2];
@@ -88,19 +92,17 @@ if (who === 'codex') {
     }
     const listener = http.createServer(); await bind(listener); const url = addr(listener);
     await new Promise(resolve => listener.close(resolve));
-    const env = { ...process.env, HOST: '127.0.0.1', PORT: new URL(url).port, ACCESS_CODE: '', FIXTURE_SIGNAL: addr(signal),
-      DATA_DIR: path.join(fixture, 'data'), CODEX_HOME: path.join(fixture, 'codex'), TEMP: fixture, TMP: fixture, TMPDIR: fixture };
-    const pathKey = Object.keys(env).find(k => k.toUpperCase() === 'PATH');
-    env[pathKey] = bin + (process.platform === 'win32' ? ';' + path.join(process.env.SystemRoot, 'System32') : '');
-    server = spawn(process.execPath, ['server.js'], { env, cwd: app, stdio: 'ignore', windowsHide: true });
+    const env = { ...profile, PORT: new URL(url).port, FIXTURE_SIGNAL: addr(signal) };
+    server = spawn(process.execPath, [path.join(app, 'server.js')], { env, cwd: fixture, stdio: 'ignore', windowsHide: true });
     for (let i = 0; i < 60; i++) { try { await fetch(url + '/api/meta'); break; } catch { await wait(100); } }
     assert.equal((await fetch(url + '/api/calls/start', { method: 'POST', headers: { Origin: 'https://different.invalid', 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
     browser = await chromium.launchPersistentContext(path.join(fixture, 'browser'), { channel: 'msedge', headless: true,
-      args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'], env: { ...process.env, TEMP: fixture, TMP: fixture } });
+      args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'], env: { ...process.env, TEMP: profile.TEMP, TMP: profile.TMP, TMPDIR: profile.TMPDIR } });
     page = browser.pages()[0];
     await page.route('**/api/usage/refresh', r => r.fulfill({ json: {} }));
     await page.route('https://**/*', r => r.abort());
     await page.addInitScript(() => {
+      localStorage.setItem('rt.cliSetupSeen.v1', 'true');
       window.turns = []; window.tracks = [];
       const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async constraints => { const s = await get(constraints); window.tracks.push(...s.getTracks()); return s; };

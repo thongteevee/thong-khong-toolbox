@@ -18,8 +18,8 @@ const { createDevMode, suggestTestCmd, DEV_BUILDERS } = require('./dev-mode');
 const { readQuota, readClaudeQuota } = require('./quota-reader');
 const { createApiKeyStore } = require('./api-keys-store');
 const { runApiPrompt } = require('./api-runner');
-const { getToolsStatus, installTool, launchToolLogin, refreshWindowsPathSync } = require('./cli-setup');
-const { checkExtraSignIn, EXTRA_SIGNIN_HINTS } = require('./cli-adapters');
+const { getToolsStatus, findCliOnPath, SETUP_IDS, signInStep, installTool, launchToolLogin, refreshWindowsPathSync } = require('./cli-setup');
+const { checkExtraSignIn } = require('./cli-adapters');
 const { openLiveCall } = require('./live-call');
 const { readCodexCatalog } = require('./model-catalog');
 const { createFailover, untilText, isLimitError } = require('./failover');
@@ -84,10 +84,24 @@ const newId = () => crypto.randomBytes(6).toString('hex');
 // npm .cmd shims on Windows need a shell (cmd.exe): strip characters cmd would interpret, then quote.
 const winArg = (a) => `"${String(a).replace(/[\r\n]+/g, ' ').replace(/["%^&|<>]/g, '')}"`;
 
+// Native programs take an argument array. Only Windows batch shims need cmd.exe.
+function cliInvocation(file, args, options = {}) {
+  if (!file) throw new Error('CLI unavailable. Open Settings → AI setup to check installation.');
+  const opts = { ...options, windowsHide: true, shell: false };
+  if (!IS_WIN || !/\.(cmd|bat)$/i.test(file)) return [file, args, opts];
+  // Expand the discovered path inside quotes once, including paths containing spaces or %.
+  opts.env = { ...(opts.env || process.env), ROUNDTABLE_CLI_FILE: file };
+  opts.windowsVerbatimArguments = true;
+  return [process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', '""%ROUNDTABLE_CLI_FILE%" ' + args.map(winArg).join(' ') + '"'], opts];
+}
+
 function killChildTree(child) {
   try {
-    if (IS_WIN && child?.pid) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }).on('error', () => {});
-    else child?.kill();
+    if (IS_WIN && child?.pid) {
+      const killer = spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
+      killer.on('error', () => { try { child.kill(); } catch {} });
+      killer.on('close', (code) => { if (code !== 0) try { child.kill(); } catch {} });
+    } else child?.kill();
   } catch {}
 }
 
@@ -191,11 +205,11 @@ async function runCLIOnce(id, prompt, { model, effort, system, signal, onDelta, 
       if (id === 'copilot') {
         for (const k of Object.keys(childEnv)) if (k.toUpperCase() === 'COPILOT_ALLOW_ALL') delete childEnv[k];
       }
-      const child = spawn(a.cmd, IS_WIN ? args.map(winArg) : args, {
-        cwd: workCwd || dir, shell: IS_WIN, windowsHide: true,
+      const child = spawn(...cliInvocation(findCliOnPath(a.cmd), args, {
+        cwd: workCwd || dir,
         // an extra CLI may read its saved key from the environment; the main three keep their own sign-ins
         env: childEnv,
-      });
+      }));
       let out = '', err = '', buf = '', settled = false;
       const limit = timeoutMs || TIMEOUT_MS;
       const onAbort = () => kill('stopped');
@@ -632,12 +646,14 @@ async function planTurn(chat, cont, signal, followUp = false) {
   const s = chat.settings;
   const seated = IDS.filter((id) => s.participants[id]?.enabled);
   if (!seated.length) return { plan: [], reason: 'no AIs enabled' };
-  const enabled = seated.filter((id) => !isOut(id));
-  if (!enabled.length) return { plan: [], reason: 'Every AI at the table is out of its usage limit. ' + seated.map(outText).join('. ') + '.' };
+  const usable = seated.filter((id) => installed(id) && knownSignIn(id) !== false);
+  if (!usable.length) return { plan: [], reason: 'Enable an installed AI, sign in and check status in Settings → AI setup.' };
+  const enabled = usable.filter((id) => !isOut(id));
+  if (!enabled.length) return { plan: [], reason: 'Every AI at the table is out of its usage limit. ' + usable.map(outText).join('. ') + '.' };
   const last = chat.messages.at(-1);
   const asked = last?.who === 'user' ? mentionsIn(last.text) : [];
-  // An @mentioned AI that is out hands its turn to the others.
-  const mentioned = asked.filter((id) => !isOut(id));
+  // An @mentioned AI that is out, uninstalled, or signed out hands its turn to the others.
+  const mentioned = asked.filter((id) => installed(id) && knownSignIn(id) !== false && !isOut(id));
   if (asked.length && !mentioned.length) mentioned.push(...enabled.filter((id) => !asked.includes(id)).slice(0, asked.length));
   if (followUp && mentioned.length) return { plan: mentioned, parallel: mentioned.length > 1, reason: 'Direct follow-up' };
   if (s.mode === 'auto') return autoTurn(chat, mentioned, signal);
@@ -669,14 +685,7 @@ async function planTurn(chat, cont, signal, followUp = false) {
 }
 
 function installed(id) {
-  if (apiMode(id)) return true; // API key mode needs no CLI
-  const cmd = ADAPTERS[id].cmd;
-  const extensions = IS_WIN ? ['', '.exe', '.cmd', '.bat'] : [''];
-  return (process.env.PATH || '').split(path.delimiter).filter(Boolean).some(dir =>
-    extensions.some(ext => {
-      try { return fs.statSync(path.resolve(dir.replace(/^"|"$/g, ''), cmd + ext)).isFile(); }
-      catch { return false; }
-    }));
+  return apiMode(id) || Boolean(findCliOnPath(ADAPTERS[id].cmd));
 }
 
 async function catalogFor(id) {
@@ -688,16 +697,16 @@ async function catalogFor(id) {
 
 function availableModerator(settings, allowed = IDS) {
   const preferred = settings.moderator;
-  const usable = allowed.filter(id => installed(id) && !signedOut.has(id) && !isOut(id));
+  const usable = allowed.filter(id => installed(id) && knownSignIn(id) !== false && !isOut(id));
   if (usable.includes(preferred?.id)) return preferred;
   const candidates = usable.filter(id => settings.participants[id]?.enabled);
-  const id = candidates.find(id => signedIn.has(id)) || candidates[0];
+  const id = candidates.find(id => knownSignIn(id) === true) || candidates[0];
   return id ? { id, model: id === 'claude' ? 'haiku' : 'default', effort: 'low' } : null;
 }
 
 async function autoTurn(chat, mentioned, signal) {
   const s = chat.settings;
-  const available = IDS.filter(id => s.participants[id]?.enabled && installed(id) && !signedOut.has(id) && !isOut(id));
+  const available = IDS.filter(id => s.participants[id]?.enabled && installed(id) && knownSignIn(id) !== false && !isOut(id));
   const ids = mentioned.length ? mentioned.filter(id => available.includes(id)) : available;
   if (!ids.length) return { plan: [], reason: 'Enable an installed AI, sign in and use Check sign-ins in Chat settings → Tools.' };
   const catalogs = Object.fromEntries(await Promise.all(ids.map(async id => [id, await catalogFor(id)])));
@@ -980,7 +989,7 @@ function announceFailover(chat, send) {
 
 // Someone ran out mid-turn: the next free AI at the table takes the seat.
 function replacementFor(chat, taken) {
-  return IDS.find((id) => chat.settings.participants[id]?.enabled && installed(id) && !signedOut.has(id) && !isOut(id) && !taken.includes(id)) || null;
+  return IDS.find((id) => chat.settings.participants[id]?.enabled && installed(id) && knownSignIn(id) !== false && !isOut(id) && !taken.includes(id)) || null;
 }
 
 // Every turn (including continuations with empty input) stops background compaction while it replies, and queues a
@@ -1053,7 +1062,7 @@ async function runTurnNow(chat, text, attachments, send, signal, followUp = fals
     if (subs.length && !signal.aborted) await Promise.all(subs.map((id) => speak(id, history, speakerSystem(id, [...plan, ...subs], false))));
   } else {
     const queue = plan.slice();
-    const enabled = IDS.filter((id) => s.participants[id]?.enabled);
+    const enabled = IDS.filter((id) => s.participants[id]?.enabled && installed(id) && knownSignIn(id) !== false && !isOut(id));
     const cap = Math.max(plan.length, Math.min(Number(s.maxReplies) || 4, 10));
     let count = 0, draft;
     while (queue.length && count < cap) {
@@ -1159,7 +1168,7 @@ function debateSystem(id, sess, phase, left, addressUser) {
 
 async function runSession(chat, { minutes, topic, kind = 'debate' }, send, signal) {
   const s = chat.settings;
-  const table = IDS.filter((id) => s.participants[id]?.enabled);
+  const table = IDS.filter((id) => s.participants[id]?.enabled && installed(id) && knownSignIn(id) !== false);
   announceFailover(chat, send);
   const enabled = table.filter((id) => !isOut(id));
   if (enabled.length < 2) { send({ type: 'note', text: '⚠️ A live session needs at least 2 AIs at the table' + (table.length >= 2 ? ' that are within their usage limits.' : '.') }); return; }
@@ -1250,7 +1259,9 @@ function listModels(id) {
   if (!a?.listModels) return Promise.resolve(a?.models || ['default']);
   if (modelCache[id]) return Promise.resolve(modelCache[id]);
   return new Promise((res) => {
-    const c = spawn(a.cmd, a.listModels, { shell: IS_WIN, windowsHide: true });
+    const file = findCliOnPath(a.cmd);
+    if (!file) return res(a.models);
+    const c = spawn(...cliInvocation(file, a.listModels));
     let out = '';
     c.stdout.setEncoding('utf8');
     c.stdout.on('data', (d) => (out += d));
@@ -1266,48 +1277,67 @@ function listModels(id) {
   });
 }
 
-const signedOut = new Set();
-const signedIn = new Set();
+const cliSignIn = new Map();
+const apiSignIn = new Map();
+const knownSignIn = id => (apiMode(id) ? apiSignIn : cliSignIn).get(id);
+async function probeCliSignIn(id, file) {
+  const opts = { timeout: 8000, maxBuffer: 65536, env: { ...process.env, DISABLE_AUTOUPDATER: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' } };
+  if (!CORE_IDS.includes(id)) {
+    const runExec = (cmd, args) => new Promise((resolve, reject) => {
+      const executable = cmd === 'gh' ? findCliOnPath(cmd) : file;
+      const flags = id === 'grok' ? ['--no-auto-update', ...args] : args;
+      const child = execFile(...cliInvocation(executable, flags, opts), (e, out) => e ? reject(e) : resolve(out));
+      child.stdin?.end();
+    });
+    return checkExtraSignIn(id, { runExec });
+  }
+  if (id === 'gemini') {
+    const quota = await readQuota(id, (_, args, options) => spawn(...cliInvocation(file, args, options)));
+    return quota.windows.length ? true : null;
+  }
+  const args = id === 'gpt' ? ['login', 'status'] : ['auth', 'status'];
+  return new Promise(resolve => {
+    const child = execFile(...cliInvocation(file, args, opts), (error, stdout, stderr) => {
+      if (id === 'claude') {
+        try {
+          const state = JSON.parse(stdout);
+          if (state.loggedIn === false || state.authMethod === 'none') return resolve(false);
+          if (!error && (state.loggedIn === true || state.authMethod)) return resolve(true);
+        } catch {}
+      } else {
+        const status = stripAnsi(stdout + '\n' + stderr);
+        if (/^\s*not logged in\b/im.test(status)) return resolve(false);
+        if (!error && /^\s*logged in\b/im.test(status)) return resolve(true);
+      }
+      resolve(null);
+    });
+    child.stdin?.end();
+  });
+}
+
 async function checkSignIn(id) {
   if (apiMode(id)) {
     const ok = !!keyStore.rawConfig(id).key || id === 'ollama';
-    if (ok) { signedOut.delete(id); signedIn.add(id); } else { signedIn.delete(id); signedOut.add(id); }
+    apiSignIn.set(id, ok);
     return { ok, info: ok ? 'Uses your API key' : 'API key mode is on but no key is saved. Add one in Settings → AI tools.' };
   }
-  if (!installed(id)) return { ok: false, info: 'Not installed. Install it in Settings → AI tools.' };
-  let authenticated = null;
-  if (!CORE_IDS.includes(id)) {
-    const runExec = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { shell: IS_WIN, windowsHide: true, timeout: 8000, maxBuffer: 65536 }, (e, out) => e ? reject(e) : resolve(out)));
-    authenticated = await checkExtraSignIn(id, { runExec }).catch(() => null);
-    if (authenticated === undefined) authenticated = null;
-  } else if (id === 'gemini') {
-    const quota = await readQuota(id);
-    if (quota.windows.length) authenticated = true;
-  } else {
-    const args = id === 'gpt' ? ['login', 'status'] : ['auth', 'status'];
-    authenticated = await new Promise(resolve => {
-      const child = execFile(ADAPTERS[id].cmd, args, { shell: IS_WIN, windowsHide: true, timeout: 8000, maxBuffer: 65536 }, (error, stdout, stderr) => {
-        if (id === 'claude') {
-          try {
-            const state = JSON.parse(stdout);
-            if (state.loggedIn === false || state.authMethod === 'none') return resolve(false);
-            if (!error && (state.loggedIn === true || state.authMethod)) return resolve(true);
-          } catch {}
-        } else {
-          const status = stdout + '\n' + stderr;
-          if (/not logged in/i.test(status)) return resolve(false);
-          if (!error && /logged in/i.test(status)) return resolve(true);
-        }
-        resolve(null);
-      });
-      child.stdin?.end();
-    });
-  }
-  if (authenticated === false) signedOut.add(id); else signedOut.delete(id);
-  if (authenticated === true) signedIn.add(id); else signedIn.delete(id);
-  const login = { claude: 'claude auth login', gpt: 'codex login', gemini: 'agy' }[id] || EXTRA_SIGNIN_HINTS[id] || ADAPTERS[id].cmd;
+  const file = findCliOnPath(ADAPTERS[id].cmd);
+  if (!file) return { ok: false, info: 'Not installed. Install it in Settings → AI tools.' };
+  const authenticated = await probeCliSignIn(id, file).catch(() => null);
+  cliSignIn.set(id, authenticated);
+  const login = signInStep(id);
   return { ok: authenticated === true, info: authenticated === true ? 'Signed in on this PC' :
     (authenticated === false ? 'Signed out' : 'Sign-in unconfirmed') + '. Open a terminal, run ' + login + ', then check again.' };
+}
+async function setupStatus() {
+  const discovered = getToolsStatus().tools.filter(tool => SETUP_IDS.includes(tool.id));
+  const tools = await Promise.all(discovered.map(async ({ id, name, command, installed, path, installCommand }) => {
+    const auth = installed ? await probeCliSignIn(id, path).catch(() => null) : null;
+    cliSignIn.set(id, auth);
+    const signIn = !installed ? 'not-checked' : auth === true ? 'signed-in' : auth === false ? 'signed-out' : 'unconfirmed';
+    return { id, name, command, installed, signIn, installCommand, signInStep: signInStep(id) };
+  }));
+  return { tools, ready: tools.some(tool => tool.signIn === 'signed-in') };
 }
 async function health() {
   return Object.fromEntries(await Promise.all(shownIds().map(async id => [id, await checkSignIn(id)])));
@@ -1556,7 +1586,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.sdp !== 'string' || !body.sdp.startsWith('v=0') || body.sdp.length > 65536) return json(res, { error: 'Invalid audio offer.' }, 400);
         if (calls.size) return json(res, { error: 'Another live call is already open. End it before starting a new one.' }, 409);
         const id = crypto.randomUUID();
-        const guests = ['claude', 'gemini'].filter(who => chat.settings.participants[who]?.enabled && installed(who) && !signedOut.has(who) && !isOut(who));
+        const guests = ['claude', 'gemini'].filter(who => chat.settings.participants[who]?.enabled && installed(who) && knownSignIn(who) !== false && !isOut(who));
         if (!['gpt', 'you', ...guests].includes(body.host)) return json(res, { error: 'The selected host must be enabled, installed and signed in.' }, 400);
         stopBackgroundCompaction();
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
@@ -1605,6 +1635,10 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (p.startsWith('/api/models/') && req.method === 'GET') return json(res, await listModels(p.split('/').pop()));
+    if (p === '/api/setup' && req.method === 'GET') {
+      res.setHeader('Cache-Control', 'no-store');
+      return json(res, await setupStatus());
+    }
     // AI tools: install, sign in, API keys. Changing anything is allowed from this PC only, not from a phone.
     if (p === '/api/tools' && req.method === 'GET') {
       const data = getToolsStatus(keyStore);

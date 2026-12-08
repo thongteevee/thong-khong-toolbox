@@ -4,6 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
+const { EXTRA_SIGNIN_HINTS } = require('./cli-adapters');
+
+const SETUP_IDS = ['claude', 'gpt', 'gemini', 'grok', 'copilot'];
 
 // Installers split into 'package' (npm / winget, safe unattended install) vs 'script'
 // (vendor `irm | iex` scripts, which require explicit user confirmation and never run silently).
@@ -118,6 +121,10 @@ const CLI_TOOLS = {
   },
 };
 
+function signInStep(id) {
+  return id === 'claude' ? 'claude auth login' : EXTRA_SIGNIN_HINTS[id] || CLI_TOOLS[id].loginCommand;
+}
+
 function extraSearchDirs({ env = process.env, homeDir = os.homedir(), platform = process.platform } = {}) {
   if (platform !== 'win32') return [path.join(homeDir, '.local', 'bin')];
   const appData = env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
@@ -145,6 +152,14 @@ function uniqueDirs({ env = process.env, homeDir = os.homedir(), platform = proc
     dirs.push(dir);
   }
   return dirs;
+}
+
+function isCliFile(candidate, platform) {
+  try {
+    if (!fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return false;
+    if (platform !== 'win32') fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch { return false; }
 }
 
 // Optimization: batch-scan all requested CLI commands in a single deduplicated pass over PATH directories
@@ -180,7 +195,7 @@ function findClisOnPath(commands, { env = process.env, homeDir = os.homedir(), p
       for (const ext of extensions) {
         const target = cmd + ext;
         const actual = platform === 'win32' ? lowerMap.get(target.toLowerCase()) : (entrySet.has(target) ? target : null);
-        if (actual) {
+        if (actual && isCliFile(path.join(dir, actual), platform)) {
           resolved[cmd] = path.join(dir, actual);
           remaining -= 1;
           break;
@@ -193,22 +208,7 @@ function findClisOnPath(commands, { env = process.env, homeDir = os.homedir(), p
 }
 
 function findCliOnPath(command, options = {}) {
-  /* Old per-command PATH scan left unbatched for reference:
-  const pathRaw = env.PATH || env.Path || '';
-  const dirs = [...pathRaw.split(path.delimiter), ...extraSearchDirs({ env, homeDir, platform })]
-    .map((d) => d.trim().replace(/^"|"$/g, ''))
-    .filter(Boolean);
-  const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  for (const dir of dirs) {
-    if (!path.isAbsolute(dir)) continue;
-    for (const ext of extensions) {
-      const candidate = path.join(dir, command + ext);
-      try { if (existsSync(candidate)) return candidate; } catch {}
-    }
-  }
-  return null;
-  */
-  return findClisOnPath([command], options)[command] || null;
+  return findClisOnPath([command], options)[command];
 }
 
 function encodePowerShell(script) {
@@ -388,6 +388,8 @@ async function launchToolLogin(id, { spawnFn = spawn, platform = process.platfor
 
 module.exports = {
   CLI_TOOLS,
+  SETUP_IDS,
+  signInStep,
   extraSearchDirs,
   refreshWindowsPathSync,
   findCliOnPath,

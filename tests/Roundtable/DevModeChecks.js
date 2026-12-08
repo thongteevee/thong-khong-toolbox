@@ -196,10 +196,19 @@ let server;
   assert.equal(inspectInfo.isGitRepo, true);
   assert.equal((await api('/api/workspace/inspect?folder=' + encodeURIComponent(plain))).isGitRepo, false);
 
+  const promptsLog = path.join(fixture, 'prompts.log');
+  const waitForPrompt = async (needle, label) => {
+    for (let i = 0; i < 100; i++) {
+      if (fs.existsSync(promptsLog) && fs.readFileSync(promptsLog, 'utf8').includes(needle)) return;
+      await delay(50);
+    }
+    throw new Error('slow CLI did not start before ' + label);
+  };
+
   // 5) Stop during a slow run, then discard what was left.
   await api('/api/chats/' + chat.id + '/dev', 'PATCH', { testCmd: '', rounds: 0 });
   await call('/api/chats/' + chat.id + '/dev/run', 'POST', { text: 'SLOW change' });
-  await delay(600);
+  await waitForPrompt('SLOW change', 'stop');
   await api('/api/chats/' + chat.id + '/dev/stop', 'POST');
   const halted = await settle(chat.id);
   assert.equal(halted.dev.status, 'stopped');
@@ -232,7 +241,7 @@ let server;
   const delFile = path.join(data, 'chats', delChat.id + '.json');
   assert(fs.existsSync(delFile), 'chat file created before delete');
   assert.equal((await call('/api/chats/' + delChat.id + '/dev/run', 'POST', { text: 'SLOW delete' })).status, 202);
-  await delay(400);
+  await waitForPrompt('cwd=' + delChat.dev.worktree, 'delete');
   await api('/api/chats/' + delChat.id, 'DELETE');
   assert.equal((await call('/api/chats/' + delChat.id)).status, 404, 'deleted chat returns 404 immediately');
   assert(!fs.existsSync(delFile), 'deleted chat file is removed');
