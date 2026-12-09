@@ -48,6 +48,7 @@ namespace Toolbox.Tests
 
                 CheckTimesheetLoading(today).GetAwaiter().GetResult();
                 CheckTimesheetComparison().GetAwaiter().GetResult();
+                CheckReadCooldown().GetAwaiter().GetResult();
 
                 var report = new RunReport { Now = DateTimeOffset.UtcNow };
                 var assigned = Shift("Future assigned", "Booked", today.AddDays(1), 9, 13);
@@ -96,6 +97,46 @@ namespace Toolbox.Tests
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+
+        private static async Task CheckReadCooldown()
+        {
+            var account = new SlingConnection { Org = "1", User = "12" };
+            var now = DateTimeOffset.UtcNow;
+            var retryAt = now.AddMinutes(2);
+            var monday = Planner.Monday(Planner.Local(now).Date).AddDays(-7);
+            var start = Planner.At(monday, TimeSpan.FromHours(9));
+            var shift = new Dictionary<string, object> { { "id", "14" }, { "type", "shift" }, { "userId", "12" },
+                { "dtstart", start.ToString("o") }, { "dtend", start.AddHours(4).ToString("o") } };
+            var sent = 0;
+            Func<string, string, CancellationToken, Task<object>> read = (path, operation, token) =>
+            {
+                sent++;
+                if (path == "account/session")
+                    return Task.FromResult<object>(new Dictionary<string, object> { { "orgId", "1" }, { "userId", "12" } });
+                if (path.StartsWith("calendar/")) return Task.FromResult<object>(new object[] { shift });
+                if (path == "groups") return Task.FromResult<object>(new object[0]);
+                if (path.StartsWith("timesheets/event/")) throw new SlingClient.RateLimited(retryAt);
+                throw new Exception("Unexpected timesheet request " + path);
+            };
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var before = sent;
+                try
+                {
+                    await new SlingClient(account, read).ReadTimesheetWeek(monday.AddDays(-7 * attempt), now);
+                    throw new Exception("Timesheets did not report the rate limit.");
+                }
+                catch (SlingClient.RateLimited error)
+                {
+                    Require(error.RetryAt == retryAt, "The Sling retry time was lost.");
+                    Require(attempt == 0 ? sent > before : sent == before, "The cooldown was not shared across Sling clients.");
+                }
+            }
+            var after = sent;
+            await new SlingClient(new SlingConnection { Org = "1", User = "12" }, read).VerifyAccount();
+            Require(sent == after + 1, "The Sling cooldown affected another connection.");
+            Console.WriteLine("Passed timesheet rate-limit propagation and shared read cooldown.");
         }
 
         private static async Task CheckTimesheetComparison()
@@ -150,8 +191,9 @@ namespace Toolbox.Tests
                 copied.Contains("2h 0m paid") && copied.Contains("Pending approval"),
                 "Copied timesheet lost its total, paid minutes, approval status or chronological ordering.");
             var workday = WorkdayEntry.Prepare(week);
-            Require(workday.Length == 1 && workday[0].Date == "2026-11-23" && workday[0].Hours == "4.92",
-                "Workday did not total approved paid minutes by the edited date.");
+            Require(workday.Length == 2 && workday.All(entry => entry.Date == "2026-11-23") &&
+                workday[0].Hours == "2.92" && workday[1].Hours == "2" && workday.All(entry => entry.Shift == row.Shift.Name),
+                "Workday did not preserve separate approved entries on the edited date.");
             week.Unavailable = 1;
             try { WorkdayEntry.Prepare(week); throw new Exception("Incomplete Sling hours were prepared for Workday."); }
             catch (InvalidOperationException) { }

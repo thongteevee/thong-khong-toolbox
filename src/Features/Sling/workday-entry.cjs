@@ -118,16 +118,19 @@ async function openDay(page, header, target) {
     throw new Error('Could not open the Workday entry for this date.');
 }
 
-async function addDay(page, day) {
+async function addDay(page, day, savedCents = 0) {
     const target = Date.parse(day.Date + 'T00:00:00Z');
     if (!Number.isFinite(target) || new Date(target).toISOString().slice(0, 10) !== day.Date ||
         !/^\d+(?:\.\d{1,2})?$/.test(day.Hours) || Number(day.Hours) <= 0 || Number(day.Hours) > 24)
-        throw new Error('Sling returned an invalid date or daily total.');
+        throw new Error('Sling returned an invalid shift date or duration.');
     if (new URL(page.url()).hostname !== 'wd108.myworkday.com') throw new Error('The NJIT Workday portal is no longer open.');
     const view = await findWeek(page, target);
     const index = (target - view.start) / dayMs;
     if (await locked(page, target)) return 'Locked';
-    if (view.hours[index] > 0) return 'Existing hours left as-is';
+    const currentCents = Math.round(view.hours[index] * 100);
+    if (savedCents === 0 && currentCents > 0) return 'Existing hours left as-is';
+    if (currentCents !== savedCents) throw new Error('Workday hours changed. Check this date before retrying.');
+    const expectedCents = savedCents + Math.round(Number(day.Hours) * 100);
     const dialog = await openDay(page, view.headers[index], target);
     const hours = dialog.getByRole('textbox', { name: 'Hours', exact: true });
     if (Number(await hours.inputValue()) !== 0) throw new Error('The Workday entry already contains hours.');
@@ -137,7 +140,7 @@ async function addDay(page, day) {
     await dialog.waitFor({ state: 'hidden', timeout: 12000 });
     for (let i = 0; i < 12; i++) {
         const updated = await calendar(page);
-        if (updated.start === view.start && updated.hours[index] === Number(day.Hours)) return 'Saved ' + day.Hours + ' h';
+        if (updated.start === view.start && Math.round(updated.hours[index] * 100) === expectedCents) return 'Saved ' + day.Hours + ' h';
         await new Promise(resolve => setTimeout(resolve, 500));
     }
     throw new Error('Save could not be verified. Check Workday before retrying.');
@@ -341,11 +344,15 @@ async function run(context, input, onProgress = () => {}) {
         await signIn(page, input.login, report);
         ready = true;
         input.login = null;
+        const savedByDate = new Map();
         for (const day of input.days) {
-            report('Checking Workday · date ' + (results.length + 1) + ' of ' + input.days.length);
+            report('Checking Workday · shift ' + (results.length + 1) + ' of ' + input.days.length);
             activeDay = day.Date;
-            const saved = await addDay(page, day);
-            results.push(day.Date + ' · ' + saved);
+            const savedCents = savedByDate.get(day.Date) ?? 0;
+            const outcome = await addDay(page, day, savedCents);
+            if (outcome === 'Saved ' + day.Hours + ' h')
+                savedByDate.set(day.Date, savedCents + Math.round(Number(day.Hours) * 100));
+            results.push([day.Date, day.Shift, outcome].filter(Boolean).join(' · '));
             activeDay = null;
         }
     } catch (error) {

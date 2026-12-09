@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,38 @@ namespace Toolbox
     internal sealed partial class SlingClient
     {
         private const string SlingRoot = "https://api.getsling.com/v1/";
+        private static readonly ConditionalWeakTable<SlingConnection, ReadCooldown> ReadCooldowns =
+            new ConditionalWeakTable<SlingConnection, ReadCooldown>();
         private readonly SlingConnection account;
+        private readonly ReadCooldown readCooldown;
+
+        internal sealed class RateLimited : InvalidOperationException
+        {
+            internal readonly DateTimeOffset RetryAt;
+
+            internal RateLimited(DateTimeOffset retryAt) : base("Sling is limiting requests. Try again after " +
+                Planner.Local(retryAt).ToString("h:mm:ss tt", CultureInfo.CurrentCulture) + " ET.")
+            {
+                RetryAt = retryAt;
+            }
+        }
+
+        private sealed class ReadCooldown
+        {
+            private DateTimeOffset retryAt;
+
+            internal void Check()
+            {
+                lock (this)
+                    if (retryAt > DateTimeOffset.UtcNow) throw new RateLimited(retryAt);
+            }
+
+            internal void Record(DateTimeOffset until)
+            {
+                lock (this)
+                    if (until > retryAt) retryAt = until;
+            }
+        }
         private readonly Lazy<Task<Dictionary<string, string>>> groupNames;
         private readonly Func<string, string, CancellationToken, Task<object>> read;
         internal bool TimesheetsUnavailable { get; private set; }
@@ -29,6 +61,7 @@ namespace Toolbox
         internal SlingClient(SlingConnection connection, Func<string, string, CancellationToken, Task<object>> read = null)
         {
             account = connection;
+            readCooldown = ReadCooldowns.GetValue(connection, _ => new ReadCooldown());
             this.read = read;
             groupNames = new Lazy<Task<Dictionary<string, string>>>(LoadGroupNames);
         }
@@ -98,9 +131,24 @@ namespace Toolbox
         private async Task<object> Get(string path, string operation, CancellationToken cancellationToken = default(CancellationToken),
             bool allowMissingUserEvent = false)
         {
-            if (read != null) return await read(path, operation, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            readCooldown.Check();
+            if (read != null)
+            {
+                try { return await read(path, operation, cancellationToken).ConfigureAwait(false); }
+                catch (RateLimited error) { readCooldown.Record(error.RetryAt); throw; }
+            }
             using (var response = await Api.Send(SlingRoot + path, HttpMethod.Get, account.Token, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
+                if ((int)response.StatusCode == 429)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var retry = response.Headers.RetryAfter;
+                    var until = retry == null ? now.AddMinutes(1) : retry.Date ?? now.Add(retry.Delta ?? TimeSpan.FromMinutes(1));
+                    if (until <= now) until = now.AddSeconds(1);
+                    readCooldown.Record(until);
+                    throw new RateLimited(until);
+                }
                 if (allowMissingUserEvent && response.StatusCode == System.Net.HttpStatusCode.BadRequest)
                 {
                     var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);

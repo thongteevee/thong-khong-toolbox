@@ -15,6 +15,7 @@ namespace Toolbox
     {
         private DateTime timesheetMonday;
         private TimesheetWeek timesheetWeek;
+        private bool timesheetHistoryLoaded;
         private CancellationTokenSource timesheetHistoryCancellation;
         private CancellationTokenSource workdayCancellation;
         private Forms.NotifyIcon workdayNotification;
@@ -26,6 +27,7 @@ namespace Toolbox
             Get<Button>("LaterTimesheets").Click += async delegate { await ShowTimesheetWeek(timesheetMonday.AddDays(7)); };
             Get<Button>("CurrentTimesheets").Click += async delegate { await ShowTimesheetWeek(CurrentTimesheetMonday()); };
             Get<Button>("SubmitWorkday").Click += async delegate { await AddWorkdayHours(); };
+            Get<CheckBox>("ShowOriginalPunches").Checked += async delegate { await LoadOriginalPunches(); };
             Get<Button>("OpenWorkdayScreenshot").Click += delegate { OpenWorkdayScreenshot(Get<Button>("OpenWorkdayScreenshot").Tag as string); };
             Closed += delegate { if (workdayNotification != null) workdayNotification.Dispose(); };
             Get<Button>("CopyTimesheet").Click += delegate
@@ -62,8 +64,14 @@ namespace Toolbox
 
         private void ResetTimesheets()
         {
-            if (timesheetHistoryCancellation != null) timesheetHistoryCancellation.Cancel();
+            if (timesheetHistoryCancellation != null)
+            {
+                timesheetHistoryCancellation.Cancel();
+                timesheetHistoryCancellation = null;
+            }
             timesheetWeek = null;
+            timesheetHistoryLoaded = false;
+            Get<CheckBox>("ShowOriginalPunches").IsChecked = false;
             Get<Button>("CopyTimesheet").IsEnabled = false;
             Get<Button>("SubmitWorkday").IsEnabled = false;
             Get<Border>("WorkdayResultPanel").Visibility = Visibility.Collapsed;
@@ -82,13 +90,13 @@ namespace Toolbox
             if (busy || timesheetWeek != null || settings.Demo || !slingConnected) return;
             var summary = Get<TextBlock>("TimesheetSummary");
             var client = new SlingClient(accounts.Sling);
-            TimesheetWeek loaded = null;
+
             await Operation("Loading Sling timesheets…", async delegate
             {
                 summary.Text = "Loading…";
                 try
                 {
-                    loaded = await client.ReadTimesheetWeek(timesheetMonday, DateTimeOffset.UtcNow);
+                    var loaded = await client.ReadTimesheetWeek(timesheetMonday, DateTimeOffset.UtcNow);
                     timesheetWeek = loaded;
                     Get<ItemsControl>("TimesheetRows").ItemsSource = loaded.Rows.Select(row => new TimesheetDisplayRow(row, historyLoading: true)).ToArray();
                     var approved = timesheetWeek.Rows.Where(row => row.Period.Approved).ToArray();
@@ -99,16 +107,28 @@ namespace Toolbox
                     else if (approved.Any(row => !row.Period.PaidMinutes.HasValue))
                         summary.Text += " · some paid minutes unavailable";
                     if (timesheetWeek.Unavailable > 0) summary.Text += " · some records unavailable";
-                    Get<Button>("CopyTimesheet").IsEnabled = loaded.Rows.Count == 0;
+                    Get<Button>("CopyTimesheet").IsEnabled = true;
                     Get<CheckBox>("ShowOriginalPunches").Visibility = loaded.Rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                     UpdateWorkdayButton();
                     SetStatus("Ready.");
+                }
+                catch (SlingClient.RateLimited error)
+                {
+                    summary.Text = error.Message;
+                    SetStatus("");
                 }
                 catch (InvalidOperationException error) { ShowTimesheetError(summary, error); }
                 catch (HttpRequestException error) { ShowTimesheetError(summary, error); }
                 catch (OperationCanceledException error) { ShowTimesheetError(summary, error); }
             });
-            if (loaded == null || loaded.Rows.Count == 0 || loaded != timesheetWeek) return;
+        }
+
+        private async Task LoadOriginalPunches()
+        {
+            var loaded = timesheetWeek;
+            if (loaded == null || loaded.Rows.Count == 0 || timesheetHistoryLoaded || timesheetHistoryCancellation != null) return;
+            var client = new SlingClient(accounts.Sling);
+            Get<ItemsControl>("TimesheetRows").ItemsSource = loaded.Rows.Select(row => new TimesheetDisplayRow(row, historyLoading: true)).ToArray();
             using (var history = new CancellationTokenSource())
             {
                 timesheetHistoryCancellation = history;
@@ -118,7 +138,15 @@ namespace Toolbox
                     if (loaded != timesheetWeek || history.IsCancellationRequested) return;
                     timesheetWeek = enriched;
                     Get<ItemsControl>("TimesheetRows").ItemsSource = enriched.Rows.Select(row => new TimesheetDisplayRow(row)).ToArray();
-                    Get<Button>("CopyTimesheet").IsEnabled = true;
+                    timesheetHistoryLoaded = true;
+                }
+                catch (SlingClient.RateLimited error)
+                {
+                    if (loaded == timesheetWeek && !history.IsCancellationRequested)
+                    {
+                        Get<CheckBox>("ShowOriginalPunches").IsChecked = false;
+                        SetStatus(error.Message);
+                    }
                 }
                 catch (OperationCanceledException) { }
                 finally { if (timesheetHistoryCancellation == history) timesheetHistoryCancellation = null; }
@@ -145,7 +173,7 @@ namespace Toolbox
             catch (InvalidOperationException error) { SetWorkdayResult(error.Message); return; }
             if (days.Length == 0) { SetWorkdayResult("No approved hours to add."); return; }
             var review = String.Join(Environment.NewLine, days.Select(day =>
-                DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Hours + " h"));
+                DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Shift + "  ·  " + day.Hours + " h"));
             if (MessageBox.Show(this, review + Environment.NewLine + Environment.NewLine +
                 "Save as a draft in Workday?", "Add Workday hours",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;

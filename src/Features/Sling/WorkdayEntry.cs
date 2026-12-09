@@ -27,6 +27,7 @@ namespace Toolbox
         {
             public string Date { get; set; }
             public string Hours { get; set; }
+            public string Shift { get; set; }
         }
 
         internal static Day[] Prepare(TimesheetWeek week)
@@ -34,12 +35,14 @@ namespace Toolbox
             var approved = week.Rows.Where(row => row.Period.Approved).ToArray();
             if (week.Unavailable != 0 || approved.Any(row => !row.Period.PaidMinutes.HasValue))
                 throw new InvalidOperationException("Refresh Sling before adding hours. Some approved time may be missing.");
-            return approved.GroupBy(row => Planner.Local(row.Period.Start).Date).OrderBy(group => group.Key)
-                .Select(group => new { Date = group.Key, Minutes = group.Sum(row => row.Period.PaidMinutes.Value) })
-                .Where(day => day.Minutes > 0)
-                .Select(day => new Day { Date = day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    Hours = Math.Round(day.Minutes / 60, 2, MidpointRounding.AwayFromZero)
-                        .ToString("0.##", CultureInfo.InvariantCulture) }).ToArray();
+            return approved.Where(row => row.Period.PaidMinutes.Value > 0).OrderBy(row => row.Period.Start)
+                .Select(row => new Day
+                {
+                    Date = Planner.Local(row.Period.Start).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    Hours = Math.Round(row.Period.PaidMinutes.Value / 60, 2, MidpointRounding.AwayFromZero)
+                        .ToString("0.##", CultureInfo.InvariantCulture),
+                    Shift = row.Shift.Name
+                }).ToArray();
         }
 
         internal sealed class Result

@@ -42,6 +42,7 @@ namespace Toolbox
             // Include shifts in the adjacent weeks so edits to the paid date can cross a week boundary.
             var schedule = await Schedule(Planner.At(monday.AddDays(-7), TimeSpan.Zero),
                 Planner.At(monday.AddDays(14), TimeSpan.Zero)).ConfigureAwait(false);
+            readCooldown.Check();
             var shifts = schedule.Where(shift => shift.Kind == "Booked" && shift.Start <= now && !String.IsNullOrEmpty(shift.Id))
                 .GroupBy(shift => shift.Id).Select(group => group.First()).OrderBy(shift => shift.Start < from || shift.Start >= until).ToArray();
             using (var gate = new SemaphoreSlim(3))
@@ -56,6 +57,7 @@ namespace Toolbox
                         acquired = true;
                         return await ReadTimesheetPeriods(shift, from, until, timeout.Token).ConfigureAwait(false);
                     }
+                    catch (RateLimited) { throw; }
                     catch (InvalidOperationException) { return null; }
                     catch (HttpRequestException) { return null; }
                     catch (OperationCanceledException) { return null; }
@@ -94,6 +96,7 @@ namespace Toolbox
                         var history = Api.List(data, "Sling punch history", "history");
                         return group.Select(row => CompareTimesheet(row.Shift, row.Period, history, account.User)).ToArray();
                     }
+                    catch (RateLimited) { throw; }
                     catch (InvalidOperationException) { return group.ToArray(); }
                     catch (HttpRequestException) { return group.ToArray(); }
                     catch (OperationCanceledException) { return group.ToArray(); }
