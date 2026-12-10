@@ -26,7 +26,7 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath (Join-Path $output 'ThongKhongToolbox.exe')) { throw 'Refusing to overwrite an existing build. Choose a new output directory.' }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
-$references = @('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Web.dll', 'System.Web.Extensions.dll', 'System.Net.Http.dll',
+$references = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.dll', 'System.Web.Extensions.dll', 'System.Net.Http.dll',
     'System.Security.dll', 'System.IO.Compression.dll', 'System.Xaml.dll', 'System.Xml.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll',
     'WPF\PresentationFramework.dll', 'WPF\UIAutomationTypes.dll') | ForEach-Object {
     '/reference:' + (Join-Path $framework $_)

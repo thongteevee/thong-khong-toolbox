@@ -27,6 +27,7 @@ namespace Toolbox
         {
             public string Date { get; set; }
             public string Hours { get; set; }
+            public string Shift { get; set; }
         }
 
         internal static Day[] Prepare(TimesheetWeek week)
@@ -34,20 +35,28 @@ namespace Toolbox
             var approved = week.Rows.Where(row => row.Period.Approved).ToArray();
             if (week.Unavailable != 0 || approved.Any(row => !row.Period.PaidMinutes.HasValue))
                 throw new InvalidOperationException("Refresh Sling before adding hours. Some approved time may be missing.");
-            return approved.GroupBy(row => Planner.Local(row.Period.Start).Date).OrderBy(group => group.Key)
-                .Select(group => new { Date = group.Key, Minutes = group.Sum(row => row.Period.PaidMinutes.Value) })
-                .Where(day => day.Minutes > 0)
-                .Select(day => new Day { Date = day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    Hours = Math.Round(day.Minutes / 60, 2, MidpointRounding.AwayFromZero)
-                        .ToString("0.##", CultureInfo.InvariantCulture) }).ToArray();
+            return approved.Where(row => row.Period.PaidMinutes.Value > 0).OrderBy(row => row.Period.Start)
+                .Select(row => new Day
+                {
+                    Date = Planner.Local(row.Period.Start).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    Hours = Math.Round(row.Period.PaidMinutes.Value / 60, 2, MidpointRounding.AwayFromZero)
+                        .ToString("0.##", CultureInfo.InvariantCulture),
+                    Shift = row.Shift.Name
+                }).ToArray();
         }
 
-        internal static Task<string> Add(Day[] days, Login login, CancellationToken token)
+        internal sealed class Result
         {
-            return Task.Run(() => Run(days, login, token), token);
+            internal string Message;
+            internal string Screenshot;
         }
 
-        private static string Run(Day[] days, Login login, CancellationToken token)
+        internal static Task<Result> Add(Day[] days, Login login, IProgress<string> progress, CancellationToken token)
+        {
+            return Task.Run(() => Run(days, login, progress, token), token);
+        }
+
+        private static Result Run(Day[] days, Login login, IProgress<string> progress, CancellationToken token)
         {
             var assembly = Assembly.GetExecutingAssembly();
             var folder = Path.Combine(LocalData.ToolboxFolder, "Workday");
@@ -80,6 +89,9 @@ namespace Toolbox
                 }
             }
             token.ThrowIfCancellationRequested();
+            var screenshots = Path.Combine(folder, "Screenshots");
+            var screenshot = Path.Combine(screenshots, "Workday-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) +
+                "-" + Guid.NewGuid().ToString("N") + ".png");
             // Use Node's full path. A bare "node.exe" is looked up in Toolbox's own folder first, so a
             // node.exe saved next to the portable app (for example in Downloads) would receive the login.
             var node = Roundtable.RoundtableLauncher.FindNode();
@@ -105,7 +117,7 @@ namespace Toolbox
                 string output;
                 try
                 {
-                    var request = Encoding.UTF8.GetBytes(LocalData.Json().Serialize(new { days, login, profile = Path.Combine(folder, "EdgeProfile") }) + "\n");
+                    var request = Encoding.UTF8.GetBytes(LocalData.Json().Serialize(new { days, login, screenshot, profile = Path.Combine(folder, "EdgeProfile") }) + "\n");
                     try
                     {
                         process.StandardInput.BaseStream.Write(request, 0, request.Length);
@@ -113,11 +125,20 @@ namespace Toolbox
                     }
                     finally { Array.Clear(request, 0, request.Length); }
                     output = process.StandardOutput.ReadLine();
+                    while (output != null && output.StartsWith("{", StringComparison.Ordinal))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var update = LocalData.Json().Deserialize<Dictionary<string, string>>(output);
+                        string message;
+                        if (update.TryGetValue("progress", out message)) progress.Report(message);
+                        output = process.StandardOutput.ReadLine();
+                    }
                 }
                 catch (IOException) { output = null; }
                 token.ThrowIfCancellationRequested();
                 if (String.IsNullOrEmpty(output)) throw new InvalidOperationException("The Edge helper stopped. Check Workday before retrying.");
-                return LocalData.Json().Deserialize<string>(output);
+                return new Result { Message = LocalData.Json().Deserialize<string>(output),
+                    Screenshot = File.Exists(screenshot) ? screenshot : null };
             }
         }
 

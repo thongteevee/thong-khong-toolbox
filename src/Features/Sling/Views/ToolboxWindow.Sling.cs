@@ -86,7 +86,7 @@ namespace Toolbox
                 Get<GridSplitter>("ChecklistSplitter").Visibility = stacked ? Visibility.Collapsed : Visibility.Visible;
             }
             column.MaxWidth = Math.Max(240, width - 400);
-            var compact = width < 790;
+            var compact = width < 520;
             if (compact != compactHeader)
             {
                 compactHeader = compact;
@@ -95,7 +95,7 @@ namespace Toolbox
                 Grid.SetColumnSpan(actions, compact ? 2 : 1);
                 Grid.SetRow(actions, compact ? 1 : 0);
                 actions.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-                actions.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(14, 0, 0, 0);
+                actions.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(12, 0, 0, 0);
             }
         }
 
@@ -141,7 +141,7 @@ namespace Toolbox
             loadedMonday = weekReport == null ? (DateTime?)null : visibleMonday;
             resultItems.Clear();
             Get<ItemsControl>("ResultList").ItemsSource = null;
-            Get<TextBlock>("ResultSummary").Text = "Choose Preview matches to load your options.";
+            Get<TextBlock>("ResultSummary").Text = "Preview matches to get started";
             UpdateSkippedDetails();
             UpdateWeek();
             UpdateResultsWeek();

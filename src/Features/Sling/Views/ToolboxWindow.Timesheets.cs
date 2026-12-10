@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Net.Http;
@@ -6,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using Forms = System.Windows.Forms;
 
 namespace Toolbox
 {
@@ -13,7 +15,11 @@ namespace Toolbox
     {
         private DateTime timesheetMonday;
         private TimesheetWeek timesheetWeek;
+        private bool timesheetHistoryLoaded;
+        private CancellationTokenSource timesheetHistoryCancellation;
         private CancellationTokenSource workdayCancellation;
+        private Forms.NotifyIcon workdayNotification;
+        private string notificationScreenshot;
 
         private void WireTimesheets()
         {
@@ -21,6 +27,9 @@ namespace Toolbox
             Get<Button>("LaterTimesheets").Click += async delegate { await ShowTimesheetWeek(timesheetMonday.AddDays(7)); };
             Get<Button>("CurrentTimesheets").Click += async delegate { await ShowTimesheetWeek(CurrentTimesheetMonday()); };
             Get<Button>("SubmitWorkday").Click += async delegate { await AddWorkdayHours(); };
+            Get<CheckBox>("ShowOriginalPunches").Checked += async delegate { await LoadOriginalPunches(); };
+            Get<Button>("OpenWorkdayScreenshot").Click += delegate { OpenWorkdayScreenshot(Get<Button>("OpenWorkdayScreenshot").Tag as string); };
+            Closed += delegate { if (workdayNotification != null) workdayNotification.Dispose(); };
             Get<Button>("CopyTimesheet").Click += delegate
             {
                 if (timesheetWeek == null) return;
@@ -28,7 +37,7 @@ namespace Toolbox
                 {
                     Clipboard.SetText(TimesheetDisplayRow.WeekSummary(WeekLabel(timesheetMonday),
                         Get<TextBlock>("TimesheetSummary").Text, timesheetWeek));
-                    SetStatus("Copied this week’s timesheet summary.");
+                    SetStatus("Week summary copied.");
                 });
             };
             Get<Button>("CancelWorkday").Click += delegate { if (workdayCancellation != null) workdayCancellation.Cancel(); };
@@ -55,30 +64,41 @@ namespace Toolbox
 
         private void ResetTimesheets()
         {
+            if (timesheetHistoryCancellation != null)
+            {
+                timesheetHistoryCancellation.Cancel();
+                timesheetHistoryCancellation = null;
+            }
             timesheetWeek = null;
+            timesheetHistoryLoaded = false;
+            Get<CheckBox>("ShowOriginalPunches").IsChecked = false;
             Get<Button>("CopyTimesheet").IsEnabled = false;
             Get<Button>("SubmitWorkday").IsEnabled = false;
             Get<Border>("WorkdayResultPanel").Visibility = Visibility.Collapsed;
             Get<TextBlock>("TimesheetWeekLabel").Text = WeekLabel(timesheetMonday);
             Get<ItemsControl>("TimesheetRows").ItemsSource = null;
+            Get<CheckBox>("ShowOriginalPunches").Visibility = Visibility.Collapsed;
             Get<Button>("LaterTimesheets").IsEnabled = timesheetMonday < CurrentTimesheetMonday();
             Get<Button>("CurrentTimesheets").IsEnabled = timesheetMonday != CurrentTimesheetMonday();
             Get<Button>("RefreshTimesheetsButton").IsEnabled = !settings.Demo && slingConnected;
-            Get<TextBlock>("TimesheetSummary").Text = settings.Demo ? "Switch to live mode to load timesheets." :
-                slingConnected ? "Ready to refresh." : "Connect Sling in Settings.";
+            Get<TextBlock>("TimesheetSummary").Text = settings.Demo ? "Available in live mode." :
+                slingConnected ? "Refresh to load." : "Connect Sling in Settings.";
         }
 
         private async Task RefreshTimesheets()
         {
             if (busy || timesheetWeek != null || settings.Demo || !slingConnected) return;
             var summary = Get<TextBlock>("TimesheetSummary");
+            var client = new SlingClient(accounts.Sling);
+
             await Operation("Loading Sling timesheets…", async delegate
             {
                 summary.Text = "Loading…";
                 try
                 {
-                    timesheetWeek = await new SlingClient(accounts.Sling).ReadTimesheetWeek(timesheetMonday, DateTimeOffset.UtcNow);
-                    Get<ItemsControl>("TimesheetRows").ItemsSource = timesheetWeek.Rows.Select(row => new TimesheetDisplayRow(row)).ToArray();
+                    var loaded = await client.ReadTimesheetWeek(timesheetMonday, DateTimeOffset.UtcNow);
+                    timesheetWeek = loaded;
+                    Get<ItemsControl>("TimesheetRows").ItemsSource = loaded.Rows.Select(row => new TimesheetDisplayRow(row, historyLoading: true)).ToArray();
                     var approved = timesheetWeek.Rows.Where(row => row.Period.Approved).ToArray();
                     summary.Text = approved.Length == 0 ? "No approved time" :
                         TimesheetDisplayRow.Duration(approved.Sum(row => row.Period.PaidMinutes ?? 0)) + " approved";
@@ -88,8 +108,14 @@ namespace Toolbox
                         summary.Text += " · some paid minutes unavailable";
                     if (timesheetWeek.Unavailable > 0) summary.Text += " · some records unavailable";
                     Get<Button>("CopyTimesheet").IsEnabled = true;
+                    Get<CheckBox>("ShowOriginalPunches").Visibility = loaded.Rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                     UpdateWorkdayButton();
-                    SetStatus("Sling timesheets loaded.");
+                    SetStatus("Ready.");
+                }
+                catch (SlingClient.RateLimited error)
+                {
+                    summary.Text = error.Message;
+                    SetStatus("");
                 }
                 catch (InvalidOperationException error) { ShowTimesheetError(summary, error); }
                 catch (HttpRequestException error) { ShowTimesheetError(summary, error); }
@@ -97,9 +123,39 @@ namespace Toolbox
             });
         }
 
+        private async Task LoadOriginalPunches()
+        {
+            var loaded = timesheetWeek;
+            if (loaded == null || loaded.Rows.Count == 0 || timesheetHistoryLoaded || timesheetHistoryCancellation != null) return;
+            var client = new SlingClient(accounts.Sling);
+            Get<ItemsControl>("TimesheetRows").ItemsSource = loaded.Rows.Select(row => new TimesheetDisplayRow(row, historyLoading: true)).ToArray();
+            using (var history = new CancellationTokenSource())
+            {
+                timesheetHistoryCancellation = history;
+                try
+                {
+                    var enriched = await client.ReadTimesheetHistory(loaded, history.Token);
+                    if (loaded != timesheetWeek || history.IsCancellationRequested) return;
+                    timesheetWeek = enriched;
+                    Get<ItemsControl>("TimesheetRows").ItemsSource = enriched.Rows.Select(row => new TimesheetDisplayRow(row)).ToArray();
+                    timesheetHistoryLoaded = true;
+                }
+                catch (SlingClient.RateLimited error)
+                {
+                    if (loaded == timesheetWeek && !history.IsCancellationRequested)
+                    {
+                        Get<CheckBox>("ShowOriginalPunches").IsChecked = false;
+                        SetStatus(error.Message);
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally { if (timesheetHistoryCancellation == history) timesheetHistoryCancellation = null; }
+            }
+        }
+
         private void ShowTimesheetError(TextBlock summary, Exception error)
         {
-            summary.Text = "Couldn’t load timesheets. Try refreshing.";
+            summary.Text = "Couldn’t load timesheets.";
             SetStatus(error.Message);
         }
 
@@ -117,9 +173,9 @@ namespace Toolbox
             catch (InvalidOperationException error) { SetWorkdayResult(error.Message); return; }
             if (days.Length == 0) { SetWorkdayResult("No approved hours to add."); return; }
             var review = String.Join(Environment.NewLine, days.Select(day =>
-                DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Hours + " h"));
+                DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Shift + "  ·  " + day.Hours + " h"));
             if (MessageBox.Show(this, review + Environment.NewLine + Environment.NewLine +
-                "Save these hours in Workday for you to review and submit later?", "Add Workday hours",
+                "Save as a draft in Workday?", "Add Workday hours",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
             using (var cancel = new CancellationTokenSource())
@@ -133,14 +189,29 @@ namespace Toolbox
                 Get<Button>("CurrentTimesheets").IsEnabled = false;
                 Get<Button>("RefreshTimesheetsButton").IsEnabled = false;
                 Get<Button>("CancelWorkday").Visibility = Visibility.Visible;
+                Get<Button>("OpenWorkdayScreenshot").Visibility = Visibility.Collapsed;
+                Get<Button>("OpenWorkdayScreenshot").Tag = null;
                 var login = ReadWorkdayLogin();
-                SetWorkdayResult(login == null ? "Opening Edge. Complete NJIT sign-in if prompted." :
-                    "Opening Edge. Approve Duo Push on your phone when prompted.");
-                try { SetWorkdayResult(await WorkdayEntry.Add(days, login, cancel.Token)); }
+                SetWorkdayResult("Opening Edge…");
+                var finished = false;
+                var progress = new Progress<string>(message =>
+                {
+                    if (!finished && !cancel.IsCancellationRequested) SetWorkdayResult(message);
+                });
+                try
+                {
+                    var result = await WorkdayEntry.Add(days, login, progress, cancel.Token);
+                    SetWorkdayResult(result.Message);
+                    var screenshotButton = Get<Button>("OpenWorkdayScreenshot");
+                    screenshotButton.Tag = result.Screenshot;
+                    screenshotButton.Visibility = result.Screenshot == null ? Visibility.Collapsed : Visibility.Visible;
+                    NotifyWorkdayFinished(result.Screenshot);
+                }
                 catch (OperationCanceledException) { SetWorkdayResult("Stopped. Check Workday for any entries already saved."); }
                 catch (Exception error) { SetWorkdayResult(error.Message); }
                 finally
                 {
+                    finished = true;
                     workdayCancellation = null;
                     Get<FrameworkElement>("Heading").IsEnabled = true;
                     Get<FrameworkElement>("Navigation").IsEnabled = true;
@@ -159,6 +230,38 @@ namespace Toolbox
             Get<TextBlock>("WorkdayResult").Text = message;
             Get<Border>("WorkdayResultPanel").Visibility = Visibility.Visible;
         }
+
+        private void NotifyWorkdayFinished(string screenshot)
+        {
+            notificationScreenshot = screenshot;
+            if (workdayNotification == null)
+            {
+                workdayNotification = new Forms.NotifyIcon
+                {
+                    Icon = System.Drawing.SystemIcons.Information, Text = "Thong Khong Toolbox", Visible = true
+                };
+                workdayNotification.BalloonTipClicked += delegate
+                {
+                    var path = notificationScreenshot;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (path != null) OpenWorkdayScreenshot(path);
+                        else { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+                    }));
+                };
+            }
+            workdayNotification.ShowBalloonTip(6000, "Workday run finished",
+                screenshot == null ? "Check Toolbox for the result." : "Click to open the calendar screenshot.", Forms.ToolTipIcon.Info);
+        }
+
+        private void OpenWorkdayScreenshot(string path)
+        {
+            if (path == null) return;
+            Guard(delegate
+            {
+                using (Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })) {}
+            });
+        }
     }
 
     internal sealed class TimesheetDisplayRow
@@ -169,10 +272,11 @@ namespace Toolbox
         public string Approved { get; private set; }
         public string Paid { get; private set; }
 
-        internal TimesheetDisplayRow(TimesheetRow row)
+        internal TimesheetDisplayRow(TimesheetRow row, bool historyLoading = false)
         {
             Shift = row.Shift.Name;
-            Original = row.OriginalStart.HasValue ? Range(row.OriginalStart.Value, row.OriginalEnd.Value) : "History unavailable";
+            Original = row.OriginalStart.HasValue ? Range(row.OriginalStart.Value, row.OriginalEnd.Value) :
+                historyLoading ? "Loading…" : "History unavailable";
             Elapsed = row.OriginalStart.HasValue ? Duration((row.OriginalEnd.Value - row.OriginalStart.Value).TotalMinutes) + " elapsed" : null;
             Approved = row.Period.Approved ? Range(row.Period.Start, row.Period.End) : "Pending approval";
             Paid = !row.Period.Approved ? null : row.Period.PaidMinutes.HasValue ?

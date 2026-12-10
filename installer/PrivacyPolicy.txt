@@ -28,6 +28,8 @@ The same folder contains Sling\settings.json and Sling\applications.json. These 
 
 When you choose Add hours to Workday, Toolbox sends the selected Sling-approved dates and hours to NJIT Workday through Microsoft Edge. The browser stores its session in %LOCALAPPDATA%\ThongKhongToolbox\Workday\EdgeProfile. NJIT handles sign-in and Workday keeps the time entries you save. Review and submit them in Workday.
 
+If Workday asks to remember the device, Toolbox accepts for its dedicated Edge profile. At the end of a run, Toolbox can capture the displayed Workday calendar in %LOCALAPPDATA%\ThongKhongToolbox\Workday\Screenshots. The Windows notification can open that local file.
+
 If you enable Workday autofill, Windows DPAPI encrypts your NJIT UCID and password for your Windows account in %LOCALAPPDATA%\ThongKhongToolbox\workday-login.dpapi. Toolbox passes them to its local Edge helper in memory to fill and submit the NJIT Workday SSO form. Toolbox chooses Duo Push when available and waits for your approval. Choose Forget login in Toolbox Settings to clear the stored credentials.
 
 WinOpt reads file metadata and contents only in folders you select for duplicate discovery, respecting exclusions and its link/placeholder safeguards. It compares sizes, SHA-256 hashes and bytes. Paths, hashes, duplicate groups and skipped counts remain in memory for the current session; no filename history or scan results are saved or uploaded. WinOpt has no file deletion, age-based cleanup, rename or move action. Previous maintenance logs from older versions are left untouched. Drive information is queried only when you choose its refresh action. Diagnostic links open Windows tools with their own controls.
