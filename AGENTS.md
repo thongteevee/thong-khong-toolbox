@@ -20,3 +20,9 @@ The user explicitly instructed on 2026-11-23: **NEVER DELETE OLD FILES. NEVER TO
   deleting existing files. Use new output paths for builds and probes.
 - Review and diagnosis must not trigger real cleanup. When uncertain whether a file
   is a newly created disposable fixture, preserve it.
+
+# UI design — read DESIGN.md first
+
+Before building or changing any UI (Toolbox XAML or the Roundtable web app), read `DESIGN.md`:
+colour tokens for both themes, type, corner radii, sizes, shared styles, layout rules and the
+done-checklist. Use the shared styles and `DynamicResource` brushes; never hard-code colours.
