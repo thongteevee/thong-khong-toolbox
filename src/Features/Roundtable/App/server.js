@@ -44,7 +44,9 @@ const DATA_ROOT = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DATA_DIR = path.join(DATA_ROOT, 'chats');
 const UPLOAD_DIR = path.join(DATA_ROOT, 'uploads');
 const MEMORY_FILE = path.join(DATA_ROOT, 'memory.md');
-const APP_SETTINGS_FILE = path.join(DATA_ROOT, 'app-settings.json'); // app-wide: instructions, learning switch
+const APP_SETTINGS_FILE = path.join(DATA_ROOT, 'app-settings.json');
+const { previewRepo, createRulesStore } = require('./github-rules');
+const rulesStore = createRulesStore(path.join(DATA_ROOT, 'installed-rules.json')); // agent rules installed from GitHub // app-wide: instructions, learning switch
 const PROJECT_DIR = path.join(DATA_ROOT, 'projects');
 const KNOWLEDGE_BUDGET = 60000; // chars of project text files pasted into each prompt
 const MAX_UPLOAD = 20 * 1024 * 1024;
@@ -372,6 +374,8 @@ const folderOk = (f) => { try { return !!f && path.isAbsolute(f) && fs.statSync(
 function speakerPrompt(messages, id, { memory, files = [], project, folder = project?.folder, instructions, sideChats = false, write = false, summary } = {}) {
   let p = '';
   if (instructions?.trim()) p += `Instructions from ${USER_NAME} for every chat (follow them):\n${instructions.trim()}\n`;
+  const installed = rulesStore.promptText();
+  if (installed) p += `Rules ${USER_NAME} installed from GitHub (follow them; ${USER_NAME}'s own instructions win if they disagree):\n${installed}`;
   if (folderOk(folder)) {
     const canRead = !apiMode(id) && !!ADAPTERS[id]?.canReadFolder;
     p += write
@@ -1783,6 +1787,19 @@ const server = http.createServer(async (req, res) => {
         (err, stdout) => resolve(err ? null : path.resolve(stdout.trim()))));
       return json(res, { folder: resolved, isGitRepo: !!root, suggestedTestCmd: suggestTestCmd(root || resolved) });
     }
+    // Agent rules from GitHub repos. Reading the list is fine anywhere; installing or changing them is this PC only.
+    if (p === '/api/rules' && req.method === 'GET') return json(res, { rules: rulesStore.list(), local });
+    if (p.startsWith('/api/rules') && req.method !== 'GET' && !local) return json(res, { error: 'Install and change rules from Roundtable on this PC.' }, 403);
+    if (p === '/api/rules/preview' && req.method === 'POST') {
+      try { return json(res, await previewRepo((await readBody(req)).url)); } catch (e) { return json(res, { error: e.message }, 400); }
+    }
+    if (p === '/api/rules' && req.method === 'POST') {
+      const b = await readBody(req);
+      try { const ids = await rulesStore.install(b.url, b.paths); return json(res, { installed: ids, rules: rulesStore.list() }); } catch (e) { return json(res, { error: e.message }, 400); }
+    }
+    const ruleMatch = p.match(/^\/api\/rules\/([a-f0-9]{12})$/);
+    if (ruleMatch && req.method === 'PATCH') return json(res, { ok: rulesStore.set(ruleMatch[1], await readBody(req)), rules: rulesStore.list() });
+    if (ruleMatch && req.method === 'DELETE') return json(res, { ok: rulesStore.remove(ruleMatch[1]), rules: rulesStore.list() });
     if (p === '/api/app-settings' && req.method === 'GET') return json(res, readAppSettings());
     if (p === '/api/app-settings' && req.method === 'PUT') return json(res, writeAppSettings(await readBody(req)));
     if (p === '/api/memory' && req.method === 'GET') return json(res, { text: readMemory(), manual: readManualMemory(), automatic: automaticMemory.list() });

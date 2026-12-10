@@ -440,6 +440,26 @@
   #desktopCloseAction { background:var(--bg); border:1px solid var(--line2); border-radius:var(--radius-sm); padding:6px 8px; color:var(--text); }
   #desktopCloseAction:focus-visible { outline:none; border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-soft); }
   #toolsPanel { display:flex; flex-direction:column; gap:10px; }
+  #ghRules { display:flex; flex-direction:column; gap:10px; }
+  #ghRules .gh-form { display:flex; gap:8px; }
+  #ghRules .gh-form input { flex:1; min-width:0; height:36px; background:var(--bg); border:1px solid var(--line2); border-radius:999px; padding:0 14px; color:var(--text); font:inherit; font-size:13.5px; }
+  #ghRules button { height:30px; padding:0 12px; border-radius:999px; border:1px solid var(--line2); background:var(--bg); color:var(--text); font:inherit; font-size:12.5px; cursor:pointer; }
+  #ghRules .gh-form button { height:36px; padding:0 16px; }
+  #ghRules button:hover { background:var(--panel2); }
+  #ghRules button:disabled { opacity:.55; cursor:default; }
+  #ghRules .btn-primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; align-self:flex-start; }
+  #ghRules .btn-primary:hover { filter:brightness(1.1); background:var(--accent); }
+  #ghRules .gh-found:not(:empty) { border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; display:flex; flex-direction:column; gap:8px; background:var(--panel); }
+  #ghRules .gh-head a { color:var(--text); font-weight:650; }
+  #ghRules .gh-file { display:flex; gap:10px; align-items:flex-start; padding:8px 10px; border-radius:var(--radius-sm); cursor:pointer; }
+  #ghRules .gh-file:hover { background:var(--panel2); }
+  #ghRules .gh-file input { margin-top:3px; }
+  #ghRules .gh-pre { margin:4px 0 0; white-space:pre-wrap; font:12px/1.45 var(--mono); color:var(--muted); max-height:5.8em; overflow:hidden; } /* 4 whole lines */
+  #ghRules .gh-sub { font-size:12px; font-weight:650; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-top:4px; }
+  #ghRules .gh-list { display:flex; flex-direction:column; gap:6px; }
+  #ghRules .gh-row { display:flex; align-items:center; gap:6px; padding:8px 8px 8px 14px; border:1px solid var(--line); border-radius:999px; }
+  #ghRules .gh-row.off { opacity:.6; }
+  #ghRules .gh-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
   #toolsPanel .tools-global-mode { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   #toolsPanel .tools-global-mode:empty { display:none; }
   #toolsPanel .tools-list { display:flex; flex-direction:column; gap:10px; }
@@ -872,6 +892,9 @@
           <h3>Add an AI</h3>
           <div class="small">Install an AI's command-line tool with one click, then sign in in the window that opens. New AIs show up in the seat bar, turned off until you click them. You can also use an API key instead of signing in.</div>
           <div id="toolsPanel"></div>
+          <h3>Skills and rules from GitHub</h3>
+          <div class="small">Paste a repo that teaches AI agents, like a design or coding-style guide. Its rule files are added to every chat.</div>
+          <div id="ghRules"></div>
         </section>
       </div>
     </div>
@@ -2736,6 +2759,7 @@ function showAppPane(name) {
   if (name === 'setup') { store.set(setupSeen, true); refreshSetup(); }
 }
 let toolsPanel = null;
+let ghRules = null;
 async function mountToolsPanel() {
   try {
     if (!toolsPanel) {
@@ -2744,6 +2768,11 @@ async function mountToolsPanel() {
     }
     toolsPanel.refresh();
   } catch { $('#toolsPanel').textContent = 'AI tools could not be loaded.'; }
+  try {
+    if (!ghRules) ghRules = (await import('/github-rules.js')).mount($('#ghRules'), { api,
+      confirmDialog: (message) => rtDialog.confirm({ title: 'Remove rules', message, confirmText: 'Remove', danger: true }) });
+    else ghRules.refresh();
+  } catch { $('#ghRules').textContent = 'GitHub rules could not be loaded.'; }
 }
 // a newly installed AI joins the seat bar without a restart
 async function refreshMeta() {
