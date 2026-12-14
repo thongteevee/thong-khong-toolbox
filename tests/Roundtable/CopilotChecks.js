@@ -109,7 +109,7 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
   assert.equal(await checkCopilotAuth({ env: { GITHUB_TOKEN: 'fixture' }, homeDir: os.tmpdir() }), true);
   assert.equal(await checkCopilotAuth({ env: {}, homeDir: os.tmpdir(), runExec: async () => 'Logged in to github.com account student' }), true);
 
-  // Default dev team excludes copilot and grok (opt-in only), while explicit builders can include copilot.
+  // Defaults include the installed allowance providers; an explicit team is respected.
   const fixtureRepo = path.join(fixtureHome, 'repo');
   fs.mkdirSync(fixtureRepo, { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: fixtureRepo, windowsHide: true });
@@ -129,7 +129,7 @@ const { readQuota } = require('../../src/Features/Roundtable/App/quota-reader');
     adapters: { claude: { name: 'Claude' }, gpt: { name: 'GPT' }, gemini: { name: 'Gemini' }, grok: { name: 'Grok' }, copilot: { name: 'Copilot' } },
   });
   const defDev = await dm.start({ repo: fixtureRepo });
-  assert.deepEqual(defDev.builders, ['claude', 'gpt', 'gemini'], 'default dev team excludes grok and copilot');
+  assert.deepEqual(defDev.builders, ['claude', 'gpt', 'gemini', 'grok', 'copilot']);
   const optInDev = await dm.start({ repo: fixtureRepo, builders: ['claude', 'copilot'] });
   assert.deepEqual(optInDev.builders, ['claude', 'copilot'], 'copilot can opt in to dev builders');
 

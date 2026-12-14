@@ -198,9 +198,11 @@ let server;
   const grokCallsBeforeSkip = counts().grok || 0;
   await runDev(grokChat.id, 'GROKOUT Second pass');
   assert.equal(counts().grok || 0, grokCallsBeforeSkip, 'Grok is skipped while out of usage');
+  // The only builder is still out: it is not called again, and the chat says who is out and until when.
   const grokSole = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['grok'], lead: 'grok', rounds: 0 });
   const grokSoleDone = await runDev(grokSole.id, 'GROKOUT Sole');
-  assert(grokSoleDone.messages.some((m) => m.error && m.text.includes("You've reached your free Grok Build usage limit for now")), 'Sole Grok failure shows real stderr in dev chat');
+  assert(grokSoleDone.messages.some((m) => m.error && /Grok is out of its usage limit until \d/.test(m.text)), 'the chat names the builder that is out and when it is back');
+  assert.equal(counts().grok || 0, grokCallsBeforeSkip, 'a builder that is out is not called');
 
   const copStart = (counts().copilot || 0) + 1;
   limits({ copilot: { from: copStart, to: copStart, stdout: '{"type":"result","is_error":true}\n', msg: 'Rate limit exceeded: You have exceeded your premium request quota. Try again in 10 seconds.' } });
@@ -213,7 +215,7 @@ let server;
   assert.equal(counts().copilot || 0, copCallsBeforeSkip, 'Copilot is skipped while out of usage');
   await delay(10200); // just past the 10-second reset above
   const copRun3 = await runDev(copChat.id, 'COPILOTOUT Back after reset');
-  assert.equal(counts().copilot || 0, copCallsBeforeSkip + 1, 'Copilot runs again once its reset time passes');
+  assert((counts().copilot || 0) > copCallsBeforeSkip, 'Copilot runs again once its reset time passes'); // it works first, so it may plan and check too
   assert(copRun3.messages.some((m) => m.who === 'copilot' && m.dev === 'build' && !m.error), 'Copilot build succeeds after recovery');
 
   // ---------- 5) everyone out: a clear note, no calls ----------

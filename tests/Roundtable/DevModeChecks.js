@@ -133,6 +133,7 @@ let server;
   const stages = done.messages.filter((m) => m.dev !== 'queued').map((m) => (m.dev ? m.who + ':' + m.dev : m.who));
   assert.deepEqual(stages.slice(0, 2), ['user', 'claude:plan']);
   for (const want of ['claude:build', 'gpt:build', 'dev:test', 'gpt:review', 'claude:review', 'gpt:fix', 'dev:summary']) assert(stages.includes(want), 'missing ' + want + ' in ' + stages);
+  assert.equal(done.messages.filter(m => m.dev === 'review' && m.owner === 'claude').length, 1, 'unchanged task review reused');
   assert.equal(done.dev.status, 'ready');
   assert.deepEqual(done.dev.tasks.map((t) => [t.owner, t.files.join(','), t.status]), [['claude', 'a.txt', 'approved'], ['gpt', 'b.txt', 'approved']], 'bad owner and ../ path dropped');
   assert.equal(done.dev.tasks.find((t) => t.owner === 'gpt').reviewer, 'claude', 'reviewed by a different AI');
@@ -412,16 +413,23 @@ let server;
   assert.equal(fs.readFileSync(path.join(lazyChat.dev.worktree, 'b.txt'), 'utf8'), 'B-L-fixed');
   assert(lazy.messages.find((m) => m.dev === 'summary').text.includes('Every task was approved'));
 
-  // 10) Stubborn: GPT never edits. After a retry and a review it is handed to an AI that has not tried it.
+  // 10) Stubborn: GPT never edits. Stop after the unchanged retry.
   const stubChat = await api('/api/dev', 'POST', { repo, testCmd: '', builders: ['claude', 'gpt'], lead: 'claude', rounds: 4 });
   assert.equal((await call('/api/chats/' + stubChat.id + '/dev/run', 'POST', { text: 'STUBBORNGPT change MARKS' })).status, 202);
   const stub = await settle(stubChat.id);
   const stubTask = stub.dev.tasks.find((t) => t.files.includes('b.txt'));
-  assert(stub.messages.some((m) => m.dev === 'handover' && m.from === 'gpt' && m.to === 'claude'), 'handed over');
-  assert.equal(stubTask.owner, 'claude');
-  assert.equal(stubTask.verdict, 'approve');
-  assert.equal(stubTask.reviews[0].by, 'gpt', 'the old owner now reviews it');
-  assert.equal(fs.readFileSync(path.join(stubChat.dev.worktree, 'b.txt'), 'utf8'), 'B-S-fixed');
+  assert(!stub.messages.some(m => m.dev === 'handover'), 'an unchanged fix stops without calling another AI');
+  assert(stub.messages.some(m => m.dev === 'note' && m.text.includes('changed no staged files')));
+  assert.equal(stubTask.owner, 'gpt');
+  assert.notEqual(stubTask.verdict, 'approve');
+
+  const failing = await api('/api/dev', 'POST', { repo, builders: ['claude', 'gpt'], testCmd: 'node -e "process.exit(1)"' });
+  assert.equal(failing.dev.rounds, 1);
+  await api('/api/chats/' + failing.id + '/dev/run', 'POST', { text: 'Make a fixture change' });
+  const gated = await settle(failing.id);
+  assert.equal(gated.dev.lastTest.ok, false);
+  assert(!gated.messages.some(m => ['review', 'check'].includes(m.dev)), 'failing tests bypass paid reviewers and lead');
+  assert(gated.dev.tasks.every(t => t.fixRounds <= 1));
 
   // 7) Unit: claim assignment and tie-breaks.
   const { createDevMode, assignClaims, parseClaims, summarizeRecord, parseVerdict, cleanPath, MAX_ROUNDS, shortNote, parsePlan } = require(path.join(fixture, 'dev-mode.js'));
@@ -485,6 +493,28 @@ let server;
   fs.mkdirSync(unitData, { recursive: true });
   const unitOut = { claude: '', gpt: '' };
   const buildingWaits = [];
+  // Exercise preferred builders and mid-run allowance exhaustion without contacting providers.
+  for (const exhaust of [false, true]) {
+    const calls = [], limited = new Set();
+    const ids = ['gpt', 'grok', 'copilot'];
+    const mode = createDevMode({ dataRoot: unitData, kernel: createScheduler(), PRIORITY,
+      adapters: Object.fromEntries(ids.map(id => [id, { name: id, strengths: 'fixture' }])),
+      newId: () => crypto.randomUUID(), nameOf: id => id, saveChat: () => {},
+      outText: id => limited.has(id) ? 'Allowance exhausted' : '',
+      runCLI: async (id, prompt, opts) => {
+        calls.push(id);
+        if (exhaust && id !== 'gpt') { limited.add(id); throw Error('Allowance exhausted'); }
+        if (prompt.includes('plan the work')) return JSON.stringify({tasks: [{ owner: id, title: 'Add fixture', files: ['fixture.txt'] }]});
+        if (opts.write) { fs.writeFileSync(path.join(opts.workdir, 'fixture.txt'), 'ok'); return 'Wrote fixture'; }
+        return prompt.includes('The round is finished') ? 'VERDICT: DONE' : 'VERDICT: APPROVE';
+      },
+    });
+    const fixtureChat = { id: crypto.randomUUID(), messages: [], settings: {}, dev: await mode.start({ repo, builders: ids, lead: 'gpt' }) };
+    await mode.run(fixtureChat, 'Add fixture', 'You', new AbortController().signal);
+    assert.equal(fixtureChat.dev.tasks[0].verdict, 'approve');
+    if (exhaust) assert.deepEqual(calls.slice(0, 3), ['grok', 'copilot', 'gpt']);
+    else { assert(calls.includes('grok') && calls.includes('copilot')); assert(!calls.includes('gpt')); }
+  }
   const defer = () => { let res, rej; const p = new Promise((r, j) => { res = r; rej = j; }); return { p, res, rej }; };
   const buildA = defer(), buildB = defer();
   const unitMode = createDevMode({
@@ -749,7 +779,7 @@ let server;
   assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'error', error: { message: 'bad request' } }), { error: 'bad request' });
   assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'text', data: 'hi' }), { delta: 'hi' });
   assert.deepEqual(EXTRA_ADAPTERS.grok.parseLine({ type: 'text', text: 'hi' }), { delta: 'hi' });
-  assert(/d\.builders\s*\|\|\s*ids\.filter\(\s*\(?\s*id\s*\)?\s*=>\s*id\s*!==\s*'grok'\s*&&\s*id\s*!==\s*'copilot'\s*\)/.test(uiHtml), 'Grok and Copilot are opt-in in Setup builders');
+  assert(uiHtml.includes('d.builders || ids'), 'available builders are selected for new setups');
   assert(/rev\.closest\('label'\)\.hidden\s*=\s*asBuilder/.test(uiHtml), 'Setup hides Grok reviewer when checked as builder');
   assert(/id="devSpeckit"[^>]*checked/.test(uiHtml), 'devSpeckit checkbox is checked by default');
   assert(/Follow GitHub Spec Kit when the repo has it \(\.specify\/\)/.test(uiHtml), 'devSpeckit label matches');

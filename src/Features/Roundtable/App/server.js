@@ -1399,7 +1399,7 @@ async function runJob(job, { signal, late }) {
   return { chatId: chat.id, note: last?.error ? 'An AI failed: ' + String(last.text).slice(0, 160) : undefined };
 }
 // Dev mode: AIs plan, build in parallel, test and review each other's work in a git worktree (dev-mode.js).
-const devMode = createDevMode({ dataRoot: DATA_ROOT, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText,
+const devMode = createDevMode({ dataRoot: DATA_ROOT, availableCLI: id => !apiMode(id) && installed(id) && knownSignIn(id) !== false, runCLI: (...a) => runCLI(...a), kernel, PRIORITY, saveChat: (c, touch) => saveChat(c, touch), newId, nameOf, adapters: ADAPTERS, outText,
   attachmentPath: (chatId, file) => path.join(chatUploads(chatId), path.basename(String(file))) });
 // Attachments a message lists, kept only if they were uploaded to this chat (POST /upload) and are still there.
 function chatAttachments(chatId, list) {
@@ -1635,7 +1635,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/meta' && req.method === 'GET') {
       return json(res, {
         userName: USER_NAME, modes: MODES, defaults: DEFAULT_SETTINGS(),
-        canBrowseFolders: local && IS_WIN, participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), canBuild: DEV_BUILDERS.includes(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
+        canBrowseFolders: local && IS_WIN, participants: shownIds().map((id) => ({ id, optional: !CORE_IDS.includes(id), canBuild: DEV_BUILDERS.includes(id) && !apiMode(id), name: ADAPTERS[id].name, short: ADAPTERS[id].short, color: ADAPTERS[id].color, models: ADAPTERS[id].models, efforts: ADAPTERS[id].efforts, strengths: ADAPTERS[id].strengths })),
       });
     }
     if (p.startsWith('/api/models/') && req.method === 'GET') return json(res, await listModels(p.split('/').pop()));

@@ -235,7 +235,8 @@ let server, browser;
     await page.waitForFunction((r) => document.querySelector('#devRepo').value === r, root);
   }
   const devTeamIds = await page.evaluate(() => [...document.querySelectorAll('#devTeam input')].map((i) => i.value));
-  assert.deepEqual(devTeamIds, ['claude', 'gpt', 'gemini', 'grok'], 'Only build-capable fixture CLIs should appear in Dev team');
+  const availableBuilders = (await (await browser.request.get(url + '/api/meta')).json()).participants.filter(p => p.canBuild).map(p => p.id);
+  assert.deepEqual(devTeamIds, availableBuilders, 'Setup lists the available coding CLIs');
   await page.locator('#closeDevStart').click();
   await page.unroute('**/api/workspace/pick');
   await page.screenshot({ path: path.join(root, 'clean-chat.png'), fullPage: true });

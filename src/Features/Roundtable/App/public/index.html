@@ -808,11 +808,11 @@
       <label id="devGoalLabel">What should the team build or fix?<textarea id="devGoal" rows="3"></textarea></label>
       <label>Repository folder<div class="ws-row"><input type="text" id="devRepo" placeholder="T:\Code Project\my-app" spellcheck="false"><button type="button" class="btn" id="devRepoBrowse">Choose folder…</button></div></label>
       <label>Test command (optional, runs in the copy)<input type="text" id="devTest" placeholder="npm test" spellcheck="false"></label>
-      <fieldset><legend>Builders</legend><div id="devTeam" style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>
+      <fieldset title="Grok and Copilot build first when selected. The others take over when both are out."><legend>Builders</legend><div id="devTeam" style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>
       <div class="grid2">
         <fieldset id="devReviewGroup"><legend>Additional reviewers (read only)</legend><div id="devReviewers"></div></fieldset>
         <label>Lead (plans the work)<select id="devLead"></select></label>
-        <label title="The lead keeps checking and sending work back until it is done, or this many fix rounds">Max fix rounds<select id="devRounds"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option></select></label>
+        <label title="The lead keeps checking and sending work back until it is done, or this many fix rounds">Max fix rounds<select id="devRounds"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
       </div>
       <label>Who picks the tasks<select id="devPick"><option value="lead">The lead assigns them, using each AI's track record</option><option value="claim">Each AI claims the tasks it does best</option></select></label>
       <label class="chk"><input type="checkbox" id="devSpeckit" checked><span>Follow GitHub Spec Kit when the repo has it (.specify/)</span></label>
@@ -1916,7 +1916,7 @@ function openDevStart(existing, prefillRepo = '') {
   const d = existing || store.get('devDefaults') || {};
   const builders = meta.participants.filter((p) => p.canBuild !== false);
   const ids = builders.map((p) => p.id);
-  const team = (d.builders || ids.filter((id) => id !== 'grok' && id !== 'copilot')).filter((id) => ids.includes(id));
+  const team = (d.builders || ids).filter((id) => ids.includes(id));
   const repoPath = existing ? existing.repo : (prefillRepo || chat?.workspaceFolder || currentProject?.folder || d.repo || '');
   $('#devRepo').value = repoPath; $('#devRepo').disabled = !!existing;
   $('#devRepoBrowse').hidden = !!existing || !meta.canBrowseFolders;
@@ -1947,7 +1947,7 @@ function openDevStart(existing, prefillRepo = '') {
   syncDevLead();
   $('#devPick').value = d.pick === 'claim' ? 'claim' : 'lead';
   $('#devSpeckit').checked = d.speckit !== false;
-  $('#devRounds').value = String(d.rounds ?? 5);
+  $('#devRounds').value = String(d.rounds ?? 1);
   $('#devGoalLabel').hidden = !!existing; $('#devGoal').value = '';
   $('#devGo').textContent = existing ? 'Save settings' : 'Start build';
   $('#devErr').textContent = '';
