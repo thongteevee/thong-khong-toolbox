@@ -1,6 +1,6 @@
 # Reviewer brief: Roundtable self-development
 
-You're the **reviewer** from now on. This page tells you what the project is, how work reaches you, what to check, and what you must never do. It's current as of December 7, 2026.
+You're the **reviewer** from now on. This page tells you what the project is, how work reaches you, what to check, and what you must never do. It's current as of December 14, 2026 (v0.1.66).
 
 ## What Roundtable is
 
@@ -29,15 +29,16 @@ Roundtable develops itself. A dev run works like this:
 1. **Plan.** The repo has `.specify/`, so planning follows GitHub Spec Kit 1.4.8. Each run creates `specs/NNN-name/` with `spec.md`, `plan.md` and `tasks.md`.
 2. **Build.** The AIs build in a git worktree on a branch named `roundtable/dev-<id>`.
 3. **Test.** The run's test command runs.
-4. **Review and check.** The AIs review each other's work, the lead checks it, and fix rounds follow. The run ends in the state `ready`.
+4. **Review and check.** If the tests fail, the work goes straight back to be fixed and no reviewer is called. Otherwise the AIs review each other's work (unchanged tasks keep their last review), the lead checks it, and fix rounds follow. New setups use 1 fix round; the most is 8. A fix pass that changes nothing stops the run. The run ends in the state `ready`.
 5. **Merge.** Nothing reaches `main` until **you** review the branch and **the user says yes** to merging.
 
-**Current team:** GPT leads (plans) and does the heavy building, and Gemini takes smaller tasks. Grok and Copilot are opt-in, and both are often out of their usage limits. Claude Code (the previous reviewer) is low on usage.
+**Who does the work:** if Grok or Copilot is selected and available, those two plan, build and review first, even when another AI is the lead. The other selected AIs take over when both are out of usage, not installed or signed out. New setups select every builder. To put Claude, GPT or Gemini in charge, leave Grok and Copilot out of the team.
 
 **The controller instance** is separate from the user's own Roundtable:
 - Runs at `http://127.0.0.1:3747`, in the Claude app's Terminal panel tab "Roundtable controller 3747".
 - Its data is in `T:\RoundtableController`, and its worktrees are in `T:\RoundtableController\worktrees\<id>`.
-- The current dev chat is `ebb4715c3ade`, on branch `roundtable/dev-a120f9ee8380`, with its worktree at `T:\RoundtableController\worktrees\a120f9ee8380`.
+- Its last dev chat is `ebb4715c3ade`, on branch `roundtable/dev-a120f9ee8380`. That run is finished and its work is in `main`.
+- It wasn't running on December 14. Ask the user to start it before using the API.
 - The user's own Roundtable is on port **3737**. Don't touch it or its data.
 
 **API** (works from this PC with no login; send the header `Origin: http://127.0.0.1:3747`):
@@ -53,7 +54,7 @@ Roundtable develops itself. A dev run works like this:
 ## How to review a finished run
 
 1. **Read the diff.** In the worktree: `git status --short` and `git diff HEAD`. Read the run's spec, plan and tasks under `specs/`.
-2. **Check the goal.** Does the change do what the goal asked, and nothing it didn't ask for?
+2. **Check the goal.** Does the change do what the goal asked, and nothing it didn't ask for? Check it against the coding rules in `AGENTS.md` (Ponytail: the smallest complete change) and, for any UI, `DESIGN.md`.
 3. **Run the full tests yourself.** Don't trust the run's own report. Copy the worktree to a **short path** first, because long paths break some tests:
    ```powershell
    robocopy <worktree> T:\rtrev /E /XD .git bin obj dist
@@ -61,7 +62,9 @@ Roundtable develops itself. A dev run works like this:
    Then run each of these in `T:\rtrev`:
    - `powershell -NoProfile -ExecutionPolicy Bypass -File Test-RoundtableDesktop.ps1`
    - `powershell -NoProfile -ExecutionPolicy Bypass -File Test-Updates.ps1`
-   - `powershell -NoProfile -ExecutionPolicy Bypass -File Test-Roundtable.ps1`
+   - `powershell -NoProfile -ExecutionPolicy Bypass -File Test-Roundtable.ps1 -PlaywrightModule <path to node_modules\playwright>` (without Playwright, the browser and podcast suites are skipped)
+
+   When you're done, move `T:\rtrev` and any logs to the Recycle Bin. Copies left on `T:\` have piled up before.
 4. **Treat failures carefully.** If a test fails, rerun that single suite (`node tests/Roundtable/<Name>.js`) several times, on the branch and on `main`.
    - If it fails only on the branch, the branch is wrong.
    - If it fails now and then, it's a timing race. Make the test deterministic; don't weaken it.
@@ -80,10 +83,11 @@ Roundtable develops itself. A dev run works like this:
     - `--sandbox` and `--permission-mode acceptEdits` do nothing on Windows.
   - **Copilot:** only `-C <worktree> --allow-tool write --no-ask-user`.
     - Never `--allow-all`, `--allow-all-tools`, `--allow-all-paths` or `--allow-all-urls`, any `shell(...)` rule, or `COPILOT_ALLOW_ALL`.
-- **Roundtable never runs code a builder could have edited.** Spec Kit's `create-new-feature.ps1` runs only when it's unchanged from the run's base commit. This run widens that check to the whole `.specify/scripts/` folder.
+- **Roundtable never runs code a builder could have edited.** Spec Kit's `create-new-feature.ps1` runs only when the whole `.specify/scripts/` folder is unchanged from the run's base commit.
 - **The test command runs as a shell command,** so only this PC may set it. Requests from other devices can't.
 - **The updater runs `RoundtableSetup.exe` only when its SHA-256 matches `SHA256SUMS.txt`** from the same GitHub release. It checks again right before launching, and only accepts download URLs inside that release's own download folder.
 - **Node is bundled** (v24.14.0, checked against nodejs.org's SHASUMS256).
+- **Only this PC may install or sign in to AI tools, change API keys, or install rules from GitHub.** Rule files are read as text and never run. The server fetches them itself.
 - **The server listens on 127.0.0.1** unless the user turns on remote access, which needs an access code.
 
 ## House rules (from AGENTS.md and the user)
@@ -109,32 +113,27 @@ Roundtable develops itself. A dev run works like this:
    - `SHA256SUMS.txt`
 3. Verify: download the files back with `gh release download` and check them with `tr -d '\r' < SHA256SUMS.txt | sha256sum -c -`.
 
-The latest public release is **v0.1.57**, from December 6. Its testers still need Node, because bundling came later.
+Build from a clean copy of `main` (`git worktree add`), because the main folder often holds another session's unsaved edits.
+
+The latest public release is **v0.1.66**, from December 14. Node has been bundled since v0.1.65, so testers no longer need to install it.
 
 ## Where things stand
 
-**Merged into local `main` and not pushed:**
+**Shipped since the last version of this brief:**
 
-| Commit | What it added |
+| Release | What it added |
 |---|---|
-| `53f6fe3` | Bundled Node and a steady settings test |
-| `200c87b` | Spec Kit 1.4.8 |
-| `9d8536b` | Spec Kit planning, Copilot as a builder, real usage-limit errors, the queue fix and the Spec Kit script guard |
+| v0.1.65 (December 10) | Bundled Node, first-run setup for the AI CLIs, Spec Kit planning, Copilot as a builder, real usage-limit errors, and the Spec Kit guard for the whole `.specify/scripts/` folder |
+| v0.1.66 (December 14) | Rules and skills from GitHub repos (Settings → AI tools), and the dev mode changes described above |
 
-**Running now** (chat `ebb4715c3ade`):
-1. First-run setup: show each CLI as installed or not and signed in or not, with install and sign-in steps. It never installs or signs in by itself.
-2. The Spec Kit guard covers the whole `.specify/scripts/` folder.
-
-**Next, from the release plan:**
+**Not started, from the release plan:**
 1. Roundtable's own release line: `roundtable-v*` tags, versions separate from the Toolbox, and the updater reading only those tags.
-2. A security pass, plus a build check that no secret can end up in the installer.
+2. A build check that no secret can end up in the installer, as part of the security pass.
 3. A "Copy diagnostics" button.
-4. A real build to confirm `node.exe` is inside the installer, then a release.
-5. Week 2:
-   - code signing (the user chose to sign; their identity check takes days);
-   - license, privacy note and README;
-   - a clean-PC test in Windows Sandbox;
-   - the **0.9 beta on December 14**.
+4. License, `PRIVACY.md` and a user-facing README.
+5. Code signing. The user chose to sign, but nothing in the build signs yet.
+6. A clean-PC test in Windows Sandbox.
+7. The 0.9 beta. It was planned for December 14, and no `roundtable-v0.9.0` release exists yet. Ask the user whether the December 20 date for 1.0 still holds.
 
 **The user's open decisions:** the license, whether Roundtable gets its own repo, and who the beta testers are.
 
