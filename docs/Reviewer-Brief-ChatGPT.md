@@ -20,7 +20,7 @@ The window is `apps/Roundtable.Desktop` (.NET 8 + WebView2). It's installed by `
 - Roundtable source: `src/Features/Roundtable/App/` (`server.js`, `dev-mode.js`, `cli-adapters.js`, `adapters.js`, `speckit.js`, `public/index.html`).
 - Tests: `tests/Roundtable/*Checks.js`, `apps/Roundtable.Desktop.Tests/`, `tests/Hub/`.
 
-**Goal:** a public Roundtable 1.0 by **Saturday, December 20, 2026**. The plan is in `docs/Roundtable-Release-Plan.md`.
+**Goal:** a public Roundtable 1.0 by **December 20, 2026**. The plan is in `docs/Roundtable-Release-Plan.md`.
 
 ## How work is done (dev mode)
 
