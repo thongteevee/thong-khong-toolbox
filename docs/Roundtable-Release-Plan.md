@@ -29,7 +29,7 @@ Roundtable builds the work in dev mode. Claude Code plans, reviews each branch, 
 
 Each item is one Roundtable dev run, then a review and a merge.
 
-1. **Bundle Node.js. (Done, v0.1.65.)** Ship a pinned portable `node.exe` in the installer and run the server with it. A Node already on the PC is ignored.
+1. **Bundle Node.js. (Done, v0.1.65.)** Ship a pinned portable `node.exe` in the installer and run the server with it. A Node already on the PC is ignored. Gap: only `node.exe` is bundled, not `npm`, so installing Claude, GPT or Copilot from Roundtable still needs Node.js on the PC. Fix this or explain it in the app before the beta.
 2. **First-run setup. (Done, v0.1.65.)** On first open, find each AI CLI. Show installed or not installed, and signed in or not. Give one install command and one sign-in step per CLI. Roundtable works with any one AI.
 3. **Grok as a dev builder. (Done.)** It uses only folder-scoped `--allow Edit(<worktree>\**)` / `Write(...)` rules, with tests. Since v0.1.66, Grok and Copilot build first when they're selected.
 4. **Its own release line. (Not started.)** Tags `roundtable-v1.0.0` and up. `Build-Release.ps1 -Product Roundtable`. The updater only reads `roundtable-v*` releases. The Toolbox keeps bundling Roundtable as it does now.
@@ -44,7 +44,7 @@ Each item is one Roundtable dev run, then a review and a merge.
 ## Week 2: polished and tested (December 13 to 17)
 
 7. **Code signing. (Waiting on the user.)** Azure Trusted Signing (about $10 a month) or an OV certificate. The user chose to sign. It needs identity checks that take days, and the build has no signing step yet. Without it, the README shows how to get past SmartScreen.
-8. **License, privacy note and README. (Not started.)** Write a user-facing README with screenshots, a short GIF, system requirements and FAQ. Add `PRIVACY.md`: chats stay on the PC, and prompts go only to the AI services the user signs in to. Each user uses their own AI accounts under those providers' terms. The repo's `README.md` also still tells people to install Node.js, which is no longer needed.
+8. **License, privacy note and README. (Not started.)** Write a user-facing README with screenshots, a short GIF, system requirements and FAQ. Add `PRIVACY.md`: chats stay on the PC, and prompts go only to the AI services the user signs in to. Each user uses their own AI accounts under those providers' terms.
 9. **Clean-PC test. (Not started.)** Install in Windows Sandbox, with no Node and no CLIs: first-run setup, one AI, a chat, then an update from the previous build. Add this as a repeatable script.
 10. **Beta. (Due December 14, not released yet.)** Release `roundtable-v0.9.0` to 3 to 5 testers. Use an issue template for bug reports that asks for the diagnostics text. Fix what they hit.
 11. **Uninstall. (Not started.)** Ask whether to keep chats, with keep as the default. Never delete user data silently.

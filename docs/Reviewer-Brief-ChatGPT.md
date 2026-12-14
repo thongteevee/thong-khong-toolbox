@@ -115,7 +115,7 @@ Roundtable develops itself. A dev run works like this:
 
 Build from a clean copy of `main` (`git worktree add`), because the main folder often holds another session's unsaved edits.
 
-The latest public release is **v0.1.66**, from December 14. Node has been bundled since v0.1.65, so testers no longer need to install it.
+The latest public release is **v0.1.66**, from December 14. Node has been bundled since v0.1.65, so Roundtable itself runs without it. `npm` is not bundled, so testers still need Node.js to install the Claude, GPT or Copilot CLI. Gemini and Grok have their own installers.
 
 ## Where things stand
 
