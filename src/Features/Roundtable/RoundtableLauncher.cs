@@ -77,6 +77,18 @@ namespace Toolbox.Roundtable
             catch (UnauthorizedAccessException) { return null; }
         }
 
+        // True when this build, or the installed copy, has its own node.exe, so the PC needs no Node.js to run Roundtable.
+        internal static bool IncludesNode()
+        {
+            var folder = InstalledFolder();
+            if (folder != null && File.Exists(Path.Combine(folder, RoundtableServer.BundledNodeName))) return true;
+            using (var stream = Bundle())
+            {
+                if (stream == null) return false;
+                using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) return zip.GetEntry(RoundtableServer.BundledNodeName) != null;
+            }
+        }
+
         internal static bool UpdateAvailable()
         {
             var bundled = BundledVersion();
@@ -156,7 +168,7 @@ namespace Toolbox.Roundtable
                 new Requirement {
                     Name = "Node.js",
                     Command = "node",
-                    Path = FindNode(),
+                    Path = IncludesNode() ? "Included with Roundtable" : FindNode(),
                     Help = "Required to start the local AI Roundtable web server. Install the LTS version.",
                     Link = "https://nodejs.org/",
                     InstallCommand = "winget install OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements",
@@ -189,10 +201,25 @@ namespace Toolbox.Roundtable
             return Convert.ToBase64String(Encoding.Unicode.GetBytes(script ?? ""));
         }
 
+        // Roundtable bundles node.exe but not npm. npm-based installs first add Node.js with winget when npm is missing.
+        // cli-setup.js has the same script for installs that don't go through Toolbox.
+        internal const int NoNodeExitCode = 86;
+        internal const string NoNodeHelp = "Node.js is needed first and could not be installed. Get it from https://nodejs.org/, then try again.";
+        private const string EnsureNpm =
+            "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {\n" +
+            "  Write-Output 'Installing Node.js first. Windows may ask for permission.'\n" +
+            "  if (Get-Command winget -ErrorAction SilentlyContinue) {\n" +
+            "    winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity\n" +
+            "  }\n" +
+            "  $env:PATH = (@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'), $env:PATH) | Where-Object { $_ }) -join ';'\n" +
+            "  if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { exit 86 }\n" +
+            "}\n";
+
         internal static string BuildInstallScript(string command)
         {
             if (string.IsNullOrWhiteSpace(command)) return "";
-            return "$ErrorActionPreference = 'Stop'\n" + command + "\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n";
+            var setup = command.StartsWith("npm ", StringComparison.Ordinal) ? EnsureNpm : "";
+            return "$ErrorActionPreference = 'Stop'\n" + setup + command + "\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n";
         }
 
         internal static string BuildInstallScript(Requirement item)

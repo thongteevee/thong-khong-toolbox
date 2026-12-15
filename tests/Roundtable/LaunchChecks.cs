@@ -174,6 +174,12 @@ namespace Toolbox.Tests
             Require(nodeReq.CanAutoInstall, "Node.js requirement must support one-click install if missing.");
             var installScript = RoundtableLauncher.BuildInstallScript(nodeReq);
             Require(installScript.Contains(nodeReq.InstallCommand), "Install script missing command for Node.js.");
+            Require(!RoundtableLauncher.IncludesNode(), "The test bundle has no node.exe, so it must not claim to include Node.js.");
+            Require(!installScript.Contains("Get-Command npm"), "Installing Node.js itself must not look for npm first.");
+            var npmScript = RoundtableLauncher.BuildInstallScript("npm install -g fixture");
+            Require(npmScript.IndexOf("OpenJS.NodeJS.LTS", StringComparison.Ordinal) > 0
+                && npmScript.IndexOf("OpenJS.NodeJS.LTS", StringComparison.Ordinal) < npmScript.IndexOf("npm install -g fixture", StringComparison.Ordinal)
+                && npmScript.Contains("exit " + RoundtableLauncher.NoNodeExitCode), "npm installs must add Node.js first when npm is missing.");
             var encoded = RoundtableLauncher.EncodePowerShell(installScript);
             Require(System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(encoded)) == installScript, "Encoded install script must decode cleanly.");
         }

@@ -92,7 +92,7 @@ namespace Toolbox.Roundtable
             // Requirements
             var req = Card();
             var reqStack = new StackPanel();
-            reqStack.Children.Add(Caption("Only Node.js is required here to start the local web server. AI tools, sign-ins, and API keys live inside AI Roundtable.", 0, 10));
+            reqStack.Children.Add(Caption("Node.js runs the local web server. Toolbox releases include it. AI tools, sign-ins, and API keys live inside AI Roundtable.", 0, 10));
             reqStack.Children.Add(requirements);
             var recheck = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
             recheck.Click += delegate { RenderRequirements(); };

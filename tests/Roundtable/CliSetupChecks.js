@@ -118,6 +118,40 @@ function fakeSpawn(exitCode = 0, outLine = 'Installed OK\n') {
   assert.equal(progressEvents[0].percent, 10);
   assert.equal(progressEvents.at(-1).percent, 100);
 
+  // npm is not bundled: npm-based installs add Node.js first when npm is missing.
+  assert.ok(!buildInstallScript('grok').includes('Get-Command npm'));
+  await assert.rejects(() => installTool('claude', { env: {}, spawnFn: fakeSpawn(86), platform: 'win32' }), /nodejs\.org/);
+  const starts = [];
+  await installTool('claude', { env: { PATH: fixtureRoot }, spawnFn: fakeSpawn(0), onProgress: (p) => starts.push(p), platform: 'win32' });
+  if (!findCliOnPath('npm', { env: { PATH: fixtureRoot } })) assert.match(starts[0].message, /Installing Node\.js/);
+
+  if (process.platform === 'win32') {
+    // Run the real script with fake winget/npm and no access to the PC's own PATH.
+    const { execFileSync } = require('child_process');
+    const run = (name, { winget, npm }) => {
+      const dir = path.join(fixtureRoot, name);
+      fs.mkdirSync(dir, { recursive: true });
+      const log = path.join(dir, 'calls.txt');
+      fs.writeFileSync(log, '');
+      const npmBody = `@echo npm %*>>"${log}"\r\n`;
+      if (npm) fs.writeFileSync(path.join(dir, 'npm.cmd'), npmBody);
+      fs.writeFileSync(path.join(dir, 'npm.source'), npmBody);
+      if (winget) fs.writeFileSync(path.join(dir, 'winget.cmd'), `@echo winget %*>>"${log}"\r\n${winget === 'works' ? `@copy /y "${path.join(dir, 'npm.source')}" "${path.join(dir, 'npm.cmd')}" >nul\r\n` : '@exit /b 1\r\n'}`);
+      const text = buildInstallScript('claude').replace("'Machine'", "'Process'").replace("'User'", "'Process'");
+      let code = 0;
+      try {
+        execFileSync(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowerShell(text)],
+          { env: { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: '.COM;.EXE;.BAT;.CMD', PATH: dir }, stdio: 'pipe' });
+      } catch (error) { code = error.status; }
+      return { code, calls: fs.readFileSync(log, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((line) => line.split(' ')[0]) };
+    };
+    assert.deepEqual(run('has-npm', { npm: true, winget: 'works' }), { code: 0, calls: ['npm'] });
+    assert.deepEqual(run('no-npm', { winget: 'works' }), { code: 0, calls: ['winget', 'npm'] });
+    assert.deepEqual(run('winget-fails', { winget: 'fails' }), { code: 86, calls: ['winget'] });
+    assert.deepEqual(run('no-winget', {}), { code: 86, calls: [] });
+  }
+
   console.log('Passed webapp CLI setup status, installer/login scripts, mock spawn install, and API key store merge.');
   console.log('Preserved fixture:', fixtureRoot);
 })();

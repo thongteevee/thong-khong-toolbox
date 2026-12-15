@@ -219,11 +219,26 @@ function buildPathPrefix(extraDirs = []) {
   return extraDirs.length ? `$env:PATH = '${extraDirs.map((d) => d.replace(/'/g, "''")).join(path.delimiter)}' + [IO.Path]::PathSeparator + $env:PATH\n` : '';
 }
 
+// Roundtable bundles node.exe but not npm. npm-based installs first add Node.js with winget when npm is missing.
+// RoundtableLauncher.cs has the same script for installs that go through Toolbox.
+const NO_NODE_EXIT = 86;
+const NO_NODE_HELP = 'Node.js is needed first and could not be installed. Get it from https://nodejs.org/, then try again.';
+const usesNpm = (cmd) => /^npm /.test(cmd || '');
+const ENSURE_NPM = `if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+  Write-Output 'Installing Node.js first. Windows may ask for permission.'
+  if (Get-Command winget -ErrorAction SilentlyContinue) {
+    winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+  }
+  $env:PATH = (@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'), $env:PATH) | Where-Object { $_ }) -join ';'
+  if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { exit ${NO_NODE_EXIT} }
+}
+`;
+
 function buildInstallScript(id, extraDirs = [], action = 'install') {
   const tool = CLI_TOOLS[id];
   if (!tool) throw new Error(`Unknown CLI tool "${id}"`);
   const cmd = action === 'update' ? (tool.updateCommand || tool.installCommand) : tool.installCommand;
-  return `${buildPathPrefix(extraDirs)}$ErrorActionPreference = 'Stop'\n${cmd}\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n`;
+  return `${buildPathPrefix(extraDirs)}$ErrorActionPreference = 'Stop'\n${usesNpm(cmd) ? ENSURE_NPM : ''}${cmd}\nif ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n`;
 }
 
 function buildLoginScript(id, extraDirs = []) {
@@ -319,7 +334,8 @@ async function installTool(id, { action = 'install', onLog, onProgress, signal, 
     throw new Error(`${tool.name} uses a vendor PowerShell installer script (${tool.docsUrl}). Confirm script installation before running.`);
   }
 
-  onProgress?.({ stage: 'starting', percent: 10, message: `${isUpdate ? 'Updating' : 'Installing'} ${tool.name}…` });
+  const needsNode = platform === 'win32' && usesNpm(cmd) && !findCliOnPath('npm', { env, platform });
+  onProgress?.({ stage: 'starting', percent: 10, message: needsNode ? `Installing Node.js, then ${tool.name}. Windows may ask for permission…` : `${isUpdate ? 'Updating' : 'Installing'} ${tool.name}…` });
 
   // When launched from the C# Windows Toolbox app, delegate install to Toolbox's native Win32 process bridge.
   if (!isUpdate) {
@@ -363,7 +379,8 @@ async function installTool(id, { action = 'install', onLog, onProgress, signal, 
         refreshWindowsPathSync({ env, platform });
         onProgress?.({ stage: 'done', percent: 100, message: `${tool.name} ${isUpdate ? 'updated' : 'installed'} ✓` });
         resolve({ ok: true, via: 'node', path: findCliOnPath(tool.command, { env, platform }), logs });
-      } else reject(new Error(`${tool.name} ${isUpdate ? 'update' : 'install'} exited with code ${code}`));
+      } else if (code === NO_NODE_EXIT) reject(new Error(NO_NODE_HELP));
+      else reject(new Error(`${tool.name} ${isUpdate ? 'update' : 'install'} exited with code ${code}`));
     });
   });
 }

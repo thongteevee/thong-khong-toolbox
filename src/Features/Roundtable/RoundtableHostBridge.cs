@@ -195,7 +195,7 @@ namespace Toolbox.Roundtable
             var code = await RoundtableLauncher.RunPowerShellAsync(script, line => { outcome.Logs.Add(line); log(line); }, lifetime.Token);
             outcome.Path = spec.Id == "node" ? RoundtableLauncher.FindNode() : RoundtableLauncher.FindOnPath(spec.Command);
             outcome.Ok = code == 0;
-            if (!outcome.Ok) outcome.Error = spec.Name + " install exited with code " + code + ".";
+            if (!outcome.Ok) outcome.Error = code == RoundtableLauncher.NoNodeExitCode ? RoundtableLauncher.NoNodeHelp : spec.Name + " install exited with code " + code + ".";
             return outcome;
         }
 

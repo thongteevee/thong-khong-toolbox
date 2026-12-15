@@ -29,7 +29,7 @@ Roundtable builds the work in dev mode. Claude Code plans, reviews each branch, 
 
 Each item is one Roundtable dev run, then a review and a merge.
 
-1. **Bundle Node.js. (Done, v0.1.65.)** Ship a pinned portable `node.exe` in the installer and run the server with it. A Node already on the PC is ignored. Gap: only `node.exe` is bundled, not `npm`, so installing Claude, GPT or Copilot from Roundtable still needs Node.js on the PC. Fix this or explain it in the app before the beta.
+1. **Bundle Node.js. (Done, v0.1.65.)** Ship a pinned portable `node.exe` in the installer and run the server with it. A Node already on the PC is ignored. Only `node.exe` is bundled, not `npm`, so installing Claude, GPT or Copilot needs Node.js on the PC. After v0.1.66, the Install button adds it with `winget` when it is missing. Still to check on a clean PC (item 9).
 2. **First-run setup. (Done, v0.1.65.)** On first open, find each AI CLI. Show installed or not installed, and signed in or not. Give one install command and one sign-in step per CLI. Roundtable works with any one AI.
 3. **Grok as a dev builder. (Done.)** It uses only folder-scoped `--allow Edit(<worktree>\**)` / `Write(...)` rules, with tests. Since v0.1.66, Grok and Copilot build first when they're selected.
 4. **Its own release line. (Not started.)** Tags `roundtable-v1.0.0` and up. `Build-Release.ps1 -Product Roundtable`. The updater only reads `roundtable-v*` releases. The Toolbox keeps bundling Roundtable as it does now.
