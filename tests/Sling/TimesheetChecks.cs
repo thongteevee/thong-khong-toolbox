@@ -264,6 +264,13 @@ namespace Toolbox.Tests
                 "Successfully empty timesheets were treated as unavailable.");
             Require(failed.WorkPeriods == null && failed.TimesheetUnavailable && emptyClient.TimesheetsUnavailable,
                 "Unavailable timesheets lost their distinct state.");
+
+            // A shift you were removed from after calling out has no timesheet in Sling ("User event not found").
+            var removed = Shift("Called out", "Booked", today.AddDays(-1), 9, 13);
+            var removedClient = new SlingClient(new SlingConnection { Org = "1", User = "12" }, (path, label, token) => Task.FromResult<object>(null));
+            await removedClient.EnrichTimesheets(new[] { removed }).ConfigureAwait(false);
+            Require(removed.WorkPeriods != null && removed.WorkPeriods.Count == 0 && !removed.TimesheetUnavailable && !removedClient.TimesheetsUnavailable,
+                "A shift removed after calling out was reported as a timesheet error.");
         }
 
         private static object Projection(string status, DateTimeOffset start, DateTimeOffset? end, string user)

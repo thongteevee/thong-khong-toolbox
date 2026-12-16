@@ -227,9 +227,10 @@ namespace Toolbox
                     {
                         await gate.WaitAsync(cancellation.Token).ConfigureAwait(false);
                         entered = true;
+                        // Sling has no timesheet for a shift you were taken off (for example after calling out): no time recorded.
                         var details = await Get("timesheets/event/" + Uri.EscapeDataString(shift.Id) + "/" + account.User,
-                            "Sling timesheet", cancellation.Token).ConfigureAwait(false);
-                        shift.WorkPeriods = ParseWorkPeriods(details, shift, account.User);
+                            "Sling timesheet", cancellation.Token, allowMissingUserEvent: true).ConfigureAwait(false);
+                        shift.WorkPeriods = details == null ? new List<WorkPeriod>() : ParseWorkPeriods(details, shift, account.User);
                     }
                     catch (InvalidOperationException) { shift.TimesheetUnavailable = true; }
                     catch (HttpRequestException) { shift.TimesheetUnavailable = true; }
