@@ -33,7 +33,8 @@ namespace Toolbox
         internal static Day[] Prepare(TimesheetWeek week)
         {
             var approved = week.Rows.Where(row => row.Period.Approved).ToArray();
-            if (week.Unavailable != 0 || approved.Any(row => !row.Period.PaidMinutes.HasValue))
+            // Unread records (week.Unavailable) only warn in the confirmation: a called-out shift can leave one behind.
+            if (approved.Any(row => !row.Period.PaidMinutes.HasValue))
                 throw new InvalidOperationException("Refresh Sling before adding hours. Some approved time may be missing.");
             return approved.Where(row => row.Period.PaidMinutes.Value > 0).OrderBy(row => row.Period.Start)
                 .Select(row => new Day

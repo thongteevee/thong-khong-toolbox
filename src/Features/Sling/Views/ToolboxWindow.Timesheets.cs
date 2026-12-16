@@ -174,9 +174,12 @@ namespace Toolbox
             if (days.Length == 0) { SetWorkdayResult("No approved hours to add."); return; }
             var review = String.Join(Environment.NewLine, days.Select(day =>
                 DateTime.ParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("ddd, MMM d") + "  ·  " + day.Shift + "  ·  " + day.Hours + " h"));
-            if (MessageBox.Show(this, review + Environment.NewLine + Environment.NewLine +
+            var missing = timesheetWeek.Unavailable;
+            var warning = missing == 0 ? "" : (missing == 1 ? "1 Sling shift record" : missing + " Sling shift records") +
+                " couldn’t be read, so any approved time on it is not included." + Environment.NewLine + Environment.NewLine;
+            if (MessageBox.Show(this, warning + review + Environment.NewLine + Environment.NewLine +
                 "Save as a draft in Workday?", "Add Workday hours",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                MessageBoxButton.YesNo, missing == 0 ? MessageBoxImage.Question : MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
             using (var cancel = new CancellationTokenSource())
             {

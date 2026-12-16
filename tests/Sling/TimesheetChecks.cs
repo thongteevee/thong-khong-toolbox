@@ -195,7 +195,9 @@ namespace Toolbox.Tests
                 workday[0].Hours == "2.92" && workday[1].Hours == "2" && workday.All(entry => entry.Shift == row.Shift.Name),
                 "Workday did not preserve separate approved entries on the edited date.");
             week.Unavailable = 1;
-            try { WorkdayEntry.Prepare(week); throw new Exception("Incomplete Sling hours were prepared for Workday."); }
+            Require(WorkdayEntry.Prepare(week).Length == 2, "An unread Sling record (such as a called-out shift) blocked the approved hours.");
+            row.Period.PaidMinutes = null;
+            try { WorkdayEntry.Prepare(week); throw new Exception("Approved time without paid minutes was prepared for Workday."); }
             catch (InvalidOperationException) { }
         }
 
