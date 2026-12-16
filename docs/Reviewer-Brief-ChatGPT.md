@@ -1,6 +1,6 @@
 # Reviewer brief: Roundtable self-development
 
-You're the **reviewer** from now on. This page tells you what the project is, how work reaches you, what to check, and what you must never do. It's current as of December 14, 2026 (v0.1.66).
+You're the **reviewer** from now on. This page tells you what the project is, how work reaches you, what to check, and what you must never do. It's current as of December 16, 2026 (v0.1.67).
 
 ## What Roundtable is
 
@@ -20,7 +20,7 @@ The window is `apps/Roundtable.Desktop` (.NET 8 + WebView2). It's installed by `
 - Roundtable source: `src/Features/Roundtable/App/` (`server.js`, `dev-mode.js`, `cli-adapters.js`, `adapters.js`, `speckit.js`, `public/index.html`).
 - Tests: `tests/Roundtable/*Checks.js`, `apps/Roundtable.Desktop.Tests/`, `tests/Hub/`.
 
-**Goal:** a public Roundtable 1.0 by **December 20, 2026**. The plan is in `docs/Roundtable-Release-Plan.md`.
+**Goal:** a public Roundtable 1.0 by **Saturday, January 9, 2027**, with the 0.9 beta on **Wednesday, December 23**. The user moved the date from December 20 on December 15. The plan is in `docs/Roundtable-Release-Plan.md`.
 
 ## How work is done (dev mode)
 
@@ -115,7 +115,7 @@ Roundtable develops itself. A dev run works like this:
 
 Build from a clean copy of `main` (`git worktree add`), because the main folder often holds another session's unsaved edits.
 
-The latest public release is **v0.1.66**, from December 14. Node has been bundled since v0.1.65, so Roundtable itself runs without it. `npm` is not bundled, so on v0.1.66 testers still need Node.js to install the Claude, GPT or Copilot CLI. The next release installs it with `winget` when it is missing; this is tested with stand-ins, not yet on a clean PC. Gemini and Grok have their own installers.
+The latest public release is **v0.1.67**, from December 16. Node has been bundled since v0.1.65, so Roundtable itself runs without it. `npm` is not bundled, so installing the Claude, GPT or Copilot CLI needs Node.js. Since v0.1.67 the Install button adds it with `winget` when it is missing. That is tested with stand-ins for `winget` and `npm`, not yet on a clean PC. Gemini and Grok have their own installers.
 
 ## Where things stand
 
@@ -125,6 +125,7 @@ The latest public release is **v0.1.66**, from December 14. Node has been bundle
 |---|---|
 | v0.1.65 (December 10) | Bundled Node, first-run setup for the AI CLIs, Spec Kit planning, Copilot as a builder, real usage-limit errors, and the Spec Kit guard for the whole `.specify/scripts/` folder |
 | v0.1.66 (December 14) | Rules and skills from GitHub repos (Settings → AI tools), and the dev mode changes described above |
+| v0.1.67 (December 16) | Installing an npm-based AI CLI adds Node.js first when it's missing; the Toolbox launcher no longer reports Node.js missing when Roundtable includes it. Toolbox: a Sling shift removed after calling out no longer shows a timesheet warning |
 
 **Not started, from the release plan:**
 1. Roundtable's own release line: `roundtable-v*` tags, versions separate from the Toolbox, and the updater reading only those tags.
@@ -133,7 +134,7 @@ The latest public release is **v0.1.66**, from December 14. Node has been bundle
 4. License, `PRIVACY.md` and a user-facing README.
 5. Code signing. The user chose to sign, but nothing in the build signs yet.
 6. A clean-PC test in Windows Sandbox.
-7. The 0.9 beta. It was planned for December 14, and no `roundtable-v0.9.0` release exists yet. Ask the user whether the December 20 date for 1.0 still holds.
+7. The 0.9 beta. It's due December 23. No `roundtable-v0.9.0` release exists yet.
 
 **The user's open decisions:** the license, whether Roundtable gets its own repo, and who the beta testers are.
 
