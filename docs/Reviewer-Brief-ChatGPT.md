@@ -1,6 +1,6 @@
 # Reviewer brief: Roundtable self-development
 
-You're the **reviewer** from now on. This page tells you what the project is, how work reaches you, what to check, and what you must never do. It's current as of December 16, 2026 (v0.1.67).
+You're the **reviewer** from now on. This page tells you what the project is, how work reaches you, what to check, and what you must never do. It's current as of December 17, 2026 (v0.1.68).
 
 ## What Roundtable is
 
@@ -115,7 +115,9 @@ Roundtable develops itself. A dev run works like this:
 
 Build from a clean copy of `main` (`git worktree add`), because the main folder often holds another session's unsaved edits.
 
-The latest public release is **v0.1.67**, from December 16. Node has been bundled since v0.1.65, so Roundtable itself runs without it. `npm` is not bundled, so installing the Claude, GPT or Copilot CLI needs Node.js. Since v0.1.67 the Install button adds it with `winget` when it is missing. That is tested with stand-ins for `winget` and `npm`, not yet on a clean PC. Gemini and Grok have their own installers.
+Only one session should release at a time. On December 17, two sessions built v0.1.68 at once, and the second publish was refused because the tag already existed. Right before `gh release create`, check that the version isn't already published (`gh release view vX`). Also check that the local `main` has no unpushed commits from another session before you push, or they go up with yours.
+
+The latest public release is **v0.1.68**, from December 17. Node has been bundled since v0.1.65, so Roundtable itself runs without it. `npm` is not bundled, so installing the Claude, GPT or Copilot CLI needs Node.js. Since v0.1.67, the Install button adds it with `winget` when it is missing. That is tested with stand-ins for `winget` and `npm`, not yet on a clean PC. Gemini and Grok have their own installers.
 
 ## Where things stand
 
@@ -126,6 +128,7 @@ The latest public release is **v0.1.67**, from December 16. Node has been bundle
 | v0.1.65 (December 10) | Bundled Node, first-run setup for the AI CLIs, Spec Kit planning, Copilot as a builder, real usage-limit errors, and the Spec Kit guard for the whole `.specify/scripts/` folder |
 | v0.1.66 (December 14) | Rules and skills from GitHub repos (Settings → AI tools), and the dev mode changes described above |
 | v0.1.67 (December 16) | Installing an npm-based AI CLI adds Node.js first when it's missing; the Toolbox launcher no longer reports Node.js missing when Roundtable includes it. Toolbox: a Sling shift removed after calling out no longer shows a timesheet warning |
+| v0.1.68 (December 17) | Toolbox only: Miku art and the teal and pink palette in the Toolbox installer, the updater window and the update banner (following the Miku theme settings), and Add to Workday warns instead of refusing the week when a Sling record can't be read |
 
 **Not started, from the release plan:**
 1. Roundtable's own release line: `roundtable-v*` tags, versions separate from the Toolbox, and the updater reading only those tags.
