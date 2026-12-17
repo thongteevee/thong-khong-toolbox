@@ -26,6 +26,9 @@ namespace Toolbox
             pink.IsChecked = appearance.MikuPink;
             artwork.IsChecked = appearance.Artwork;
             LoadMikuPicture("MikuSettingsPicture", "original-miku.jpg");
+            // Miku's face (from the 600x600 illustration) in the update banner.
+            Get<System.Windows.Shapes.Ellipse>("MikuUpdateFace").Fill = new ImageBrush(Get<Image>("MikuSettingsPicture").Source)
+                { Viewbox = new Rect(222 / 600.0, 22 / 600.0, 128 / 600.0, 128 / 600.0), Stretch = Stretch.UniformToFill };
             Get<Button>("MikuSettingsCredit").Click += delegate
             {
                 Guard(delegate { Process.Start(new ProcessStartInfo("https://piapro.net/intl/en_for_creators.html") { UseShellExecute = true }); });
@@ -54,8 +57,11 @@ namespace Toolbox
             }
         }
 
+        private AppearanceSettings currentAppearance = new AppearanceSettings();
+
         private void ApplyMikuTheme(AppearanceSettings appearance)
         {
+            currentAppearance = appearance;
             var keys = new[] { "WindowFill", "Ink", "Muted", "Line", "Accent", "SurfaceFill", "HeaderFill",
                 "RailFill", "NavHover", "NavSelected", "NavInk", "ControlLine", "ControlHover", "GripBrush",
                 "CheckRing", "RowHover", "DisabledFill", "DisabledLine", "ModeFill", "PinkAccent",
@@ -74,6 +80,7 @@ namespace Toolbox
             var visibility = appearance.MikuPink && appearance.Artwork ? Visibility.Visible : Visibility.Collapsed;
             Get<FrameworkElement>("MikuHomeStickers").Visibility = visibility;
             Get<FrameworkElement>("MikuArtworkPreview").Visibility = visibility;
+            Get<FrameworkElement>("MikuUpdateFace").Visibility = visibility;
             Get<CheckBox>("MikuArtwork").IsEnabled = appearance.MikuPink;
             WeekTimeline.SetMikuTheme(appearance.MikuPink);
             if (visibleMonday != default(DateTime))

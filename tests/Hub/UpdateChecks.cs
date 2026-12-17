@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -9,6 +10,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
@@ -100,8 +102,32 @@ namespace Toolbox.Tests
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
 
+        // Each look keeps one progress bar; only the Miku look with art shows the picture and its credit.
+        private static void CheckUpdaterLook(UpdaterWindow window, bool art)
+        {
+            var all = LogicalDescendants(window).ToList();
+            Require(all.OfType<ProgressBar>().Count() == 1, "Updater lost its progress bar.");
+            Require(all.OfType<Image>().Any(image => AutomationProperties.GetName(image).Contains("Miku")) == art, "Miku art shown in the wrong updater look.");
+            Require(all.OfType<TextBlock>().Any(text => (text.Text ?? "").Contains("KEI")) == art, "Miku art shown without its credit.");
+            window.AllowClose();
+            window.Close();
+        }
+
+        private static IEnumerable<object> LogicalDescendants(object parent)
+        {
+            var element = parent as DependencyObject;
+            if (element == null) yield break;
+            foreach (var child in LogicalTreeHelper.GetChildren(element))
+            {
+                yield return child;
+                foreach (var nested in LogicalDescendants(child)) yield return nested;
+            }
+        }
+
         private static void CheckUpdaterProgress()
         {
+            foreach (var look in new[] { new[] { false, false }, new[] { true, false }, new[] { true, true } })
+                CheckUpdaterLook(new UpdaterWindow("v1  →  v2", look[0], look[1]), look[0] && look[1]);
             var window = new UpdaterWindow("v1  →  v2");
             var panel = (StackPanel)((Border)window.Content).Child;
             var bar = panel.Children.OfType<ProgressBar>().Single();

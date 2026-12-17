@@ -464,13 +464,17 @@
     </DockPanel>
     <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="{DynamicResource SurfaceFill}" BorderBrush="{DynamicResource ControlLine}"
             BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="0,10,0,2">
-      <StackPanel>
-        <TextBlock x:Name="UpdateBannerText" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
-        <WrapPanel Margin="0,6,0,0">
-          <Button x:Name="StartupUpdateNow" Content="Update now" Style="{StaticResource PrimaryButton}" Margin="0,2,8,2"/>
-          <Button x:Name="DismissUpdate" Content="Later" Margin="0,2,0,2"/>
-        </WrapPanel>
-      </StackPanel>
+      <DockPanel>
+        <Ellipse x:Name="MikuUpdateFace" DockPanel.Dock="Left" Width="46" Height="46" Margin="0,0,12,0" VerticalAlignment="Center" Visibility="Collapsed"
+                 Stroke="{DynamicResource Accent}" StrokeThickness="1.5" AutomationProperties.Name="Hatsune Miku, art by KEI"/>
+        <StackPanel>
+          <TextBlock x:Name="UpdateBannerText" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+          <WrapPanel Margin="0,6,0,0">
+            <Button x:Name="StartupUpdateNow" Content="Update now" Style="{StaticResource PrimaryButton}" Margin="0,2,8,2"/>
+            <Button x:Name="DismissUpdate" Content="Later" Margin="0,2,0,2"/>
+          </WrapPanel>
+        </StackPanel>
+      </DockPanel>
     </Border>
     </StackPanel>
   </Border>

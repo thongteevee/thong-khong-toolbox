@@ -60,7 +60,7 @@ namespace Toolbox
                 release.Tag = available ? ToolboxReleases.GetReleasePage(latest) : null;
                 install.Tag = available ? latest : null;
                 release.Visibility = install.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-                Get<TextBlock>("UpdateBannerText").Text = available ? "Update available · v" + latest : "";
+                Get<TextBlock>("UpdateBannerText").Text = !available ? "" : currentAppearance.MikuPink ? "A new version is ready \u266A  v" + latest : "Update available · v" + latest;
                 Get<Border>("UpdateBanner").Visibility = available ? Visibility.Visible : Visibility.Collapsed;
             }
             catch (HttpRequestException) { if (!updateWindowClosed) status.Text = "Could not reach GitHub. Check for updates to try again."; }
@@ -93,7 +93,7 @@ namespace Toolbox
             var ready = false;
             Get<Button>("StartupUpdateNow").IsEnabled = false;
             Get<Button>("CheckForUpdates").IsEnabled = false;
-            var updater = new UpdaterWindow("v" + ToolboxReleases.CurrentVersion + "  →  v" + version)
+            var updater = new UpdaterWindow("v" + ToolboxReleases.CurrentVersion + "  →  v" + version, currentAppearance.MikuPink, currentAppearance.Artwork)
             {
                 Owner = this,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
