@@ -148,6 +148,14 @@ namespace Toolbox.Tests
                 { "applications", new object[] { new Dictionary<string, object> { { "userId", "2" }, { "status", "pending" } } } } };
             var schedule = SlingClient.ParseSchedule(new object[] { pendingEvent }, "2");
             Require(schedule.Count == 1 && schedule[0].Kind == "Pending", "An open-ended pending shift stopped the schedule.");
+            // Sling's personal calendar also lists unfilled, unoffered shifts in your positions with "user": null.
+            var unfilled = new Dictionary<string, object> { { "id", "9" }, { "type", "shift" }, { "dtstart", at(1, 8) }, { "dtend", at(1, 12) },
+                { "user", null }, { "available", false }, { "position", new Dictionary<string, object> { { "id", "5" } } } };
+            var mine = new Dictionary<string, object> { { "id", "10" }, { "type", "shift" }, { "dtstart", at(2, 8) }, { "dtend", at(2, 12) },
+                { "user", new Dictionary<string, object> { { "id", "2" } } } };
+            schedule = SlingClient.ParseSchedule(new object[] { unfilled, mine }, "2");
+            Require(schedule.Count == 1 && schedule[0].Id == "10" && schedule[0].Kind == "Booked",
+                "An unfilled shift with no employee was shown as yours, or your own shift was dropped.");
             try
             {
                 SlingClient.ParseSchedule(new object[] { offer("8", at(1, 9), "not a time") }, "2");

@@ -287,6 +287,8 @@ namespace Toolbox
                     var type = Api.Text(item, "type");
                     if (type == "note" || type == "dayMark" || type == "day_mark") return null;
                     if (type == "business_closed") return ParseShift(item, "Sling closure", names);
+                    // Sling also lists unfilled, unoffered shifts in your positions with no employee: they are not yours.
+                    if (type == "shift" && owner.Length == 0) return null;
                     var kind = type == "shift" || owner == employee && (GroupId(item, "position").Length > 0 || GroupId(item, "location").Length > 0 ||
                         Api.Pick(item, "position") != null || Api.Pick(item, "location") != null)
                         ? "Booked" : "Sling busy";
